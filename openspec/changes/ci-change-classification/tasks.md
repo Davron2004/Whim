@@ -1,19 +1,19 @@
 ## 1. Classification rules and CLI
 
-- [ ] 1.1 Add `scripts/lib/change-classification.mjs`, dependency-free.
+- [x] 1.1 Add `scripts/lib/change-classification.mjs`, dependency-free.
   - Exports the prose globs, the exceptions as `{ glob, readBy }` entries and a minimal glob matcher (`**`, `*`, literal segments).
   - `classifyPaths(paths)` returns `{ kind: 'prose' | 'code', offending }`; `isProsePath(path)` tests one path.
   - Seed the exceptions from research.md's census, each naming its reader (design D1).
-- [ ] 1.2 Add `scripts/ci/classify-change.mjs`, the CLI.
+- [x] 1.2 Add `scripts/ci/classify-change.mjs`, the CLI.
   - Reads `GITHUB_EVENT_NAME`, the ref, the base/head SHAs (pull_request) and before/after (push) from the environment.
   - Diffs with `git diff --name-status --no-renames` and takes both paths of every entry.
   - Applies every fallback to `code` in design D2; a push to `main` is always `code` (D4).
   - Wraps everything in a catch that still writes `kind=code`.
   - Writes `kind=` to `$GITHUB_OUTPUT` and a markdown step summary (the verdict, the deciding path or reason, the path count) to `$GITHUB_STEP_SUMMARY` when set; prints both to stdout otherwise.
-- [ ] 1.3 Add `checks/test/repo/change-classification.suite.ts` and register it in `checks/test/acceptance.ts` (an import plus an `await` in `main()`).
+- [x] 1.3 Add `checks/test/repo/change-classification.suite.ts` and register it in `checks/test/acceptance.ts` (an import plus an `await` in `main()`).
   - A known-answer table: every scenario in the spec's classification requirement, an exception directory glob, a top-level `.md` against a nested `README.md` outside the prose roots, and a `.claude` markdown file against a non-markdown one.
   - Spawn the CLI against a temporary git repo for: a prose-only PR, a code PR, a rename out of an exception, an all-zero `before`, an unknown base SHA, an empty diff, a push to `main`, an unknown event and a failing git (bad `PATH`). Each asserts the `$GITHUB_OUTPUT` content.
-- [ ] 1.4 Red-check 1.3. Make `classifyPaths` return `prose` for an unmatched path, and make the CLI's catch write nothing; the suite must fail on each. Record the result in the chain report.
+- [x] 1.4 Red-check 1.3. Make `classifyPaths` return `prose` for an unmatched path, and make the CLI's catch write nothing; the suite must fail on each. Record the result in the chain report.
 
 ## 2. Prose-reads static check
 
