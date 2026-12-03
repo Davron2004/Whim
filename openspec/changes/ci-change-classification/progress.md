@@ -37,3 +37,4 @@
 - 2026-12-03 gate-full on df69806b (after chain-4): FULL GATE PASSED (it includes the chain-4 regate).
 - 2026-12-03 chain-5: complete, GATE PASS, commit 288b9fa8, no deviations. LOW-1 docs reworded. LOW-2: the pin now matches the exact script, with a permanent planted-line test (red-check caught). LOW-3: the strong exception check is restored, with palette.json exempted (red-check caught). Integrity OK, ratchet PASS. Merged.
 - 2026-12-03 chain-5 regate-pass (FAST GATE PASSED, openspec 69/69); worktree removed. #314 filed for LOW-4 (workflow trust). Closure begins.
+- 2026-12-03 closure: draft PR #315; scratch PRs #316 (prose) and #317 (code) opened into the staging branch. Sonar round 1: gate ERROR, 1 finding (S1 githubactions:S6505, invariants.yml:130, npm ci without --ignore-scripts).
