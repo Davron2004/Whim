@@ -38,3 +38,8 @@
 - 2026-12-03 chain-5: complete, GATE PASS, commit 288b9fa8, no deviations. LOW-1 docs reworded. LOW-2: the pin now matches the exact script, with a permanent planted-line test (red-check caught). LOW-3: the strong exception check is restored, with palette.json exempted (red-check caught). Integrity OK, ratchet PASS. Merged.
 - 2026-12-03 chain-5 regate-pass (FAST GATE PASSED, openspec 69/69); worktree removed. #314 filed for LOW-4 (workflow trust). Closure begins.
 - 2026-12-03 closure: draft PR #315; scratch PRs #316 (prose) and #317 (code) opened into the staging branch. Sonar round 1: gate ERROR, 1 finding (S1 githubactions:S6505, invariants.yml:130, npm ci without --ignore-scripts).
+- 2026-12-03 E2E 4.1 (#316, prose-only, run 47213539654): the record step ran ("prose-only change of 1 paths"). classify 14 s, quality-gate 1m03s, isolation-suite 4 s, SonarCloud pass. Wall time ≈ 1m20s; the earlier full run took 9m29s.
+- 2026-12-03 E2E 4.2 (#317, one-line code change, run 47213544720): the full path ran. quality-gate 2m49s, isolation-suite 7m51s, all green.
+- 2026-12-03 #315 (staging PR, base `main` has no classifier): classify answered `code` ("base revision has no classifier") and the job stayed green; both required jobs ran in full and passed, on the push and PR runs alike.
+- 2026-12-03 dispatched sonar-1 (S6505 fix, Sonnet): BASE e2e5e4c3.
+- 2026-12-03 sonar-1: complete, GATE PASS, commit 4a498dd9. The prose-path install is now `npm ci --ignore-scripts` and its pin is updated. Integrity OK, ratchet PASS. Merged.
