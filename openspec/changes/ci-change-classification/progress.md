@@ -47,3 +47,13 @@
 - 2026-12-03 E2E 4.1 re-run on #316, rebased onto the sonar-1 fix (run 47217417501): the reduced path runs with `npm ci --ignore-scripts`. quality-gate 1m09s, isolation-suite 4 s, all green.
 - 2026-12-03 closure poll on #315, head 68c84c6d: `checkverdict` SETTLED PASS. 7 checks: SonarCloud pass (round 2 green), plus classify, quality-gate and isolation-suite, each passing on both the push and PR runs. Sonar ledger: 1 line (S6505).
 - 2026-12-03 4.3: scratch PRs #316 and #317 closed unmerged; branches and worktrees deleted. Tasks 4.1–4.3 ticked; every task is done.
+
+## Closing summary (2026-12-03)
+- Chains: chain-1 to chain-3 (planned), then chain-4 plus a revision (whole-change review fixes), chain-5 (re-review LOW fixes) and sonar-1. Redispatches: 0. The chain-4 revision went to a fresh agent because the original's cache was cold.
+- Deviations: about 15 class A. One class A process slip by the dispatcher: chain-4's worktree was torn down before its regate (the following gate-full covered it). No class B or C.
+- Integrity: one exit 3 (the `invariants/` README line), owner-approved. Ratchet PASS for every chain.
+- Reviews: the whole-change review was ACCEPT WITH FIXES (1 HIGH, 3 MEDIUM, 5 LOW, all fixed); the re-review was ACCEPT WITH FIXES (LOW only, fixed). LOW-4 (workflow trust) is filed as #314.
+- Gates: gate-full PASS twice; a regate after every merge; CI on #315 SETTLED PASS, with SonarCloud green in round 2.
+- Census: research.md's census is a prose-reads census (not a security pattern census); it has no UNSAFE rows, so no issues are owed.
+- History: 30 commits cleaned into 5 at gated first-parent boundaries; backup tag `backup/pre-cleanup-ci-change-classification`.
+- Memory: none proposed by implementers.
