@@ -127,7 +127,8 @@ jobs:
       # under openspec/changes/, any unlisted file over 1 MB).
       - name: Install dependencies (prose-only change)
         if: needs.classify.outputs.kind == 'prose'
-        run: npm ci
+        # The reduced path needs no lifecycle scripts (build, openspec validate and tracked-weight run without them).
+        run: npm ci --ignore-scripts
       - name: Build generated runtime modules (prose-only change)
         if: needs.classify.outputs.kind == 'prose'
         run: npm run build

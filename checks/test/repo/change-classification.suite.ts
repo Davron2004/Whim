@@ -235,7 +235,7 @@ const FULL_PIPELINE: { readonly label: string; readonly matches: (script: string
 ];
 
 /** The reduced quality-gate path (spec: install, build, OpenSpec validation, tracked-weight). */
-const PROSE_QUALITY_GATE = ['npm ci', 'npm run build', 'node_modules/.bin/openspec validate --all --strict', 'npm run checks:test -- --only tracked-weight'];
+const PROSE_QUALITY_GATE = ['npm ci --ignore-scripts', 'npm run build', 'node_modules/.bin/openspec validate --all --strict', 'npm run checks:test -- --only tracked-weight'];
 
 const CLASSIFY_ENV = [
   'CLASSIFY_BASE_SHA: ${{ github.event.pull_request.base.sha }}',
