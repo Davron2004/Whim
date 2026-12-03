@@ -5,3 +5,13 @@
 - 2026-12-03 dispatched chain-1 (scripts-classifier): BASE e80225e0, worktree .claude/worktrees/ci-change-classification-chain-1, branch chain/ci-change-classification-chain-1.
 - 2026-12-03 chain-1 report: complete, GATE PASS, commit f86b55df. Deviations (all A): `-z` diff parsing; `.d.mts` types file + `exceptionFor` export; `readBy` names a repo-relative reader file; only missing commits are answered in-classifier, other git failures fall to the outer catch (`kind=code`); push to a non-main, non-integration branch is `code`. Red-check 1.4: (a) unmatched→prose fails 2 tests; (b) catch writes nothing fails 2 tests. Integrity OK (6 files), ratchet PASS, no attribution trailers. Merged onto staging; 1.1–1.4 ticked.
 - 2026-12-03 chain-1 regate-pass (FAST GATE PASSED on c2c7d6ec); worktree and branch removed.
+- 2026-12-03 dispatched chain-2 (checks-prose-reads): BASE 9233e1b55226126270b4d342a8cebc8eb825efcb, worktree .claude/worktrees/ci-change-classification-chain-2.
+- 2026-12-03 chain-2 report: complete, GATE PASS, commit 76ebcdda. Deviations (all A, accepted):
+  - `auditSource(file, text, options)` argument order.
+  - Same-file parameter flow (`readRepoFile('docs/deploy.md')`). Required for the deploy.md finding; it also finds `committed('docs/store/…')`.
+  - The detector no longer counts a join/resolve that feeds a write call. This is a detector false-positive fix, not an exception (scratch-tree writes in the change-classification, prompts and removal-ratchet tests).
+  - New exception: `.claude/agents/**` (read by `scripts/sync-codex.mjs`).
+  - Red-check 2.4: removing the sdk-reference exception failed the real-repo test naming `inputs.ts:42,50,93`.
+  - Known gap: `palette.json` is reached only by cross-file flow and is not detected. The exception stays; the spec requirement was reworded to say so, and the rules-module annotation is carried to chain-3 as a task note.
+  - Integrity OK (4 files), ratchet PASS, no attribution trailers. Merged; 2.1–2.4 ticked.
+- 2026-12-03 chain-2 regate-pass; worktree and branch removed.

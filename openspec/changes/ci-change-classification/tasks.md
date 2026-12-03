@@ -17,19 +17,19 @@
 
 ## 2. Prose-reads static check
 
-- [ ] 2.1 Add `checks/test/repo/prose-reads.ts`, the logic module (design D5).
+- [x] 2.1 Add `checks/test/repo/prose-reads.ts`, the logic module (design D5).
   - Enumerate tracked source files with `git ls-files`, using the tracked-weight precedent with its reasoned eslint-disable.
   - Parse with the TypeScript compiler API.
   - Collect candidate paths from fs read calls, `join`/`resolve` and `new URL(x, import.meta.url)`, resolving same-file `const` string bindings and template-literal text.
   - Test each candidate as written, resolved against its file's directory, and from every suffix that starts at a prose root. A directory candidate counts when uncovered prose lies under it.
   - Classify through `scripts/lib/change-classification.mjs` and return findings as `{ file, line, path }`.
-- [ ] 2.2 Add `checks/test/repo/prose-reads.suite.ts`, registered in `acceptance.ts`.
+- [x] 2.2 Add `checks/test/repo/prose-reads.suite.ts`, registered in `acceptance.ts`.
   - The real repo yields zero findings.
   - With exceptions emptied, the findings include `docs/sdk-reference.md`, `docs/content-policy.md`, `docs/deploy.md` and `docs/design/system.md`.
   - In-memory fixtures for const indirection, a template literal, a relative `new URL`, a directory read and a `join(ROOT, 'docs', 'evals.md')` read are each flagged.
   - A non-read string mention (a log message naming `docs/harness.md`) is not flagged.
-- [ ] 2.3 Run the check over the repo and add an exception, with its reader, for every real prose read it reports (for example `.claude/agents/**` via `scripts/sync-codex.mjs`). Do not narrow the detector to make a finding go away. Each new exception is listed in the chain report.
-- [ ] 2.4 Red-check 2.2. Delete the `docs/sdk-reference.md` exception; the real-repo assertion must fail naming `server/src/generation/prompts/inputs.ts`. Then restore it.
+- [x] 2.3 Run the check over the repo and add an exception, with its reader, for every real prose read it reports (for example `.claude/agents/**` via `scripts/sync-codex.mjs`). Do not narrow the detector to make a finding go away. Each new exception is listed in the chain report.
+- [x] 2.4 Red-check 2.2. Delete the `docs/sdk-reference.md` exception; the real-repo assertion must fail naming `server/src/generation/prompts/inputs.ts`. Then restore it.
 
 ## 3. Workflow, workflow-shape test and docs
 

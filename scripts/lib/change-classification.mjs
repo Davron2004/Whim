@@ -23,6 +23,7 @@ export const PROSE_EXCEPTIONS = Object.freeze([
   { glob: 'docs/design/mockups/**', readBy: 'scripts/lib/design-tokens.ts' },
   { glob: 'docs/design/system-v1/palette.json', readBy: 'scripts/lib/design-tokens.ts' },
   { glob: 'docs/store/**', readBy: 'checks/test/release/store-listing.suite.ts' },
+  { glob: '.claude/agents/**', readBy: 'scripts/sync-codex.mjs' },
 ]);
 
 /** One glob segment as an anchored regex: `*` is any run of characters, the rest is literal. */
