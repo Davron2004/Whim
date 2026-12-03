@@ -22,3 +22,11 @@
   - Extra shape pins: the `CLASSIFY_*` env, `fetch-depth: 0`, the `kind` output, the push branches, the reduced commands, and the exact guard-line spelling.
   - A lint follow-up commit.
   - Integrity **exit 3 (tamper)** on `invariants/sandbox-isolation/README.md`, a one-line doc edit that task 3.4 asked for. Escalated to the owner, who **approved** it (2026-12-03). Ratchet PASS, no attribution trailers. Merged; 3.1–3.6 ticked.
+- 2026-12-03 gate-full on 2cc8de50: FULL GATE PASSED.
+- 2026-12-03 whole-change review: ACCEPT WITH FIXES. The fail-closed step guards were verified.
+  - HIGH: the PR's own classifier decides its own run, and the `main` backstop sits in the same script.
+  - MEDIUM: the push run and the PR run disagree on the same commit.
+  - MEDIUM: `.ts`/`.json` under `docs/` counted as prose.
+  - MEDIUM: the detector misses `..`+top-level `.md` (AGENTS.md is live) and import specifiers.
+  - LOW: a temp-dir leak, CLI coverage gaps, the record step's path count, a README wording nit (left as is: owner-approved), and the codex-mirror check missing from harness.md.
+  - Spec amended (base-revision classifier, merge-base push diff, extension list, wider detector); design D8–D11; fix chain-4 (tasks 5.1–5.5) planned.

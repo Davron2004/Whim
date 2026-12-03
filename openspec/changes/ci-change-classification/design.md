@@ -90,3 +90,20 @@ What a prose diff can break is mapped in research.md:
   - A docs-only commit must take the reduced path, finish in about 2 minutes or less, and show both required checks as success.
   - A one-line code commit must take the full path.
   - Both scratch PRs are then closed unmerged. The record goes in progress.md.
+
+## Review fixes (added after the whole-change review, 2026-12-03)
+
+**D8. The base revision's classifier decides.** The reviewer found that the PR's own copy of the classifier decides whether that PR's tests run. A PR that breaks the classifier could therefore classify itself `prose` and skip the suite that tests it, and break the push-to-`main` rule along with it.
+- The `classify` job checks out the diff base into a second worktree (`git worktree add "$RUNNER_TEMP/base" <base>`) and runs that copy of `scripts/ci/classify-change.mjs`.
+- The base is trusted: `main` for a PR, and the merge base with `origin/main` for a push.
+- If the base has no classifier (the PR that introduces it, or a base older than it), node fails, no `kind` is written and the full path runs.
+- The workflow also forces `kind` to `code` for a push to `main` in its output expression, independently of any script.
+
+**D9. A push is classified against the merge base with `main`.** Classifying against `before` let a ledger-only push to a staging branch post a reduced `quality-gate`, while the PR run on the same commit ran in full. Both now diff from the merge base with `origin/main`, so they agree.
+
+**D10. A prose extension list.** A `.ts` or `.json` under `docs/` is read by tsc, ESLint or code. Prose now also requires an extension from a fixed list (spec); anything else is code wherever it lives.
+
+**D11. Detector blind spots closed.**
+- Leading `.`/`..` segments after a non-literal root no longer hide a top-level `*.md`. This was a live case: `sync-codex.mjs` reaches `AGENTS.md` through `join(ROOT, '..')`.
+- Static and dynamic import specifiers count as reads.
+- The cross-file `palette.json` read stays the one documented, hand-kept exception.

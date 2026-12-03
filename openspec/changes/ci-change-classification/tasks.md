@@ -51,6 +51,33 @@
 - [x] 3.5 Run `./scripts/gate.sh` and the targeted `npm run server:test -- --only deploy-config` on the chain tip, so the deploy-config workflow rules pass against the new workflow. (Amended at dispatch: gate-full runs once on the merged tip, apply step 10.)
 - [x] 3.6 Annotate the `docs/design/system-v1/palette.json` exception in `scripts/lib/change-classification.mjs` as reachable only by cross-file flow, so it stays hand-maintained. (Added at dispatch after chain-2's report.)
 
+## 5. Review fixes (chain-4)
+
+- [ ] 5.1 Workflow (D8, D4):
+  - `classify` checks out the diff base into `$RUNNER_TEMP/base` with `git worktree add` and runs that copy of `scripts/ci/classify-change.mjs`, with the repo checkout as its cwd. A missing base classifier means no `kind` is written, so the full path runs.
+  - The job's `kind` output expression forces `code` for a push to `refs/heads/main`.
+  - The isolation-suite record step prints the changed-path count, from a new `count` output.
+  - Update the shape pins in `change-classification.suite.ts`, including a pin that the classify step runs the base copy and that the `main` force sits in the output expression.
+- [ ] 5.2 Classifier (D9, D10):
+  - A push to `integration/**` diffs from `git merge-base origin/main <after>`; failing to compute it gives `code`. Pull requests are unchanged.
+  - Add the prose extension list to `isProsePath`.
+  - Known-answer cases: `docs/notes/x.ts`, `docs/x.json`, `openspec/changes/x/.openspec.yaml` (prose), a dotfile.
+  - CLI cases: a ledger-only push on a branch whose merge-base diff contains code is `code`; a path with a space and a unicode name; a push to a non-integration branch; a non-SHA `after`; an unwritable `GITHUB_OUTPUT` (exit 1, no `kind`).
+  - Move the temp-dir creation ahead of the `try` so no fixture leaks.
+- [ ] 5.3 Prose-reads (D11):
+  - Strip leading `.`/`..` segments after a hole before the top-level `*.md` rule.
+  - Treat `import`/`require`/dynamic `import()` specifiers as reads relative to their file.
+  - Add the exceptions the repo then reports, with their readers (at least `AGENTS.md`, read by `scripts/sync-codex.mjs`).
+  - Fixtures: `join(ROOT, '..', 'README.md')`, an import of a `.md`/`.json` under `docs/`.
+- [ ] 5.4 `docs/harness.md` CI row:
+  - Name the base-revision classifier and the merge-base diff.
+  - Add the codex-mirror check to "not in CI".
+  - Leave `invariants/sandbox-isolation/README.md` unchanged; its wording is owner-approved.
+- [ ] 5.5 Red-check:
+  - Make the PR-copy classifier return `prose` for everything, and show the shape pin and a known-answer test fail.
+  - Revert the `..`-stripping, and show the AGENTS.md fixture fails.
+  - Run `./scripts/gate.sh` and the targeted `server:test -- --only deploy-config`.
+
 ## 4. End-to-end verification on GitHub (orchestrator, at closure)
 
 - [ ] 4.1 After the staging branch is pushed, open scratch PR A from a branch off the staging tip into the staging branch, with one docs-only commit (a line in `docs/harness-feedback/README.md`).
