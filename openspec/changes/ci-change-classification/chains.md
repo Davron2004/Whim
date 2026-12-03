@@ -43,3 +43,15 @@ Three chains, run in order. Each later chain imports the rules module or extends
   - handoff: handoff/classifier.md
 - writes-contract: none
 - after: chain-2
+
+## chain-4: review-fixes
+
+- tasks: 5.1–5.5
+- rationale: every review fix lives in the same classifier, workflow and detector files as chains 1–3. Splitting them would mean two chains editing the same files.
+- reads:
+  - specs/ci-change-classification/spec.md, all requirements as amended after the review
+  - design.md D8–D11
+  - handoff/classifier.md
+  - the reviewer findings, quoted in the dispatch
+- writes-contract: none
+- after: chain-3

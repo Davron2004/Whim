@@ -21,6 +21,8 @@ export const PROSE_EXCEPTIONS = Object.freeze([
   { glob: 'docs/deploy.md', readBy: 'server/test/deploy-config.suite.ts' },
   { glob: 'docs/design/system.md', readBy: 'scripts/lib/design-tokens.ts' },
   { glob: 'docs/design/mockups/**', readBy: 'scripts/lib/design-tokens.ts' },
+  // Reachable only through cross-file flow: design-tokens.ts exports the path as PALETTE_JSON and
+  // another file reads it, so the prose-reads check cannot see this read. Keep it by hand.
   { glob: 'docs/design/system-v1/palette.json', readBy: 'scripts/lib/design-tokens.ts' },
   { glob: 'docs/store/**', readBy: 'checks/test/release/store-listing.suite.ts' },
   { glob: '.claude/agents/**', readBy: 'scripts/sync-codex.mjs' },

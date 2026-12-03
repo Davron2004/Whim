@@ -15,3 +15,18 @@
   - Known gap: `palette.json` is reached only by cross-file flow and is not detected. The exception stays; the spec requirement was reworded to say so, and the rules-module annotation is carried to chain-3 as a task note.
   - Integrity OK (4 files), ratchet PASS, no attribution trailers. Merged; 2.1–2.4 ticked.
 - 2026-12-03 chain-2 regate-pass; worktree and branch removed.
+- 2026-12-03 dispatched chain-3 (ci-workflow): BASE d4f032b6caf740c704b9349f659d9450e61cca2f, worktree .claude/worktrees/ci-change-classification-chain-3.
+- 2026-12-03 chain-3 report: complete, GATE PASS, commits dc37ce7d and a961b070; targeted `server:test --only deploy-config` passed. Deviations (all A, accepted):
+  - The quality-gate checkout and setup-node steps are unguarded; isolation-suite guards its own.
+  - The 3.3 red-checks are also kept as permanent in-memory mutant tests, plus a job-level-`if` mutant.
+  - Extra shape pins: the `CLASSIFY_*` env, `fetch-depth: 0`, the `kind` output, the push branches, the reduced commands, and the exact guard-line spelling.
+  - A lint follow-up commit.
+  - Integrity **exit 3 (tamper)** on `invariants/sandbox-isolation/README.md`, a one-line doc edit that task 3.4 asked for. Escalated to the owner, who **approved** it (2026-12-03). Ratchet PASS, no attribution trailers. Merged; 3.1–3.6 ticked.
+- 2026-12-03 gate-full on 2cc8de50: FULL GATE PASSED.
+- 2026-12-03 whole-change review: ACCEPT WITH FIXES. The fail-closed step guards were verified.
+  - HIGH: the PR's own classifier decides its own run, and the `main` backstop sits in the same script.
+  - MEDIUM: the push run and the PR run disagree on the same commit.
+  - MEDIUM: `.ts`/`.json` under `docs/` counted as prose.
+  - MEDIUM: the detector misses `..`+top-level `.md` (AGENTS.md is live) and import specifiers.
+  - LOW: a temp-dir leak, CLI coverage gaps, the record step's path count, a README wording nit (left as is: owner-approved), and the codex-mirror check missing from harness.md.
+  - Spec amended (base-revision classifier, merge-base push diff, extension list, wider detector); design D8–D11; fix chain-4 (tasks 5.1–5.5) planned.
