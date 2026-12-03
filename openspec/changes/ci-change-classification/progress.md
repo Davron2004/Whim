@@ -16,3 +16,9 @@
   - Integrity OK (4 files), ratchet PASS, no attribution trailers. Merged; 2.1–2.4 ticked.
 - 2026-12-03 chain-2 regate-pass; worktree and branch removed.
 - 2026-12-03 dispatched chain-3 (ci-workflow): BASE d4f032b6caf740c704b9349f659d9450e61cca2f, worktree .claude/worktrees/ci-change-classification-chain-3.
+- 2026-12-03 chain-3 report: complete, GATE PASS, commits dc37ce7d and a961b070; targeted `server:test --only deploy-config` passed. Deviations (all A, accepted):
+  - The quality-gate checkout and setup-node steps are unguarded; isolation-suite guards its own.
+  - The 3.3 red-checks are also kept as permanent in-memory mutant tests, plus a job-level-`if` mutant.
+  - Extra shape pins: the `CLASSIFY_*` env, `fetch-depth: 0`, the `kind` output, the push branches, the reduced commands, and the exact guard-line spelling.
+  - A lint follow-up commit.
+  - Integrity **exit 3 (tamper)** on `invariants/sandbox-isolation/README.md`, a one-line doc edit that task 3.4 asked for. Escalated to the owner, who **approved** it (2026-12-03). Ratchet PASS, no attribution trailers. Merged; 3.1–3.6 ticked.

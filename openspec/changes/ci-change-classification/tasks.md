@@ -33,7 +33,7 @@
 
 ## 3. Workflow, workflow-shape test and docs
 
-- [ ] 3.1 Rewrite `.github/workflows/invariants.yml` (design D2–D4).
+- [x] 3.1 Rewrite `.github/workflows/invariants.yml` (design D2–D4).
   - Add a `classify` job: full-history checkout (`fetch-depth: 0`), setup-node 26 with no `npm ci`, run `node scripts/ci/classify-change.mjs`, output `kind`.
   - Give `quality-gate` and `isolation-suite` `needs: classify` and `if: ${{ !cancelled() }}`.
   - Guard every existing step with `needs.classify.outputs.kind != 'prose'`.
@@ -41,15 +41,15 @@
   - Add the `isolation-suite` record step under `== 'prose'`.
   - Keep the Playwright install line, the cache key and every `npx` pin as they are (deploy-config.suite.ts rules).
   - Update the header comment to describe the two paths.
-- [ ] 3.2 Extend `change-classification.suite.ts` with workflow-shape assertions over `invariants.yml`'s text (design D6).
+- [x] 3.2 Extend `change-classification.suite.ts` with workflow-shape assertions over `invariants.yml`'s text (design D6).
   - Both required jobs carry `needs: classify` and `if: ${{ !cancelled() }}`.
   - Every expression that references `needs.classify.outputs.kind` compares with exactly `== 'prose'` or `!= 'prose'`.
   - Each of today's full-pipeline commands is present under a `!= 'prose'` step: build, typecheck, lint, knip, openspec validate, the tripwire, server:test, guard:metro, stores:firestore:test, storage:test, bridge:test, launcher:test, checks:test, invariants, bridge:invariants.
   - The `classify` step runs `node scripts/ci/classify-change.mjs`.
-- [ ] 3.3 Red-check 3.2. Change one guard to `== 'code'`, and separately delete the `bridge:invariants` step; the suite must fail on each.
-- [ ] 3.4 Rewrite the CI row in `docs/harness.md` (:110) to describe the classify job, the reduced and full paths, the always-full push to `main`, and what CI actually runs (correcting "every Node suite" and "all three Chromium runners"). Update `invariants/sandbox-isolation/README.md:81` to match. Only that line: `invariants/` is owner-authored, so the README line is the only edit there.
-- [ ] 3.5 Run `./scripts/gate.sh` and the targeted `npm run server:test -- --only deploy-config` on the chain tip, so the deploy-config workflow rules pass against the new workflow. (Amended at dispatch: gate-full runs once on the merged tip, apply step 10.)
-- [ ] 3.6 Annotate the `docs/design/system-v1/palette.json` exception in `scripts/lib/change-classification.mjs` as reachable only by cross-file flow, so it stays hand-maintained. (Added at dispatch after chain-2's report.)
+- [x] 3.3 Red-check 3.2. Change one guard to `== 'code'`, and separately delete the `bridge:invariants` step; the suite must fail on each.
+- [x] 3.4 Rewrite the CI row in `docs/harness.md` (:110) to describe the classify job, the reduced and full paths, the always-full push to `main`, and what CI actually runs (correcting "every Node suite" and "all three Chromium runners"). Update `invariants/sandbox-isolation/README.md:81` to match. Only that line: `invariants/` is owner-authored, so the README line is the only edit there.
+- [x] 3.5 Run `./scripts/gate.sh` and the targeted `npm run server:test -- --only deploy-config` on the chain tip, so the deploy-config workflow rules pass against the new workflow. (Amended at dispatch: gate-full runs once on the merged tip, apply step 10.)
+- [x] 3.6 Annotate the `docs/design/system-v1/palette.json` exception in `scripts/lib/change-classification.mjs` as reachable only by cross-file flow, so it stays hand-maintained. (Added at dispatch after chain-2's report.)
 
 ## 4. End-to-end verification on GitHub (orchestrator, at closure)
 
