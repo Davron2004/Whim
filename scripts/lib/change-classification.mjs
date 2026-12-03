@@ -1,4 +1,5 @@
 /**
+// scratch: code-path CI check, never merged
  * Which changed paths are prose (spec `ci-change-classification`). CI classifies every run's change
  * as `prose` or `code` before any other job works (`scripts/ci/classify-change.mjs`); the prose-reads
  * check keeps the exceptions honest. Both import this module, so the rules live in one place.
