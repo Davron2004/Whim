@@ -251,3 +251,5 @@ upgrade-to-latest-dependencies reinforced T2, T4, T15 and T18, and added:
   - KEEP: an E2E runner (Sonnet) on the integrated tip with the console read over CDP confirmed zero warnings — the only proof the LogBox toast is gone.
   - ENV: a headless iOS sim clone starts with ConnectHardwareKeyboard on (software keyboard offscreen); `defaults write com.anycognition.whim RCT_jsLocation localhost:<port>` points a reused Debug app at a worktree Metro.
   - Proposals: `redcheck` should refuse a non-executable first test arg and accept `--test-cmd '<string>'`; gate.sh preflight should fail (not warn) on a node major below `.nvmrc`.
+
+<!-- scratch: prose-path CI check, never merged -->
