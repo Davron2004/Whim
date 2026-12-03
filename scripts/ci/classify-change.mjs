@@ -1,21 +1,23 @@
 #!/usr/bin/env node
 /**
- * CI's change classifier (spec `ci-change-classification`): writes `kind=prose` or `kind=code` to
- * `$GITHUB_OUTPUT` and the verdict, its deciding path or reason and the path count to
- * `$GITHUB_STEP_SUMMARY`; to stdout when either is unset. Run from the repo root of a checkout that
- * holds the full history.
+ * CI's change classifier (spec `ci-change-classification`): writes `kind=prose` or `kind=code` and
+ * `count=<changed paths>` to `$GITHUB_OUTPUT` and the verdict, its deciding path or reason and the
+ * path count to `$GITHUB_STEP_SUMMARY`; to stdout when either is unset. Run with the repo root of a
+ * checkout that holds the full history as the working directory. CI runs the copy of this file at
+ * the diff's base commit, so a change that breaks it cannot classify itself.
  *
  * Inputs (environment):
  *   GITHUB_EVENT_NAME                      `pull_request` or `push`; anything else is `code`.
  *   GITHUB_REF                             push: `refs/heads/main` is always `code`; only
  *                                          `refs/heads/integration/**` is diffed.
  *   CLASSIFY_BASE_SHA, CLASSIFY_HEAD_SHA   pull_request: diffed as `base...head` (from the merge base).
- *   CLASSIFY_BEFORE, CLASSIFY_AFTER        push: diffed as `before..after`.
+ *   CLASSIFY_BEFORE, CLASSIFY_AFTER        push: `after` is diffed from `git merge-base origin/main
+ *                                          after`, the same range the PR run on that commit diffs.
  *
  * Whatever it cannot establish is `code`: an all-zero or missing SHA, a commit not in the fetched
- * history, a failing git, an empty diff, and anything thrown. A rename is judged as the deletion of
- * the old path and the addition of the new one. It exits 0 once a verdict is written, 1 when it
- * cannot write `$GITHUB_OUTPUT`.
+ * history, a merge base it cannot compute, a failing git, an empty diff, and anything thrown. A
+ * rename is judged as the deletion of the old path and the addition of the new one. It exits 0 once
+ * a verdict is written, 1 when it cannot write `$GITHUB_OUTPUT`.
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -24,6 +26,7 @@ import { classifyPaths, exceptionFor } from '../lib/change-classification.mjs';
 const SHA = /^[0-9a-f]{7,64}$/;
 const ALL_ZEROS = /^0+$/;
 const INTEGRATION_REF = 'refs/heads/integration/';
+const MAIN = 'origin/main';
 
 function git(args) {
   // eslint-disable-next-line sonarjs/no-os-command-from-path -- intentional: runs in CI's own checkout toolchain, whose `git` on PATH is the one actions/checkout used
@@ -45,7 +48,21 @@ function code(reason) {
   return { kind: 'code', reason, deciding: null, count: 0 };
 }
 
-/** The diff range for this event, or a `code` verdict when there is none to trust. */
+/** The merge base of `origin/main` and `sha`, or null when git cannot compute one. */
+function mergeBaseWithMain(sha) {
+  try {
+    const base = git(['merge-base', MAIN, sha]).trim();
+    return SHA.test(base) ? base : null;
+  } catch (error) {
+    if (typeof error?.status === 'number') return null;
+    throw error;
+  }
+}
+
+/**
+ * The diff range for this event, or a `code` verdict when there is none to trust. A null `from` is
+ * the merge base with `origin/main`, computed once `to` is known to be a commit.
+ */
 function rangeFor(env) {
   const event = env.GITHUB_EVENT_NAME ?? '';
   if (event === 'push') {
@@ -54,7 +71,7 @@ function rangeFor(env) {
     if (!ref.startsWith(INTEGRATION_REF)) return { verdict: code(`push to \`${ref}\`, not an integration branch`) };
     const before = env.CLASSIFY_BEFORE ?? '';
     if (before === '' || ALL_ZEROS.test(before)) return { verdict: code('no base: the push has no `before` commit') };
-    return { from: before, to: env.CLASSIFY_AFTER ?? '', separator: '..' };
+    return { from: null, to: env.CLASSIFY_AFTER ?? '', separator: '..' };
   }
   if (event === 'pull_request') {
     return { from: env.CLASSIFY_BASE_SHA ?? '', to: env.CLASSIFY_HEAD_SHA ?? '', separator: '...' };
@@ -78,11 +95,13 @@ function changedPaths(output) {
 function classify(env) {
   const range = rangeFor(env);
   if (range.verdict) return range.verdict;
-  for (const sha of [range.from, range.to]) {
+  for (const sha of range.from === null ? [range.to] : [range.from, range.to]) {
     if (!SHA.test(sha)) return code(`\`${sha}\` is not a commit SHA`);
     if (!commitExists(sha)) return code(`commit ${sha} is not in the fetched history`);
   }
-  const paths = changedPaths(git(['diff', '--name-status', '--no-renames', '-z', `${range.from}${range.separator}${range.to}`]));
+  const from = range.from ?? mergeBaseWithMain(range.to);
+  if (from === null) return code(`no merge base of ${MAIN} and ${range.to}`);
+  const paths = changedPaths(git(['diff', '--name-status', '--no-renames', '-z', `${from}${range.separator}${range.to}`]));
   if (paths.length === 0) return code('the diff is empty');
   const { kind, offending } = classifyPaths(paths);
   if (kind === 'prose') return { kind, reason: 'every changed path is allowlisted prose', deciding: null, count: paths.length };
@@ -113,7 +132,7 @@ try {
 }
 
 const outputFile = process.env.GITHUB_OUTPUT;
-const outputLine = `kind=${verdict.kind}\n`;
+const outputLine = `kind=${verdict.kind}\ncount=${verdict.count}\n`;
 try {
   if (outputFile) fs.appendFileSync(outputFile, outputLine);
   else process.stdout.write(outputLine);
