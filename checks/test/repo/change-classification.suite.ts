@@ -116,7 +116,176 @@ function push(ref: string, before: string, after: string): Record<string, string
   return { GITHUB_EVENT_NAME: 'push', GITHUB_REF: ref, CLASSIFY_BEFORE: before, CLASSIFY_AFTER: after };
 }
 
-const KNOWN_ANSWERS: { paths: string[]; kind: 'prose' | 'code'; why: string }[] = [
+// ── The workflow's shape (design D3/D6) ─────────────────────────────────────────
+// Text-level: the repo has no YAML library. The parser reads only the indentation the workflow
+// uses (jobs at 2 spaces, job keys at 4, steps `- ` at 6, step keys at 8) and skips comments.
+
+const WORKFLOW = '.github/workflows/invariants.yml';
+const REQUIRED_JOBS = ['quality-gate', 'isolation-suite'] as const;
+const FULL_GUARD = "needs.classify.outputs.kind != 'prose'";
+const PROSE_GUARD = "needs.classify.outputs.kind == 'prose'";
+
+interface YamlKey {
+  readonly inline: string;
+  /** The lines nested under the key, in order, with their indentation. */
+  readonly nested: readonly string[];
+}
+
+const indentOf = (line: string): number => line.length - line.trimStart().length;
+
+/** The keys at exactly `indent` spaces, each with the deeper lines that follow it. */
+function keysAt(lines: readonly string[], indent: number): Map<string, YamlKey> {
+  const keys = new Map<string, { inline: string; nested: string[] }>();
+  let current: { inline: string; nested: string[] } | undefined;
+  for (const line of lines) {
+    if (line.trim() === '' || line.trimStart().startsWith('#')) continue;
+    const key = new RegExp(`^ {${indent}}([\\w-]+):(?: (.*))?$`).exec(line);
+    if (key) {
+      current = { inline: (key[2] ?? '').trim(), nested: [] };
+      keys.set(key[1]!, current);
+    } else if (current && indentOf(line) > indent) {
+      current.nested.push(line);
+    } else {
+      current = undefined;
+    }
+  }
+  return keys;
+}
+
+interface Step {
+  readonly keys: ReadonlyMap<string, YamlKey>;
+  readonly if: string;
+  /** The `run:` script: inline, or a `|` block dedented and joined by newlines. */
+  readonly run: string;
+}
+
+interface Job {
+  readonly keys: ReadonlyMap<string, YamlKey>;
+  readonly steps: readonly Step[];
+}
+
+function parseStep(lines: readonly string[]): Step {
+  const keys = keysAt([lines[0]!.replace(/^ {6}- /, ' '.repeat(8)), ...lines.slice(1)], 8);
+  const run = keys.get('run');
+  let script = run?.inline ?? '';
+  if (run && script === '|') {
+    const depth = Math.min(...run.nested.map(indentOf));
+    script = run.nested.map((line) => line.slice(depth)).join('\n');
+  }
+  return { keys, if: keys.get('if')?.inline ?? '', run: script };
+}
+
+function parseJobs(text: string): Map<string, Job> {
+  const lines = text.split('\n');
+  const start = lines.indexOf('jobs:');
+  const jobs = new Map<string, Job>();
+  if (start === -1) return jobs;
+  for (const [name, job] of keysAt(lines.slice(start + 1), 2)) {
+    const keys = keysAt(job.nested, 4);
+    const stepBlocks: string[][] = [];
+    for (const line of keys.get('steps')?.nested ?? []) {
+      if (line.trimStart().startsWith('#')) continue;
+      if (/^ {6}- /.test(line)) stepBlocks.push([line]);
+      else stepBlocks.at(-1)?.push(line);
+    }
+    jobs.set(name, { keys, steps: stepBlocks.map(parseStep) });
+  }
+  return jobs;
+}
+
+const nestedText = (key: YamlKey | undefined): string => (key?.nested ?? []).map((line) => line.trim()).join('\n');
+
+/** Today's full pipeline: each must stay a `!= 'prose'` step of a required job (spec: superset). */
+const FULL_PIPELINE: { readonly label: string; readonly matches: (run: string) => boolean }[] = [
+  { label: 'build', matches: (run) => run === 'npm run build' },
+  { label: 'typecheck', matches: (run) => run === 'npm run typecheck' },
+  { label: 'lint', matches: (run) => run === 'npm run lint -- --max-warnings 0' },
+  { label: 'knip', matches: (run) => run === 'node_modules/.bin/knip' },
+  { label: 'openspec validate', matches: (run) => run === 'node_modules/.bin/openspec validate --all --strict' },
+  { label: 'scaffolding tripwire', matches: (run) => run.startsWith('! grep -rn ') && run.includes("-e 'TEMP:'") && run.endsWith('src/ 2>/dev/null') },
+  { label: 'server:test', matches: (run) => run === 'npm run server:test' },
+  { label: 'guard:metro', matches: (run) => run === 'npm run guard:metro' },
+  { label: 'stores:firestore:test', matches: (run) => run === 'npm run stores:firestore:test' },
+  { label: 'storage:test', matches: (run) => run === 'npm run storage:test' },
+  { label: 'bridge:test', matches: (run) => run === 'npm run bridge:test' },
+  { label: 'launcher:test', matches: (run) => run === 'npm run launcher:test' },
+  { label: 'checks:test', matches: (run) => run === 'npm run checks:test' },
+  { label: 'invariants', matches: (run) => run === 'npm run invariants' },
+  { label: 'bridge:invariants', matches: (run) => run === 'npm run bridge:invariants' },
+];
+
+/** The reduced quality-gate path (spec: install, build, OpenSpec validation, tracked-weight). */
+const PROSE_QUALITY_GATE = ['npm ci', 'npm run build', 'node_modules/.bin/openspec validate --all --strict', 'npm run checks:test -- --only tracked-weight'];
+
+const CLASSIFY_ENV = [
+  'CLASSIFY_BASE_SHA: ${{ github.event.pull_request.base.sha }}',
+  'CLASSIFY_HEAD_SHA: ${{ github.event.pull_request.head.sha }}',
+  'CLASSIFY_BEFORE: ${{ github.event.before }}',
+  'CLASSIFY_AFTER: ${{ github.event.after }}',
+];
+
+function workflowShapeProblems(text: string): string[] {
+  const problems: string[] = [];
+  const jobs = parseJobs(text);
+  if (!text.includes('    branches: [main, "integration/**"]')) problems.push('the push trigger no longer covers main and integration/**');
+
+  for (const line of text.split('\n')) {
+    const isGuard = line === `        if: ${FULL_GUARD}` || line === `        if: ${PROSE_GUARD}`;
+    const ifValue = /^\s*(?:- )?if:(.*)$/.exec(line)?.[1] ?? '';
+    if ((line.includes('needs.classify.outputs.kind') || /classify|kind/.test(ifValue)) && !isGuard) {
+      problems.push(`a classifier condition is not a step-level \`if: ${FULL_GUARD}\` or \`if: ${PROSE_GUARD}\`: ${JSON.stringify(line.trim())}`);
+    }
+  }
+
+  const classify = jobs.get('classify');
+  const classifier = classify?.steps.find((step) => step.run === 'node scripts/ci/classify-change.mjs');
+  const classifierId = classifier?.keys.get('id')?.inline;
+  if (!classifier || classifierId === undefined) {
+    problems.push('the classify job has no step with an id that runs `node scripts/ci/classify-change.mjs`');
+  } else {
+    if (!nestedText(classify?.keys.get('outputs')).split('\n').includes(`kind: \${{ steps.${classifierId}.outputs.kind }}`)) {
+      problems.push(`the classify job does not output kind from step ${classifierId}`);
+    }
+    const env = nestedText(classifier.keys.get('env')).split('\n');
+    for (const wiring of CLASSIFY_ENV) if (!env.includes(wiring)) problems.push(`the classifier step's env lacks ${wiring}`);
+  }
+  const checkout = classify?.steps.find((step) => step.keys.get('uses')?.inline.startsWith('actions/checkout@'));
+  if (!nestedText(checkout?.keys.get('with')).split('\n').includes('fetch-depth: 0')) problems.push('the classify job does not check out full history (fetch-depth: 0)');
+
+  for (const name of REQUIRED_JOBS) {
+    const job = jobs.get(name);
+    if (!job) {
+      problems.push(`required job ${name} is missing`);
+      continue;
+    }
+    if (job.keys.get('needs')?.inline !== 'classify') problems.push(`${name} lacks \`needs: classify\``);
+    if (job.keys.get('if')?.inline !== '${{ !cancelled() }}') problems.push(`${name} lacks \`if: \${{ !cancelled() }}\``);
+    if (!job.steps.some((step) => step.if === PROSE_GUARD)) problems.push(`${name} has no step for a prose-only change`);
+  }
+
+  const requiredSteps = REQUIRED_JOBS.flatMap((name) => jobs.get(name)?.steps ?? []);
+  for (const { label, matches } of FULL_PIPELINE) {
+    if (!requiredSteps.some((step) => step.if === FULL_GUARD && matches(step.run))) problems.push(`the full pipeline lost its ${label} step (a \`${FULL_GUARD}\` step of a required job)`);
+  }
+  const qualityGate = jobs.get('quality-gate')?.steps ?? [];
+  for (const run of PROSE_QUALITY_GATE) {
+    if (!qualityGate.some((step) => step.if === PROSE_GUARD && step.run === run)) problems.push(`the reduced quality-gate path lost \`${run}\``);
+  }
+  return problems;
+}
+
+/** Replaces exactly one occurrence of `from`, failing loudly if the planted text is not there. */
+function plant(text: string, from: string, to: string): string {
+  const at = text.indexOf(from);
+  assert(at !== -1 && text.indexOf(from, at + 1) === -1, `negative control: ${JSON.stringify(from)} must occur exactly once in ${WORKFLOW}`);
+  return text.slice(0, at) + to + text.slice(at + from.length);
+}
+
+function assertCaught(problems: readonly string[], needle: string, label: string): void {
+  assert(problems.some((problem) => problem.includes(needle)), `${label}: expected a problem naming ${JSON.stringify(needle)}, got ${JSON.stringify(problems)}`);
+}
+
+const KNOWN_ANSWERS:{ paths: string[]; kind: 'prose' | 'code'; why: string }[] = [
   { paths: ['openspec/changes/x/tasks.md', 'docs/decisions.md', 'DEVLOG.md'], kind: 'prose', why: 'spec: openspec, docs and a top-level markdown file' },
   { paths: ['docs/harness.md', 'scripts/gate.sh'], kind: 'code', why: 'spec: one code path makes the change code' },
   { paths: ['docs/sdk-reference.md'], kind: 'code', why: 'spec: an exception is not prose' },
@@ -161,6 +330,36 @@ export async function run(): Promise<void> {
     for (const { glob, readBy } of PROSE_EXCEPTIONS) {
       assert(fs.existsSync(path.join(ROOT, readBy)), `exception ${glob} names reader ${readBy}, which does not exist`);
     }
+  });
+
+  const workflow = fs.readFileSync(path.join(ROOT, WORKFLOW), 'utf8');
+
+  await test('workflow shape: the required jobs fail closed and keep the full pipeline', () => {
+    const problems = workflowShapeProblems(workflow);
+    assert(problems.length === 0, `${WORKFLOW}: ${problems.join('; ')}`);
+  });
+
+  await test('workflow shape: a full-path guard reworded to == code is caught', () => {
+    const bridgeInvariants = `        if: ${FULL_GUARD}\n        run: npm run bridge:invariants\n`;
+    const mutated = plant(workflow, bridgeInvariants, bridgeInvariants.replace("!= 'prose'", "== 'code'"));
+    const problems = workflowShapeProblems(mutated);
+    assertCaught(problems, "needs.classify.outputs.kind == 'code'", '== code guard');
+    assertCaught(problems, 'lost its bridge:invariants step', '== code guard');
+  });
+
+  await test('workflow shape: deleting the bridge:invariants step is caught', () => {
+    const step = `      - name: Run the capability-bridge invariant suite (blocks on red)\n        if: ${FULL_GUARD}\n        run: npm run bridge:invariants\n`;
+    assertCaught(workflowShapeProblems(plant(workflow, step, '')), 'lost its bridge:invariants step', 'deleted step');
+  });
+
+  await test('workflow shape: a dropped needs, or the kind test moved to the job, is caught', () => {
+    const isolationHead = '  isolation-suite:\n    needs: classify\n';
+    assertCaught(workflowShapeProblems(plant(workflow, isolationHead, '  isolation-suite:\n')), 'isolation-suite lacks `needs: classify`', 'dropped needs');
+    const gateHead = '  quality-gate:\n    needs: classify\n    if: ${{ !cancelled() }}\n';
+    const jobLevel = plant(workflow, gateHead, "  quality-gate:\n    needs: classify\n    if: needs.classify.outputs.kind == 'code'\n");
+    const problems = workflowShapeProblems(jobLevel);
+    assertCaught(problems, 'quality-gate lacks `if: ${{ !cancelled() }}`', 'job-level kind test');
+    assertCaught(problems, 'is not a step-level', 'job-level kind test');
   });
 
   const fixture = makeFixture();
