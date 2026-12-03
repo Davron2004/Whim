@@ -14,3 +14,4 @@
   - Red-check 2.4: removing the sdk-reference exception failed the real-repo test naming `inputs.ts:42,50,93`.
   - Known gap: `palette.json` is reached only by cross-file flow and is not detected. The exception stays; the spec requirement was reworded to say so, and the rules-module annotation is carried to chain-3 as a task note.
   - Integrity OK (4 files), ratchet PASS, no attribution trailers. Merged; 2.1–2.4 ticked.
+- 2026-12-03 chain-2 regate-pass; worktree and branch removed.
