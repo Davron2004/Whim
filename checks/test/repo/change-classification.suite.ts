@@ -259,6 +259,10 @@ function guardLineProblems(text: string): string[] {
 
 /** The base commit's copy of the classifier (design D8): never the change's own. */
 const BASE_CLASSIFIER_RUN = 'node "$RUNNER_TEMP/base/scripts/ci/classify-change.mjs"';
+/** A base that predates the classifier (spec: the classifier fails to code): `kind=code`, job green. */
+const MISSING_CLASSIFIER_TEST = 'if [ ! -f "$RUNNER_TEMP/base/scripts/ci/classify-change.mjs" ]; then';
+const MISSING_CLASSIFIER_OUTPUT = 'echo "kind=code" >> "$GITHUB_OUTPUT"';
+const MISSING_CLASSIFIER_SUMMARY = 'base revision has no classifier: full pipeline';
 /** The base checkout: the PR's base, or the push's merge base with origin/main (design D8/D9). */
 const BASE_CHECKOUT_LINES = [
   'base="$CLASSIFY_BASE_SHA"',
@@ -279,19 +283,37 @@ function baseCheckoutProblems(steps: readonly Step[], classifierAt: number): str
   return problems;
 }
 
+/** The classifier step: its script ends by running the base copy. */
+const isClassifierStep = (step: Step): boolean => step.run.trimEnd().split('\n').at(-1)?.trim() === BASE_CLASSIFIER_RUN;
+
+/** The branch for a missing base copy writes `kind=code` and nothing that could read as prose. */
+function missingClassifierProblems(script: string): string[] {
+  const lines = script.split('\n').map((line) => line.trim());
+  const start = lines.indexOf(MISSING_CLASSIFIER_TEST);
+  const end = lines.indexOf('fi', start);
+  if (start === -1 || end === -1) return ['the classifier step has no branch for a base without the classifier'];
+  const branch = lines.slice(start + 1, end);
+  const problems: string[] = [];
+  const outputs = branch.filter((line) => line.includes('GITHUB_OUTPUT'));
+  if (outputs.length !== 1 || outputs[0] !== MISSING_CLASSIFIER_OUTPUT) problems.push(`the missing-classifier branch does not write exactly \`${MISSING_CLASSIFIER_OUTPUT}\`: ${JSON.stringify(outputs)}`);
+  if (branch.some((line) => line.includes('prose'))) problems.push('the missing-classifier branch mentions prose');
+  if (branch.at(-1) !== 'exit 0') problems.push('the missing-classifier branch does not end the step with `exit 0`');
+  return problems;
+}
+
 function classifyJobProblems(classifyJob: Job | undefined): string[] {
   const problems: string[] = [];
   const steps = classifyJob?.steps ?? [];
   const checkout = steps.find((step) => step.keys.get('uses')?.inline.startsWith('actions/checkout@'));
   if (!nestedText(checkout?.keys.get('with')).split('\n').includes('fetch-depth: 0')) problems.push('the classify job does not check out full history (fetch-depth: 0)');
-  const classifierAt = steps.findIndex((step) => step.run === BASE_CLASSIFIER_RUN);
+  const classifierAt = steps.findIndex(isClassifierStep);
   const classifier = steps[classifierAt];
   const classifierId = classifier?.keys.get('id')?.inline;
   if (!classifier || classifierId === undefined) {
     problems.push(`the classify job has no step with an id that runs the base copy, \`${BASE_CLASSIFIER_RUN}\``);
     return problems;
   }
-  problems.push(...baseCheckoutProblems(steps, classifierAt));
+  problems.push(...baseCheckoutProblems(steps, classifierAt), ...missingClassifierProblems(classifier.run));
   const outputs = nestedText(classifyJob?.keys.get('outputs')).split('\n');
   if (!outputs.includes(forcedKind(classifierId))) problems.push(`the classify job does not output kind from step ${classifierId}, forced to code for a push to main`);
   if (!outputs.includes(`count: \${{ steps.${classifierId}.outputs.count }}`)) problems.push(`the classify job does not output count from step ${classifierId}`);
@@ -339,6 +361,33 @@ function plant(text: string, from: string, to: string): string {
   const at = text.indexOf(from);
   assert(at !== -1 && text.indexOf(from, at + 1) === -1, `negative control: ${JSON.stringify(from)} must occur exactly once in ${WORKFLOW}`);
   return text.slice(0, at) + to + text.slice(at + from.length);
+}
+
+/**
+ * Runs the classify step's script as Actions' default shell would, with `$RUNNER_TEMP/base` holding
+ * `baseClassifier` as its classifier, or no classifier when null.
+ */
+function runClassifierStep(script: string, baseClassifier: string | null): { status: number | null; output: string; summary: string; stderr: string } {
+  assert(script !== '', `${WORKFLOW} has no classifier step script to run`);
+  const runnerTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'whim-classify-step-'));
+  try {
+    const classifierDir = path.join(runnerTemp, 'base', 'scripts', 'ci');
+    fs.mkdirSync(classifierDir, { recursive: true });
+    if (baseClassifier !== null) fs.writeFileSync(path.join(classifierDir, 'classify-change.mjs'), baseClassifier);
+    const outputFile = path.join(runnerTemp, 'output');
+    const summaryFile = path.join(runnerTemp, 'summary');
+    fs.writeFileSync(outputFile, '');
+    fs.writeFileSync(summaryFile, '');
+    // eslint-disable-next-line sonarjs/no-os-command-from-path -- the shell Actions runs a step with
+    const shell = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+      encoding: 'utf8',
+      timeout: RUN_TIMEOUT_MS,
+      env: { PATH: process.env.PATH, RUNNER_TEMP: runnerTemp, GITHUB_OUTPUT: outputFile, GITHUB_STEP_SUMMARY: summaryFile },
+    });
+    return { status: shell.status, output: fs.readFileSync(outputFile, 'utf8'), summary: fs.readFileSync(summaryFile, 'utf8'), stderr: shell.stderr };
+  } finally {
+    fs.rmSync(runnerTemp, { recursive: true, force: true });
+  }
 }
 
 function assertCaught(problems: readonly string[], needle: string, label: string): void {
@@ -430,8 +479,30 @@ export async function run(): Promise<void> {
   });
 
   await test("workflow shape: running the change's own classifier copy is caught", () => {
-    const mutated = plant(workflow, `        run: ${BASE_CLASSIFIER_RUN}\n`, '        run: node scripts/ci/classify-change.mjs\n');
+    const mutated = plant(workflow, `          ${BASE_CLASSIFIER_RUN}\n`, '          node scripts/ci/classify-change.mjs\n');
     assertCaught(workflowShapeProblems(mutated), 'runs the base copy', 'PR-copy classifier');
+  });
+
+  await test('workflow shape: a missing-classifier branch that writes prose is caught', () => {
+    const mutated = plant(workflow, `            ${MISSING_CLASSIFIER_OUTPUT}\n`, '            echo "kind=prose" >> "$GITHUB_OUTPUT"\n');
+    const problems = workflowShapeProblems(mutated);
+    assertCaught(problems, 'does not write exactly', 'prose on missing classifier');
+    assertCaught(problems, 'mentions prose', 'prose on missing classifier');
+  });
+
+  const classifierScript = parseJobs(workflow).get('classify')?.steps.find(isClassifierStep)?.run ?? '';
+
+  await test('classify step: a base without the classifier writes kind=code and passes', () => {
+    const outcome = runClassifierStep(classifierScript, null);
+    assert(outcome.status === 0, `expected exit 0, got ${outcome.status}: ${outcome.stderr}`);
+    assert(outcome.output === 'kind=code\n', `expected exactly kind=code in GITHUB_OUTPUT, got ${JSON.stringify(outcome.output)}`);
+    assert(outcome.summary.includes(MISSING_CLASSIFIER_SUMMARY), `the step summary lacks the missing-classifier line: ${JSON.stringify(outcome.summary)}`);
+  });
+
+  await test('classify step: a base classifier that crashes fails the job with no kind', () => {
+    const outcome = runClassifierStep(classifierScript, 'process.exit(3);\n');
+    assert(outcome.status === 3, `expected the base copy's exit 3, got ${outcome.status}: ${outcome.stderr}`);
+    assert(!outcome.output.includes('kind='), `a crashed classifier wrote a kind: ${JSON.stringify(outcome.output)}`);
   });
 
   await test('workflow shape: a base checkout that skips the merge base with origin/main is caught', () => {

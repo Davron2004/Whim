@@ -53,8 +53,9 @@ jobs:
         with:
           node-version: 26
       # The classifier that decides is the base commit's copy, never the change's own: a change
-      # that breaks it cannot classify itself prose. A base without the classifier fails the next
-      # step, so no kind is written and the full path runs.
+      # that breaks it cannot classify itself prose. A base that predates the classifier is `code`
+      # and the job passes (closure's poll reads any red check as a failed PR). A failed base
+      # checkout or a crashing classifier leaves the job red with no kind: the full path runs.
       - name: Check out the diff base's classifier
         env:
           CLASSIFY_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -73,7 +74,13 @@ jobs:
           CLASSIFY_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           CLASSIFY_BEFORE: ${{ github.event.before }}
           CLASSIFY_AFTER: ${{ github.event.after }}
-        run: node "$RUNNER_TEMP/base/scripts/ci/classify-change.mjs"
+        run: |
+          if [ ! -f "$RUNNER_TEMP/base/scripts/ci/classify-change.mjs" ]; then
+            echo "kind=code" >> "$GITHUB_OUTPUT"
+            echo "base revision has no classifier: full pipeline" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node "$RUNNER_TEMP/base/scripts/ci/classify-change.mjs"
 
   quality-gate:
     needs: classify
