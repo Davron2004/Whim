@@ -6,9 +6,7 @@ Created by syncing change `sonar-recurrence-ledger`. Tracks recurring SonarCloud
 findings across fix rounds via an append-only ledger, surfaces recurrence-based
 promotion candidates in the critic's report, and keeps promotion of a candidate
 into a standing lint rule a human-ratified Class-1 change — never automated.
-
 ## Requirements
-
 ### Requirement: An append-only recurrence ledger records every external finding
 
 The repo SHALL carry `openspec/critic/sonar-ledger.md`, an append-only ledger with one line per SonarCloud finding per fix round, in the form `- <YYYY-MM-DD> <run-id> <rule-id> <path>:<line>`, where `run-id` is the OpenSpec change id of the fix round and `rule-id` is the SonarCloud rule (e.g. `S2871`). Existing lines SHALL never be edited or removed. The file's header comment SHALL document the grammar and the append discipline. The ledger format SHALL NOT be the `fixloop.sh stale` evidence-file grammar.
@@ -39,7 +37,7 @@ The critic's report SHALL include a `## Recurring external findings` section tha
 
 ### Requirement: Promotion remains a human-ratified Class-1 change
 
-Acting on a promotion candidate SHALL be a separate change that edits `.eslintrc.js` (or adds an equivalent rule), ratified by a human under the fix-vs-relax checklist as a check-strengthening edit. No agent or hook SHALL apply a promotion automatically from the ledger or the critic report.
+Acting on a promotion candidate SHALL be a separate change that edits `eslint.config.mjs` (or adds an equivalent rule), ratified by a human under the fix-vs-relax checklist as a check-strengthening edit. No agent or hook SHALL apply a promotion automatically from the ledger or the critic report.
 
 #### Scenario: Candidate is promoted
 
@@ -54,3 +52,4 @@ The critic-run scoping rule SHALL select the newest **date-named** (`YYYY-MM-DD.
 
 - **WHEN** the ledger is the most recently modified file in `openspec/critic/` and a critic run starts
 - **THEN** scoping still resolves "since the last report" to the newest date-named report file
+
