@@ -166,11 +166,11 @@ interface Job {
 
 function parseStep(lines: readonly string[]): Step {
   const keys = keysAt([lines[0]!.replace(/^ {6}- /, ' '.repeat(8)), ...lines.slice(1)], 8);
-  const run = keys.get('run');
-  let script = run?.inline ?? '';
-  if (run && script === '|') {
-    const depth = Math.min(...run.nested.map(indentOf));
-    script = run.nested.map((line) => line.slice(depth)).join('\n');
+  const runKey = keys.get('run');
+  let script = runKey?.inline ?? '';
+  if (runKey && script === '|') {
+    const depth = Math.min(...runKey.nested.map(indentOf));
+    script = runKey.nested.map((line) => line.slice(depth)).join('\n');
   }
   return { keys, if: keys.get('if')?.inline ?? '', run: script };
 }
@@ -196,22 +196,22 @@ function parseJobs(text: string): Map<string, Job> {
 const nestedText = (key: YamlKey | undefined): string => (key?.nested ?? []).map((line) => line.trim()).join('\n');
 
 /** Today's full pipeline: each must stay a `!= 'prose'` step of a required job (spec: superset). */
-const FULL_PIPELINE: { readonly label: string; readonly matches: (run: string) => boolean }[] = [
-  { label: 'build', matches: (run) => run === 'npm run build' },
-  { label: 'typecheck', matches: (run) => run === 'npm run typecheck' },
-  { label: 'lint', matches: (run) => run === 'npm run lint -- --max-warnings 0' },
-  { label: 'knip', matches: (run) => run === 'node_modules/.bin/knip' },
-  { label: 'openspec validate', matches: (run) => run === 'node_modules/.bin/openspec validate --all --strict' },
-  { label: 'scaffolding tripwire', matches: (run) => run.startsWith('! grep -rn ') && run.includes("-e 'TEMP:'") && run.endsWith('src/ 2>/dev/null') },
-  { label: 'server:test', matches: (run) => run === 'npm run server:test' },
-  { label: 'guard:metro', matches: (run) => run === 'npm run guard:metro' },
-  { label: 'stores:firestore:test', matches: (run) => run === 'npm run stores:firestore:test' },
-  { label: 'storage:test', matches: (run) => run === 'npm run storage:test' },
-  { label: 'bridge:test', matches: (run) => run === 'npm run bridge:test' },
-  { label: 'launcher:test', matches: (run) => run === 'npm run launcher:test' },
-  { label: 'checks:test', matches: (run) => run === 'npm run checks:test' },
-  { label: 'invariants', matches: (run) => run === 'npm run invariants' },
-  { label: 'bridge:invariants', matches: (run) => run === 'npm run bridge:invariants' },
+const FULL_PIPELINE: { readonly label: string; readonly matches: (script: string) => boolean }[] = [
+  { label: 'build', matches: (script) => script === 'npm run build' },
+  { label: 'typecheck', matches: (script) => script === 'npm run typecheck' },
+  { label: 'lint', matches: (script) => script === 'npm run lint -- --max-warnings 0' },
+  { label: 'knip', matches: (script) => script === 'node_modules/.bin/knip' },
+  { label: 'openspec validate', matches: (script) => script === 'node_modules/.bin/openspec validate --all --strict' },
+  { label: 'scaffolding tripwire', matches: (script) => script.startsWith('! grep -rn ') && script.includes("-e 'TEMP:'") && script.endsWith('src/ 2>/dev/null') },
+  { label: 'server:test', matches: (script) => script === 'npm run server:test' },
+  { label: 'guard:metro', matches: (script) => script === 'npm run guard:metro' },
+  { label: 'stores:firestore:test', matches: (script) => script === 'npm run stores:firestore:test' },
+  { label: 'storage:test', matches: (script) => script === 'npm run storage:test' },
+  { label: 'bridge:test', matches: (script) => script === 'npm run bridge:test' },
+  { label: 'launcher:test', matches: (script) => script === 'npm run launcher:test' },
+  { label: 'checks:test', matches: (script) => script === 'npm run checks:test' },
+  { label: 'invariants', matches: (script) => script === 'npm run invariants' },
+  { label: 'bridge:invariants', matches: (script) => script === 'npm run bridge:invariants' },
 ];
 
 /** The reduced quality-gate path (spec: install, build, OpenSpec validation, tracked-weight). */
@@ -224,11 +224,9 @@ const CLASSIFY_ENV = [
   'CLASSIFY_AFTER: ${{ github.event.after }}',
 ];
 
-function workflowShapeProblems(text: string): string[] {
+/** Every line that tests the classifier's output is a step-level guard in exactly one of two forms. */
+function guardLineProblems(text: string): string[] {
   const problems: string[] = [];
-  const jobs = parseJobs(text);
-  if (!text.includes('    branches: [main, "integration/**"]')) problems.push('the push trigger no longer covers main and integration/**');
-
   for (const line of text.split('\n')) {
     const isGuard = line === `        if: ${FULL_GUARD}` || line === `        if: ${PROSE_GUARD}`;
     const ifValue = /^\s*(?:- )?if:(.*)$/.exec(line)?.[1] ?? '';
@@ -236,40 +234,49 @@ function workflowShapeProblems(text: string): string[] {
       problems.push(`a classifier condition is not a step-level \`if: ${FULL_GUARD}\` or \`if: ${PROSE_GUARD}\`: ${JSON.stringify(line.trim())}`);
     }
   }
+  return problems;
+}
 
-  const classify = jobs.get('classify');
-  const classifier = classify?.steps.find((step) => step.run === 'node scripts/ci/classify-change.mjs');
+function classifyJobProblems(classifyJob: Job | undefined): string[] {
+  const problems: string[] = [];
+  const checkout = classifyJob?.steps.find((step) => step.keys.get('uses')?.inline.startsWith('actions/checkout@'));
+  if (!nestedText(checkout?.keys.get('with')).split('\n').includes('fetch-depth: 0')) problems.push('the classify job does not check out full history (fetch-depth: 0)');
+  const classifier = classifyJob?.steps.find((step) => step.run === 'node scripts/ci/classify-change.mjs');
   const classifierId = classifier?.keys.get('id')?.inline;
   if (!classifier || classifierId === undefined) {
     problems.push('the classify job has no step with an id that runs `node scripts/ci/classify-change.mjs`');
-  } else {
-    if (!nestedText(classify?.keys.get('outputs')).split('\n').includes(`kind: \${{ steps.${classifierId}.outputs.kind }}`)) {
-      problems.push(`the classify job does not output kind from step ${classifierId}`);
-    }
-    const env = nestedText(classifier.keys.get('env')).split('\n');
-    for (const wiring of CLASSIFY_ENV) if (!env.includes(wiring)) problems.push(`the classifier step's env lacks ${wiring}`);
+    return problems;
   }
-  const checkout = classify?.steps.find((step) => step.keys.get('uses')?.inline.startsWith('actions/checkout@'));
-  if (!nestedText(checkout?.keys.get('with')).split('\n').includes('fetch-depth: 0')) problems.push('the classify job does not check out full history (fetch-depth: 0)');
+  if (!nestedText(classifyJob?.keys.get('outputs')).split('\n').includes(`kind: \${{ steps.${classifierId}.outputs.kind }}`)) {
+    problems.push(`the classify job does not output kind from step ${classifierId}`);
+  }
+  const env = nestedText(classifier.keys.get('env')).split('\n');
+  for (const wiring of CLASSIFY_ENV) if (!env.includes(wiring)) problems.push(`the classifier step's env lacks ${wiring}`);
+  return problems;
+}
 
-  for (const name of REQUIRED_JOBS) {
-    const job = jobs.get(name);
-    if (!job) {
-      problems.push(`required job ${name} is missing`);
-      continue;
-    }
-    if (job.keys.get('needs')?.inline !== 'classify') problems.push(`${name} lacks \`needs: classify\``);
-    if (job.keys.get('if')?.inline !== '${{ !cancelled() }}') problems.push(`${name} lacks \`if: \${{ !cancelled() }}\``);
-    if (!job.steps.some((step) => step.if === PROSE_GUARD)) problems.push(`${name} has no step for a prose-only change`);
-  }
+function requiredJobProblems(name: string, job: Job | undefined): string[] {
+  if (!job) return [`required job ${name} is missing`];
+  const problems: string[] = [];
+  if (job.keys.get('needs')?.inline !== 'classify') problems.push(`${name} lacks \`needs: classify\``);
+  if (job.keys.get('if')?.inline !== '${{ !cancelled() }}') problems.push(`${name} lacks \`if: \${{ !cancelled() }}\``);
+  if (!job.steps.some((step) => step.if === PROSE_GUARD)) problems.push(`${name} has no step for a prose-only change`);
+  return problems;
+}
+
+function workflowShapeProblems(text: string): string[] {
+  const jobs = parseJobs(text);
+  const problems = [...guardLineProblems(text), ...classifyJobProblems(jobs.get('classify'))];
+  if (!text.includes('    branches: [main, "integration/**"]')) problems.push('the push trigger no longer covers main and integration/**');
+  for (const name of REQUIRED_JOBS) problems.push(...requiredJobProblems(name, jobs.get(name)));
 
   const requiredSteps = REQUIRED_JOBS.flatMap((name) => jobs.get(name)?.steps ?? []);
   for (const { label, matches } of FULL_PIPELINE) {
     if (!requiredSteps.some((step) => step.if === FULL_GUARD && matches(step.run))) problems.push(`the full pipeline lost its ${label} step (a \`${FULL_GUARD}\` step of a required job)`);
   }
   const qualityGate = jobs.get('quality-gate')?.steps ?? [];
-  for (const run of PROSE_QUALITY_GATE) {
-    if (!qualityGate.some((step) => step.if === PROSE_GUARD && step.run === run)) problems.push(`the reduced quality-gate path lost \`${run}\``);
+  for (const command of PROSE_QUALITY_GATE) {
+    if (!qualityGate.some((step) => step.if === PROSE_GUARD && step.run === command)) problems.push(`the reduced quality-gate path lost \`${command}\``);
   }
   return problems;
 }
