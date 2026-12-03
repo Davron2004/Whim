@@ -9,9 +9,10 @@
 # sandbox). It is NOT the acceptance — the authoritative pass is on-device on the Android
 # System WebView (§8 / docs/decisions.md #35), which runs on a slower cadence.
 #
-# Two paths (spec ci-change-classification). The `classify` job diffs the change and outputs
-# `kind`: `prose` when every changed path is prose (scripts/lib/change-classification.mjs),
-# otherwise `code`. A push to main is always `code`, and every failure in the classifier is `code`.
+# Two paths (spec ci-change-classification). The `classify` job runs the diff base's copy of the
+# classifier, which diffs the change and outputs `kind`: `prose` when every changed path is prose
+# (scripts/lib/change-classification.mjs), otherwise `code`. The job forces `code` for a push to
+# main itself, and every failure in the classifier is `code`.
 # - Full path: every step guarded `!= 'prose'`. It runs on `code` AND on a missing, empty or
 #   unexpected output, so a broken classifier runs everything (fail closed).
 # - Reduced path, `== 'prose'` only: quality-gate runs install, build, OpenSpec validation and the
@@ -36,9 +37,14 @@ jobs:
   classify:
     runs-on: ubuntu-latest
     outputs:
-      kind: ${{ steps.classify.outputs.kind }}
+      # A push to main is code here, whatever the classifier says: no classifier change can turn
+      # the backstop off.
+      kind: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'code' || steps.classify.outputs.kind }}
+      count: ${{ steps.classify.outputs.count }}
     steps:
-      # Full history: the classifier diffs base...head (pull_request) or before..after (push).
+      # Full history of every branch (fetch-depth 0 fetches refs/heads/* as origin/*, so origin/main
+      # exists on a push too): the classifier diffs base...head (pull_request) or from the merge
+      # base with origin/main (push).
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -46,6 +52,21 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 26
+      # The classifier that decides is the base commit's copy, never the change's own: a change
+      # that breaks it cannot classify itself prose. A base that predates the classifier is `code`
+      # and the job passes (closure's poll reads any red check as a failed PR). A failed base
+      # checkout or a crashing classifier leaves the job red with no kind: the full path runs.
+      - name: Check out the diff base's classifier
+        env:
+          CLASSIFY_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CLASSIFY_AFTER: ${{ github.event.after }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            base="$CLASSIFY_BASE_SHA"
+          else
+            base="$(git merge-base origin/main "$CLASSIFY_AFTER")"
+          fi
+          git worktree add --detach "$RUNNER_TEMP/base" "$base"
       - name: Classify the change as prose or code
         id: classify
         env:
@@ -53,7 +74,13 @@ jobs:
           CLASSIFY_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           CLASSIFY_BEFORE: ${{ github.event.before }}
           CLASSIFY_AFTER: ${{ github.event.after }}
-        run: node scripts/ci/classify-change.mjs
+        run: |
+          if [ ! -f "$RUNNER_TEMP/base/scripts/ci/classify-change.mjs" ]; then
+            echo "kind=code" >> "$GITHUB_OUTPUT"
+            echo "base revision has no classifier: full pipeline" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node "$RUNNER_TEMP/base/scripts/ci/classify-change.mjs"
 
   quality-gate:
     needs: classify
@@ -120,7 +147,9 @@ jobs:
     steps:
       - name: Record a prose-only change
         if: needs.classify.outputs.kind == 'prose'
-        run: echo "prose-only change (see the classify job's summary); the full suite runs on the push to main"
+        env:
+          CHANGED_PATHS: ${{ needs.classify.outputs.count }}
+        run: echo "prose-only change of $CHANGED_PATHS paths (see the classify job's summary); the full suite runs on the push to main"
       - uses: actions/checkout@v5
         if: needs.classify.outputs.kind != 'prose'
       - uses: actions/setup-node@v5

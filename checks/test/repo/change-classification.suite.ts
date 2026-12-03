@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test, assert } from '../harness';
-import { PROSE_EXCEPTIONS, classifyPaths, isProsePath, matchGlob } from '../../../scripts/lib/change-classification.mjs';
+import { PROSE_EXCEPTIONS, PROSE_GLOBS, classifyPaths, isProsePath, matchGlob } from '../../../scripts/lib/change-classification.mjs';
 
 const ROOT = process.cwd();
 const CLI = path.join(ROOT, 'scripts', 'ci', 'classify-change.mjs');
@@ -35,14 +35,21 @@ function gitEnv(home: string): NodeJS.ProcessEnv {
 interface Fixture {
   readonly tmp: string;
   readonly repo: string;
-  /** c0 root; c1 prose-only; c2 code; c3 renames docs/deploy.md into docs/archive/; c4 empty. */
+  /**
+   * A staging branch over `origin/main` = c0: c1 prose-only; c2 code; c3 renames docs/deploy.md
+   * into docs/archive/; c4 empty; c5 prose names with a space and non-ASCII letters; c6 changes only
+   * the progress ledger; c7 adds code under such a name.
+   */
   readonly commits: readonly string[];
-  /** A root commit unrelated to c0..c4: no merge base with any of them. */
+  /** A root commit unrelated to c0..c7: no merge base with any of them. */
   readonly orphan: string;
 }
 
-function makeFixture(): Fixture {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'whim-classify-change-'));
+const SPACED_PROSE = ['docs/release notes.md', 'docs/café-ünïcode.md'];
+const SPACED_CODE = 'src/naïve file.ts';
+
+/** Builds the fixture repo inside `tmp`, which the caller creates and removes. */
+function makeFixture(tmp: string): Fixture {
   const repo = path.join(tmp, 'repo');
   fs.mkdirSync(repo);
   const env = gitEnv(tmp);
@@ -62,6 +69,7 @@ function makeFixture(): Fixture {
   write('docs/decisions.md', '# decisions\n');
   write('src/a.ts', 'export const a = 1;\n');
   const c0 = commit('c0');
+  git('update-ref', 'refs/remotes/origin/main', c0);
   write('openspec/changes/x/tasks.md', '- [ ] 1.1\n');
   write('docs/decisions.md', '# decisions\n\n1. one\n');
   write('DEVLOG.md', '# devlog\n');
@@ -73,37 +81,49 @@ function makeFixture(): Fixture {
   git('mv', 'docs/deploy.md', 'docs/archive/deploy.md');
   const c3 = commit('c3');
   const c4 = commit('c4', '--allow-empty');
+  for (const file of SPACED_PROSE) write(file, '# notes\n');
+  const c5 = commit('c5');
+  write('openspec/changes/x/progress.md', '# progress\n');
+  const c6 = commit('c6');
+  write(SPACED_CODE, 'export const b = 2;\n');
+  const c7 = commit('c7');
   const orphan = git('commit-tree', `${c0}^{tree}`, '-m', 'unrelated root');
-  return { tmp, repo, commits: [c0, c1, c2, c3, c4], orphan };
+  return { tmp, repo, commits: [c0, c1, c2, c3, c4, c5, c6, c7], orphan };
 }
 
 interface ClassifierRun {
   readonly status: number | null;
   readonly output: string;
   readonly summary: string;
+  readonly stdout: string;
   readonly stderr: string;
 }
 
 let runCount = 0;
 
-/** Runs the CLI in the fixture repo with exactly `vars` as its GitHub environment. */
+/**
+ * Runs the CLI in the fixture repo with `vars` as its GitHub environment. `output` reads the
+ * per-run output file, which `vars.GITHUB_OUTPUT` may redirect elsewhere.
+ */
 function classify(fixture: Fixture, vars: Record<string, string>, pathOverride?: string): ClassifierRun {
   runCount += 1;
   const outputFile = path.join(fixture.tmp, `output-${runCount}`);
   const summaryFile = path.join(fixture.tmp, `summary-${runCount}`);
   fs.writeFileSync(outputFile, '');
   fs.writeFileSync(summaryFile, '');
-  const env: NodeJS.ProcessEnv = { ...gitEnv(fixture.tmp), ...vars, GITHUB_OUTPUT: outputFile, GITHUB_STEP_SUMMARY: summaryFile };
+  const env: NodeJS.ProcessEnv = { ...gitEnv(fixture.tmp), GITHUB_OUTPUT: outputFile, GITHUB_STEP_SUMMARY: summaryFile, ...vars };
   if (pathOverride !== undefined) env.PATH = pathOverride;
   const child = spawnSync(process.execPath, [CLI], { cwd: fixture.repo, env, encoding: 'utf8', timeout: RUN_TIMEOUT_MS });
   if (child.error) throw child.error;
-  return { status: child.status, output: fs.readFileSync(outputFile, 'utf8'), summary: fs.readFileSync(summaryFile, 'utf8'), stderr: child.stderr };
+  return { status: child.status, output: fs.readFileSync(outputFile, 'utf8'), summary: fs.readFileSync(summaryFile, 'utf8'), stdout: child.stdout, stderr: child.stderr };
 }
 
 function assertVerdict(r: ClassifierRun, kind: 'prose' | 'code', summaryNeedle: string, label: string): void {
   const detail = `output ${JSON.stringify(r.output)}; summary ${JSON.stringify(r.summary)}; stderr ${JSON.stringify(r.stderr)}`;
   assert(r.status === 0, `${label}: expected exit 0, got ${String(r.status)}; ${detail}`);
-  assert(r.output === `kind=${kind}\n`, `${label}: expected exactly kind=${kind} in GITHUB_OUTPUT; ${detail}`);
+  const lines = /^kind=(\w+)\ncount=(\d+)\n$/.exec(r.output);
+  assert(lines?.[1] === kind, `${label}: expected exactly kind=${kind} and a count in GITHUB_OUTPUT; ${detail}`);
+  assert(r.summary.includes(`- Changed paths: ${lines?.[2] ?? 'none'}\n`), `${label}: the count output disagrees with the step summary; ${detail}`);
   assert(r.summary.includes(`\`${kind}\``), `${label}: the step summary does not state the verdict; ${detail}`);
   assert(r.summary.includes(summaryNeedle), `${label}: the step summary does not name ${JSON.stringify(summaryNeedle)}; ${detail}`);
 }
@@ -237,22 +257,77 @@ function guardLineProblems(text: string): string[] {
   return problems;
 }
 
+/** The base commit's copy of the classifier (design D8): never the change's own. */
+const BASE_CLASSIFIER_RUN = 'node "$RUNNER_TEMP/base/scripts/ci/classify-change.mjs"';
+/** A base that predates the classifier (spec: the classifier fails to code): `kind=code`, job green. */
+const MISSING_CLASSIFIER_TEST = 'if [ ! -f "$RUNNER_TEMP/base/scripts/ci/classify-change.mjs" ]; then';
+const MISSING_CLASSIFIER_OUTPUT = 'echo "kind=code" >> "$GITHUB_OUTPUT"';
+const MISSING_CLASSIFIER_SUMMARY = 'base revision has no classifier: full pipeline';
+/** The base checkout: the PR's base, or the push's merge base with origin/main (design D8/D9). */
+const BASE_CHECKOUT_LINES = [
+  'base="$CLASSIFY_BASE_SHA"',
+  'base="$(git merge-base origin/main "$CLASSIFY_AFTER")"',
+  'git worktree add --detach "$RUNNER_TEMP/base" "$base"',
+];
+const BASE_CHECKOUT_ENV = CLASSIFY_ENV.filter((wiring) => wiring.startsWith('CLASSIFY_BASE_SHA:') || wiring.startsWith('CLASSIFY_AFTER:'));
+const forcedKind = (id: string): string => `kind: \${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'code' || steps.${id}.outputs.kind }}`;
+
+function baseCheckoutProblems(steps: readonly Step[], classifierAt: number): string[] {
+  const checkoutAt = steps.findIndex((step) => step.run.split('\n').some((line) => line.trim() === BASE_CHECKOUT_LINES[2]));
+  if (checkoutAt === -1 || checkoutAt > classifierAt) return ['the classify job does not check out the diff base into $RUNNER_TEMP/base before the classifier step'];
+  const problems: string[] = [];
+  const script = steps[checkoutAt]!.run.split('\n').map((line) => line.trim());
+  for (const line of BASE_CHECKOUT_LINES) if (!script.includes(line)) problems.push(`the base checkout lacks \`${line}\``);
+  const env = nestedText(steps[checkoutAt]!.keys.get('env')).split('\n');
+  for (const wiring of BASE_CHECKOUT_ENV) if (!env.includes(wiring)) problems.push(`the base checkout's env lacks ${wiring}`);
+  return problems;
+}
+
+/** The classifier step: its script ends by running the base copy. */
+const isClassifierStep = (step: Step): boolean => step.run.trimEnd().split('\n').at(-1)?.trim() === BASE_CLASSIFIER_RUN;
+
+/** The branch for a missing base copy writes `kind=code` and nothing that could read as prose. */
+function missingClassifierProblems(script: string): string[] {
+  const lines = script.split('\n').map((line) => line.trim());
+  const start = lines.indexOf(MISSING_CLASSIFIER_TEST);
+  const end = lines.indexOf('fi', start);
+  if (start === -1 || end === -1) return ['the classifier step has no branch for a base without the classifier'];
+  const branch = lines.slice(start + 1, end);
+  const problems: string[] = [];
+  const outputs = branch.filter((line) => line.includes('GITHUB_OUTPUT'));
+  if (outputs.length !== 1 || outputs[0] !== MISSING_CLASSIFIER_OUTPUT) problems.push(`the missing-classifier branch does not write exactly \`${MISSING_CLASSIFIER_OUTPUT}\`: ${JSON.stringify(outputs)}`);
+  if (branch.some((line) => line.includes('prose'))) problems.push('the missing-classifier branch mentions prose');
+  if (branch.at(-1) !== 'exit 0') problems.push('the missing-classifier branch does not end the step with `exit 0`');
+  return problems;
+}
+
 function classifyJobProblems(classifyJob: Job | undefined): string[] {
   const problems: string[] = [];
-  const checkout = classifyJob?.steps.find((step) => step.keys.get('uses')?.inline.startsWith('actions/checkout@'));
+  const steps = classifyJob?.steps ?? [];
+  const checkout = steps.find((step) => step.keys.get('uses')?.inline.startsWith('actions/checkout@'));
   if (!nestedText(checkout?.keys.get('with')).split('\n').includes('fetch-depth: 0')) problems.push('the classify job does not check out full history (fetch-depth: 0)');
-  const classifier = classifyJob?.steps.find((step) => step.run === 'node scripts/ci/classify-change.mjs');
+  const classifierAt = steps.findIndex(isClassifierStep);
+  const classifier = steps[classifierAt];
   const classifierId = classifier?.keys.get('id')?.inline;
   if (!classifier || classifierId === undefined) {
-    problems.push('the classify job has no step with an id that runs `node scripts/ci/classify-change.mjs`');
+    problems.push(`the classify job has no step with an id that runs the base copy, \`${BASE_CLASSIFIER_RUN}\``);
     return problems;
   }
-  if (!nestedText(classifyJob?.keys.get('outputs')).split('\n').includes(`kind: \${{ steps.${classifierId}.outputs.kind }}`)) {
-    problems.push(`the classify job does not output kind from step ${classifierId}`);
-  }
+  problems.push(...baseCheckoutProblems(steps, classifierAt), ...missingClassifierProblems(classifier.run));
+  const outputs = nestedText(classifyJob?.keys.get('outputs')).split('\n');
+  if (!outputs.includes(forcedKind(classifierId))) problems.push(`the classify job does not output kind from step ${classifierId}, forced to code for a push to main`);
+  if (!outputs.includes(`count: \${{ steps.${classifierId}.outputs.count }}`)) problems.push(`the classify job does not output count from step ${classifierId}`);
   const env = nestedText(classifier.keys.get('env')).split('\n');
   for (const wiring of CLASSIFY_ENV) if (!env.includes(wiring)) problems.push(`the classifier step's env lacks ${wiring}`);
   return problems;
+}
+
+/** The isolation-suite prose step prints the changed-path count. */
+function recordStepProblems(isolation: Job | undefined): string[] {
+  const record = isolation?.steps.find((step) => step.if === PROSE_GUARD);
+  const env = nestedText(record?.keys.get('env')).split('\n');
+  if (env.includes('CHANGED_PATHS: ${{ needs.classify.outputs.count }}') && record!.run.includes('$CHANGED_PATHS')) return [];
+  return ['the isolation-suite record step does not print the changed-path count (needs.classify.outputs.count)'];
 }
 
 function requiredJobProblems(name: string, job: Job | undefined): string[] {
@@ -266,7 +341,7 @@ function requiredJobProblems(name: string, job: Job | undefined): string[] {
 
 function workflowShapeProblems(text: string): string[] {
   const jobs = parseJobs(text);
-  const problems = [...guardLineProblems(text), ...classifyJobProblems(jobs.get('classify'))];
+  const problems = [...guardLineProblems(text), ...classifyJobProblems(jobs.get('classify')), ...recordStepProblems(jobs.get('isolation-suite'))];
   if (!text.includes('    branches: [main, "integration/**"]')) problems.push('the push trigger no longer covers main and integration/**');
   for (const name of REQUIRED_JOBS) problems.push(...requiredJobProblems(name, jobs.get(name)));
 
@@ -286,6 +361,33 @@ function plant(text: string, from: string, to: string): string {
   const at = text.indexOf(from);
   assert(at !== -1 && text.indexOf(from, at + 1) === -1, `negative control: ${JSON.stringify(from)} must occur exactly once in ${WORKFLOW}`);
   return text.slice(0, at) + to + text.slice(at + from.length);
+}
+
+/**
+ * Runs the classify step's script as Actions' default shell would, with `$RUNNER_TEMP/base` holding
+ * `baseClassifier` as its classifier, or no classifier when null.
+ */
+function runClassifierStep(script: string, baseClassifier: string | null): { status: number | null; output: string; summary: string; stderr: string } {
+  assert(script !== '', `${WORKFLOW} has no classifier step script to run`);
+  const runnerTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'whim-classify-step-'));
+  try {
+    const classifierDir = path.join(runnerTemp, 'base', 'scripts', 'ci');
+    fs.mkdirSync(classifierDir, { recursive: true });
+    if (baseClassifier !== null) fs.writeFileSync(path.join(classifierDir, 'classify-change.mjs'), baseClassifier);
+    const outputFile = path.join(runnerTemp, 'output');
+    const summaryFile = path.join(runnerTemp, 'summary');
+    fs.writeFileSync(outputFile, '');
+    fs.writeFileSync(summaryFile, '');
+    // eslint-disable-next-line sonarjs/no-os-command-from-path -- the shell Actions runs a step with
+    const shell = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+      encoding: 'utf8',
+      timeout: RUN_TIMEOUT_MS,
+      env: { PATH: process.env.PATH, RUNNER_TEMP: runnerTemp, GITHUB_OUTPUT: outputFile, GITHUB_STEP_SUMMARY: summaryFile },
+    });
+    return { status: shell.status, output: fs.readFileSync(outputFile, 'utf8'), summary: fs.readFileSync(summaryFile, 'utf8'), stderr: shell.stderr };
+  } finally {
+    fs.rmSync(runnerTemp, { recursive: true, force: true });
+  }
 }
 
 function assertCaught(problems: readonly string[], needle: string, label: string): void {
@@ -308,7 +410,13 @@ const KNOWN_ANSWERS:{ paths: string[]; kind: 'prose' | 'code'; why: string }[] =
   { paths: ['.claude/commands/opsx/apply.md'], kind: 'prose', why: 'markdown deep under .claude' },
   { paths: ['.claude/README.md'], kind: 'prose', why: 'markdown directly under .claude (** matches no directory)' },
   { paths: ['.claude/settings.json'], kind: 'code', why: 'a non-markdown file under .claude' },
-  { paths: ['openspec/changes/x/handoff/a.json'], kind: 'prose', why: 'anything under openspec' },
+  { paths: ['openspec/changes/x/handoff/a.md', 'openspec/changes/x/evidence/shot.png'], kind: 'prose', why: 'prose extensions under openspec' },
+  { paths: ['openspec/changes/x/handoff/a.json'], kind: 'code', why: 'spec: a .json is code wherever it lives' },
+  { paths: ['docs/notes/x.ts'], kind: 'code', why: 'spec: a source file under docs is code (tsc and ESLint read it)' },
+  { paths: ['docs/x.json'], kind: 'code', why: 'spec: a .json under docs is code' },
+  { paths: ['openspec/changes/x/.openspec.yaml'], kind: 'prose', why: 'a dot-named file with a prose extension' },
+  { paths: ['docs/.gitignore'], kind: 'code', why: 'spec: a dotfile has no extension, so it is code' },
+  { paths: ['docs/design/notes'], kind: 'code', why: 'no extension at all' },
   { paths: [], kind: 'code', why: 'no paths prove nothing' },
 ];
 
@@ -328,7 +436,8 @@ export async function run(): Promise<void> {
       const sample = glob.replace('**', 'sample.md');
       assert(matchGlob(glob, sample), `${glob} does not match ${sample}: the sample is wrong`);
       assert(!isProsePath(sample), `${sample} (exception ${glob}) is classified prose`);
-      assert(isProsePath(sample, { exceptions: [] }), `${sample} is not prose even with no exceptions: the exception ${glob} covers no prose path`);
+      // palette.json is code by its extension too; the rules module keeps it to record its reader.
+      assert(PROSE_GLOBS.some((prose) => matchGlob(prose, sample)), `${sample} lies outside every prose glob: the exception ${glob} covers no prose-looking path`);
     }
   });
 
@@ -369,9 +478,53 @@ export async function run(): Promise<void> {
     assertCaught(problems, 'is not a step-level', 'job-level kind test');
   });
 
-  const fixture = makeFixture();
-  const [c0, c1, c2, c3, c4] = fixture.commits;
+  await test("workflow shape: running the change's own classifier copy is caught", () => {
+    const mutated = plant(workflow, `          ${BASE_CLASSIFIER_RUN}\n`, '          node scripts/ci/classify-change.mjs\n');
+    assertCaught(workflowShapeProblems(mutated), 'runs the base copy', 'PR-copy classifier');
+  });
+
+  await test('workflow shape: a missing-classifier branch that writes prose is caught', () => {
+    const mutated = plant(workflow, `            ${MISSING_CLASSIFIER_OUTPUT}\n`, '            echo "kind=prose" >> "$GITHUB_OUTPUT"\n');
+    const problems = workflowShapeProblems(mutated);
+    assertCaught(problems, 'does not write exactly', 'prose on missing classifier');
+    assertCaught(problems, 'mentions prose', 'prose on missing classifier');
+  });
+
+  const classifierScript = parseJobs(workflow).get('classify')?.steps.find(isClassifierStep)?.run ?? '';
+
+  await test('classify step: a base without the classifier writes kind=code and passes', () => {
+    const outcome = runClassifierStep(classifierScript, null);
+    assert(outcome.status === 0, `expected exit 0, got ${outcome.status}: ${outcome.stderr}`);
+    assert(outcome.output === 'kind=code\n', `expected exactly kind=code in GITHUB_OUTPUT, got ${JSON.stringify(outcome.output)}`);
+    assert(outcome.summary.includes(MISSING_CLASSIFIER_SUMMARY), `the step summary lacks the missing-classifier line: ${JSON.stringify(outcome.summary)}`);
+  });
+
+  await test('classify step: a base classifier that crashes fails the job with no kind', () => {
+    const outcome = runClassifierStep(classifierScript, 'process.exit(3);\n');
+    assert(outcome.status === 3, `expected the base copy's exit 3, got ${outcome.status}: ${outcome.stderr}`);
+    assert(!outcome.output.includes('kind='), `a crashed classifier wrote a kind: ${JSON.stringify(outcome.output)}`);
+  });
+
+  await test('workflow shape: a base checkout that skips the merge base with origin/main is caught', () => {
+    const mutated = plant(workflow, '            base="$(git merge-base origin/main "$CLASSIFY_AFTER")"\n', '            base="$CLASSIFY_BEFORE"\n');
+    assertCaught(workflowShapeProblems(mutated), 'the base checkout lacks `base="$(git merge-base origin/main "$CLASSIFY_AFTER")"`', 'push base');
+  });
+
+  await test('workflow shape: dropping the push-to-main force from the kind output is caught', () => {
+    const mutated = plant(workflow, `      ${forcedKind('classify')}\n`, '      kind: ${{ steps.classify.outputs.kind }}\n');
+    assertCaught(workflowShapeProblems(mutated), 'forced to code for a push to main', 'main force');
+  });
+
+  await test('workflow shape: a record step that stops printing the path count is caught', () => {
+    const mutated = plant(workflow, '          CHANGED_PATHS: ${{ needs.classify.outputs.count }}\n', '');
+    assertCaught(workflowShapeProblems(mutated), 'changed-path count', 'record count');
+  });
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'whim-classify-change-'));
   try {
+    const fixture = makeFixture(tmp);
+    const [c0, c1, c2, c3, c4, c5, c6, c7] = fixture.commits;
+
     await test('classify-change: a prose-only pull request is prose', () => {
       assertVerdict(classify(fixture, pullRequest(c0, c1)), 'prose', 'Changed paths: 3', 'prose PR');
     });
@@ -384,8 +537,31 @@ export async function run(): Promise<void> {
       assertVerdict(classify(fixture, push('refs/heads/integration/x', c0, c1)), 'prose', 'Changed paths: 3', 'prose push');
     });
 
+    await test('classify-change: a ledger-only push is code when the branch differs from main in code', () => {
+      // before..after holds only the ledger (prose); the merge base with origin/main (c0) reaches c2's code.
+      assertVerdict(classify(fixture, push('refs/heads/integration/x', c5, c6)), 'code', 'Deciding path:', 'ledger push');
+      assertVerdict(classify(fixture, pullRequest(c0, c6)), 'code', 'Deciding path:', 'the PR run on the same commit');
+    });
+
+    await test('classify-change: a push whose commit shares no history with origin/main is code', () => {
+      assertVerdict(classify(fixture, push('refs/heads/integration/x', c0, fixture.orphan)), 'code', 'no merge base of origin/main', 'unrelated push');
+    });
+
+    await test('classify-change: a push to a branch that is not an integration branch is code', () => {
+      assertVerdict(classify(fixture, push('refs/heads/feature/x', c0, c1)), 'code', 'not an integration branch', 'feature push');
+    });
+
+    await test('classify-change: a push whose after is not a commit SHA is code', () => {
+      assertVerdict(classify(fixture, push('refs/heads/integration/x', c0, 'HEAD')), 'code', '`HEAD` is not a commit SHA', 'non-SHA after');
+    });
+
+    await test('classify-change: paths with a space and non-ASCII letters are judged as git names them', () => {
+      assertVerdict(classify(fixture, pullRequest(c4, c5)), 'prose', 'Changed paths: 2', 'spaced prose');
+      assertVerdict(classify(fixture, pullRequest(c6, c7)), 'code', `Deciding path: \`${SPACED_CODE}\``, 'spaced code');
+    });
+
     await test('classify-change: renaming an exception into prose is code, judged on the deleted path', () => {
-      assertVerdict(classify(fixture, push('refs/heads/integration/x', c2, c3)), 'code', 'docs/deploy.md', 'rename');
+      assertVerdict(classify(fixture, pullRequest(c2, c3)), 'code', 'docs/deploy.md', 'rename');
     });
 
     await test('classify-change: a push whose before is all zeros is code, reason "no base"', () => {
@@ -397,7 +573,7 @@ export async function run(): Promise<void> {
     });
 
     await test('classify-change: an empty diff is code', () => {
-      assertVerdict(classify(fixture, push('refs/heads/integration/x', c3, c4)), 'code', 'empty', 'empty diff');
+      assertVerdict(classify(fixture, pullRequest(c3, c4)), 'code', 'empty', 'empty diff');
     });
 
     await test('classify-change: a push to main is code whatever its diff', () => {
@@ -417,7 +593,17 @@ export async function run(): Promise<void> {
       const missing = path.join(fixture.tmp, 'no-such-bin');
       assertVerdict(classify(fixture, pullRequest(c0, c1), missing), 'code', 'ENOENT', 'bad PATH');
     });
+
+    await test('classify-change: an unwritable GITHUB_OUTPUT exits 1 and writes no kind anywhere', () => {
+      const unwritable = path.join(tmp, 'output-is-a-directory');
+      fs.mkdirSync(unwritable);
+      const r = classify(fixture, { ...pullRequest(c0, c1), GITHUB_OUTPUT: unwritable });
+      const detail = `stdout ${JSON.stringify(r.stdout)}; stderr ${JSON.stringify(r.stderr)}`;
+      assert(r.status === 1, `expected exit 1, got ${String(r.status)}; ${detail}`);
+      assert(fs.readdirSync(unwritable).length === 0 && r.output === '' && !r.stdout.includes('kind='), `a kind was written somewhere; ${detail}`);
+      assert(r.stderr.includes('cannot write GITHUB_OUTPUT'), `stderr does not name the failed write; ${detail}`);
+    });
   } finally {
-    fs.rmSync(fixture.tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 }

@@ -2,8 +2,10 @@
  * Prose-reads check (spec `ci-change-classification`: "Code reading a prose path fails the gate
  * until an exception covers it"). CI skips the code pipeline for a prose-only change, which is only
  * sound while no code reads a prose path. This finds every literal path the repo's code hands to a
- * file-system read, `join`/`resolve` or `new URL(x, import.meta.url)`, and reports each one that is
- * prose and not covered by an exception in `scripts/lib/change-classification.mjs`.
+ * file-system read, `join`/`resolve`, `new URL(x, import.meta.url)` or a module specifier (static
+ * `import`/`export … from`, `require`, dynamic `import()`; a relative one resolved against its
+ * file), and reports each one that is prose and not covered by an exception in
+ * `scripts/lib/change-classification.mjs`.
  *
  * AST-only, over every tracked JS/TS source file. A path expression is folded into pieces: string
  * literal and template text are known, anything else (`__dirname`, `ROOT`, `process.cwd()`) is a
@@ -11,7 +13,9 @@
  * function whose parameter reaches a read (`readRepoFile('docs/deploy.md')` is a read of that
  * path, reported at the call). Each run of known text is tested as written, resolved against its
  * file's directory when it is relative, and from every segment that starts a prose root. A run cut
- * short by a hole names a directory, which counts when uncovered prose can lie under it.
+ * short by a hole names a directory, which counts when uncovered prose can lie under it. After a
+ * hole, a single `*.md` segment is a top-level file, also behind leading `.`/`..` segments
+ * (`join(ROOT, '..', 'AGENTS.md')`).
  *
  * It overshoots on purpose: every read anywhere in the repo counts, not only code CI runs. A
  * `join` that only names the target of a write (`mkdirSync`, `writeFileSync`, …) or the base of
@@ -76,9 +80,16 @@ type Piece = string | null;
 /** Identifiers bound to folded values: a reader function's parameters at one call. */
 type Env = ReadonlyMap<string, Piece[][]>;
 
+/**
+ * What a relative path is relative to: `cwd` (an fs path: tested as written, and against the file
+ * when it starts with `./` or `../`), `file` (`new URL(x, import.meta.url)`: both), `module` (an
+ * import specifier: a relative one against the file only, a bare one names a package).
+ */
+type Base = 'cwd' | 'file' | 'module';
+
 /** A node that hands a path to a read: a built-in read, or a call to a same-file reader function. */
 type Site =
-  | { readonly kind: 'builtin'; readonly node: ts.Node; readonly expr: ts.Expression; readonly relativeToFile: boolean }
+  | { readonly kind: 'builtin'; readonly node: ts.Node; readonly expr: ts.Expression; readonly base: Base }
   | { readonly kind: 'call'; readonly node: ts.CallExpression; readonly callee: string };
 
 interface FunctionLike {
@@ -164,16 +175,35 @@ function joinFeedsNonRead(call: ts.CallExpression): boolean {
   return isJoinCall(parent) || (WRITE_CALLS.has(calleeName(parent.expression) ?? '') && parent.arguments[0] === child);
 }
 
+/** `require(x)` or a dynamic `import(x)`. */
+function isModuleCall(node: ts.CallExpression): boolean {
+  return node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require');
+}
+
+/** The specifier of a static `import`/`export … from`/`import x = require(…)`, if any. */
+function staticSpecifier(node: ts.Node): ts.Expression | undefined {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier;
+  if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) return node.moduleReference.expression;
+  return undefined;
+}
+
+/** A `join`/`resolve`, an fs read, `require` or `import()` that reads a path. */
+function callSite(node: ts.CallExpression): Site | undefined {
+  const name = calleeName(node.expression) ?? '';
+  if (JOIN_CALLS.has(name)) return joinFeedsNonRead(node) ? undefined : { kind: 'builtin', node, expr: node, base: 'cwd' };
+  const first = node.arguments[0];
+  if (first === undefined || ts.isSpreadElement(first)) return undefined;
+  if (isModuleCall(node)) return { kind: 'builtin', node, expr: first, base: 'module' };
+  return READ_CALLS.has(name) ? { kind: 'builtin', node, expr: first, base: 'cwd' } : undefined;
+}
+
 function builtinSite(node: ts.Node): Site | undefined {
-  if (ts.isCallExpression(node)) {
-    const name = calleeName(node.expression) ?? '';
-    if (JOIN_CALLS.has(name)) return joinFeedsNonRead(node) ? undefined : { kind: 'builtin', node, expr: node, relativeToFile: false };
-    const first = node.arguments[0];
-    if (READ_CALLS.has(name) && first !== undefined && !ts.isSpreadElement(first)) return { kind: 'builtin', node, expr: first, relativeToFile: false };
-  }
+  const specifier = staticSpecifier(node);
+  if (specifier !== undefined) return { kind: 'builtin', node, expr: specifier, base: 'module' };
+  if (ts.isCallExpression(node)) return callSite(node);
   if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'URL') {
     const [target, base] = node.arguments ?? [];
-    if (target !== undefined && base !== undefined && isImportMetaUrl(base)) return { kind: 'builtin', node, expr: target, relativeToFile: true };
+    if (target !== undefined && base !== undefined && isImportMetaUrl(base)) return { kind: 'builtin', node, expr: target, base: 'file' };
   }
   return undefined;
 }
@@ -290,12 +320,12 @@ function fold(node: ts.Expression, ctx: FileContext, env: Env, seen: ReadonlySet
 
 interface Read {
   readonly pieces: Piece[];
-  readonly relativeToFile: boolean;
+  readonly base: Base;
 }
 
 /** The folded paths a site reads, following a call into its reader function's own sites. */
 function readsAt(site: Site, ctx: FileContext, env: Env, depth: number): Read[] {
-  if (site.kind === 'builtin') return fold(site.expr, ctx, env, new Set()).map((pieces) => ({ pieces, relativeToFile: site.relativeToFile }));
+  if (site.kind === 'builtin') return fold(site.expr, ctx, env, new Set()).map((pieces) => ({ pieces, base: site.base }));
   if (depth >= MAX_CALL_DEPTH) return [];
   return (ctx.readers.get(site.callee) ?? []).flatMap((reader) => {
     const bound = new Map<string, Piece[][]>();
@@ -341,29 +371,38 @@ function normalizeRel(p: string): string | null {
 }
 
 /** The paths one run of known text may name (null entries are paths outside the repo). */
-function runPaths(run: Run, relativeToFile: boolean, fileDir: string): (string | null)[] {
+function runPaths(run: Run, base: Base, fileDir: string): (string | null)[] {
   let text = run.text;
   if (run.beforeHole) {
     const cut = text.lastIndexOf('/');
     if (cut < 0) return [];
     text = text.slice(0, cut);
   }
+  if (base === 'module' && !run.afterHole) {
+    // A bare specifier names a package; only a relative one names a file, and only from this file.
+    return /^\.\.?\//.test(text) ? [normalizeRel(path.posix.join(fileDir, text))] : [];
+  }
   const out: (string | null)[] = [];
   const segments = run.afterHole ? text.split('/').slice(1) : text.split('/');
   if (!run.afterHole) {
     out.push(normalizeRel(text));
-    if (relativeToFile || /^\.\.?(?:\/|$)/.test(text)) out.push(normalizeRel(path.posix.join(fileDir, text)));
+    if (base === 'file' || /^\.\.?(?:\/|$)/.test(text)) out.push(normalizeRel(path.posix.join(fileDir, text)));
   }
   segments.forEach((segment, i) => {
     if (PROSE_ROOTS.has(segment)) out.push(normalizeRel(segments.slice(i).join('/')));
   });
-  if (run.afterHole && segments.length === 1 && segments[0].endsWith('.md')) out.push(segments[0]);
+  if (run.afterHole) {
+    // `join(ROOT, '..', 'AGENTS.md')`: the hole may be any directory, so `.`/`..` right after it
+    // can land at the repo root.
+    const rest = segments.slice(segments.findIndex((segment) => segment !== '.' && segment !== '..'));
+    if (rest.length === 1 && rest[0].endsWith('.md')) out.push(rest[0]);
+  }
   return out;
 }
 
 /** The repo-relative paths one folded path may name. */
 function candidatePaths(read: Read, fileDir: string): string[] {
-  const out = runsOf(read.pieces).flatMap((run) => runPaths(run, read.relativeToFile, fileDir));
+  const out = runsOf(read.pieces).flatMap((run) => runPaths(run, read.base, fileDir));
   return [...new Set(out.filter((p): p is string => p !== null))];
 }
 

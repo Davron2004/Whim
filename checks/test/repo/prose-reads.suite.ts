@@ -38,6 +38,7 @@ export async function run(): Promise<void> {
       'docs/design/mockups/index.html',
       'docs/store/review-notes.md',
       '.claude/agents',
+      'AGENTS.md',
     ];
     const missing = expected.filter((p) => !paths.has(p));
     assert(missing.length === 0, `not found with the exceptions emptied: ${missing.join(', ')} (found ${show(findings)})`);
@@ -80,6 +81,40 @@ export async function run(): Promise<void> {
     assertFlagged(bare, 'openspec/tools/render.mjs', 1, 'openspec/tools/template.md', 'a bare name is relative to the file too');
     const elsewhere = fixture('scripts/lib/banner.mjs', ["const readme = readFileSync(new URL('../../README.md', base), 'utf8');"]);
     assert(elsewhere.length === 0, `a URL relative to some other base is not resolved against the file: ${show(elsewhere)}`);
+  });
+
+  await test('prose reads: a top-level markdown file reached through .. after the root is flagged', () => {
+    // sync-codex.mjs's shape; the exceptions are emptied because AGENTS.md is one.
+    const source = [
+      "const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');",
+      "const readme = readFileSync(join(ROOT, '..', 'README.md'), 'utf8');",
+      'function assertLink(linkPath) {',
+      '  return lstatSync(join(ROOT, linkPath)).isSymbolicLink();',
+      '}',
+      "assertLink('AGENTS.md');",
+    ];
+    const findings = auditSource('scripts/sync-mirror.mjs', source.join('\n'), { exceptions: [] });
+    assertFlagged(findings, 'scripts/sync-mirror.mjs', 2, 'README.md', 'join(ROOT, .., README.md)');
+    assertFlagged(findings, 'scripts/sync-mirror.mjs', 6, 'AGENTS.md', 'a ROOT that ends in ..');
+  });
+
+  await test('prose reads: import, require and import() specifiers are reads relative to their file', () => {
+    const findings = fixture('scripts/lib/notes.ts', [
+      "import guide from '../../docs/guide.md';",
+      "export { intro } from './intro.md';",
+      "const policy = require('../../docs/policy.md');",
+      "const later = await import('../../openspec/specs/x/spec.md');",
+      "import data from '../../docs/data.json';",
+      "import fs from 'node:fs';",
+      "import docs from 'docs/guide.md';",
+    ]);
+    assertFlagged(findings, 'scripts/lib/notes.ts', 1, 'docs/guide.md', 'static import');
+    assertFlagged(findings, 'scripts/lib/notes.ts', 3, 'docs/policy.md', 'require');
+    assertFlagged(findings, 'scripts/lib/notes.ts', 4, 'openspec/specs/x/spec.md', 'dynamic import');
+    const others = findings.filter((f) => ![1, 3, 4].includes(f.line));
+    // Line 2 resolves to scripts/lib/intro.md (not prose); a .json is code by its extension; a bare
+    // specifier names a package, not a repo path.
+    assert(others.length === 0, `only the relative prose specifiers are reads: ${show(others)}`);
   });
 
   await test('prose reads: a directory read counts when uncovered prose lies under it', () => {
