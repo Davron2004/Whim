@@ -9,11 +9,9 @@ OpenRouter client wrapper mounted behind the model-client seam. The stub pipelin
 rewrite remain reachable behind an explicit environment opt-in for LAN UI work. In production the
 service runs as the public server described by `server-deployment`, behind that deployment's TLS
 front proxy, which terminates TLS and never buffers the SSE stream.
-
 ## Requirements
-
 ### Requirement: Server workspace and runtime
-The repo SHALL provide an npm workspace `server/` (package `@whim/server`): a Node 22 HTTP service whose runtime dependencies are exactly `hono`, `@hono/node-server`, `pino`, `@whim/contract` (+`zod` via the contract), and the three packages the generation harness executes at run time: `esbuild` (candidate builds), `playwright` (the synthetic run's browser), and `typescript` (the static checker).
+The repo SHALL provide an npm workspace `server/` (package `@whim/server`): a Node 26 HTTP service whose runtime dependencies are exactly `hono`, `@hono/node-server`, `pino`, `@whim/contract` (+`zod` via the contract), and the three packages the generation harness executes at run time: `esbuild` (candidate builds), `playwright` (the synthetic run's browser), and `typescript` (the static checker).
 
 Those three SHALL be pinned to exactly the versions the lockfile resolves for the repo's root development dependencies, so the workspace and the root never carry two versions of any of them. `pino-pretty` SHALL be a dev dependency only, and the service SHALL run with structured JSON output when it is absent. The workspace MUST NOT depend on `react`, `react-dom`, or anything React-Native-adjacent (the workspace-hoist safety rule).
 
@@ -435,3 +433,4 @@ A model call SHALL count as an upstream failure exactly when its `errorKind` is 
 #### Scenario: Auth and credit failures are not upstream
 - **WHEN** a call fails with `401`, and another with `402`
 - **THEN** neither is upstream, and a `503` and a `429` both are
+

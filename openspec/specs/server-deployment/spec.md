@@ -93,7 +93,7 @@ A second signal during the drain SHALL skip the wait and go straight to the abor
 - **THEN** its pipeline observes an abort, its browser context is closed, the process exits 0, and the ledger row is settled as aborted
 
 ### Requirement: The container image is pinned, minimal, non-root, and secret-free
-The repo SHALL provide a multi-stage container build that produces the runtime image on a Node 22 base.
+The repo SHALL provide a multi-stage container build that produces the runtime image on a Node 26 base.
 
 The image SHALL install Chromium through the exact Playwright version the lockfile resolves, into a fixed browsers path. It SHALL contain the production runtime tree and only the server workspace's production dependency closure, with no React, React Native, or other devDependency. It SHALL run as a fixed non-root user, contain no secret value, `.env` file, or credential, and expose only the server port. A deploy-config tripwire in the fast gate SHALL fail in any of these cases: the Playwright version the image installs differs from the lockfile's, the image's user is root, the image copies a `.env` file or sets a secret-named variable to a value, or any deploy artifact disables the Chromium sandbox.
 
