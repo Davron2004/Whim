@@ -41,6 +41,8 @@ import { run as runOnlyFilter } from './repo/only-filter.suite';
 import { run as runWebviewFloor } from './repo/webview-floor.suite';
 import { run as runDependencyPins } from './repo/dependency-pins.suite';
 import { run as runDepsAudit } from './repo/deps-audit.suite';
+import { run as runChangeClassification } from './repo/change-classification.suite';
+import { run as runProseReads } from './repo/prose-reads.suite';
 import {
   CheckReport,
   DIAGNOSTIC_KINDS,
@@ -1480,6 +1482,8 @@ async function main(): Promise<void> {
   await runWebviewFloor();
   await runDependencyPins();
   await runDepsAudit();
+  await runChangeClassification();
+  await runProseReads();
   await runOnlyFilter();
 }
 

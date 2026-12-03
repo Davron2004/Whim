@@ -78,6 +78,6 @@ What it asserts against the retained build:
 - **broken-CSP negative control**: a deliberately weakened CSP (`'unsafe-eval'` added) is
   FLAGGED red — proving the suite is not vacuously green (task 8.3).
 
-CI: `.github/workflows/invariants.yml` runs `build` + `invariants` as a **blocking gate**
+CI: `.github/workflows/invariants.yml` runs `build` + `invariants` as a **blocking gate** on every code change and every push to `main` (a prose-only PR defers it to that push)
 (the Spike-6 seed). Desktop is the fast filter; the authoritative pass is on-device (§8).
 Invariants are authored by the runtime owners, never by a feature-implementing agent (§16.4).

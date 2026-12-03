@@ -539,3 +539,4 @@
 - 2026-11-22 webview-bridge-provenance S7747 src/host/launcher/runtime-message-auth.ts:252
 - 2026-11-22 webview-bridge-provenance S6582 src/runtime/web/loader.js:100
 - 2026-11-22 webview-bridge-provenance S6582 src/runtime/web/neutralize.js:93
+- 2026-12-03 ci-change-classification S6505 .github/workflows/invariants.yml:130
