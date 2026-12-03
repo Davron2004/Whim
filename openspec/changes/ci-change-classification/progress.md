@@ -46,3 +46,4 @@
 - 2026-12-03 sonar-1 regate-pass; worktree removed. Staging pushed (68c84c6d); scratch #316 rebased onto it to prove the no-scripts install on GitHub.
 - 2026-12-03 E2E 4.1 re-run on #316, rebased onto the sonar-1 fix (run 47217417501): the reduced path runs with `npm ci --ignore-scripts`. quality-gate 1m09s, isolation-suite 4 s, all green.
 - 2026-12-03 closure poll on #315, head 68c84c6d: `checkverdict` SETTLED PASS. 7 checks: SonarCloud pass (round 2 green), plus classify, quality-gate and isolation-suite, each passing on both the push and PR runs. Sonar ledger: 1 line (S6505).
+- 2026-12-03 4.3: scratch PRs #316 and #317 closed unmerged; branches and worktrees deleted. Tasks 4.1–4.3 ticked; every task is done.

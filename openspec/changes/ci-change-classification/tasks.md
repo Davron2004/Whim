@@ -80,9 +80,9 @@
 
 ## 4. End-to-end verification on GitHub (orchestrator, at closure)
 
-- [ ] 4.1 After the staging branch is pushed, open scratch PR A from a branch off the staging tip into the staging branch, with one docs-only commit (a line in `docs/harness-feedback/README.md`).
+- [x] 4.1 After the staging branch is pushed, open scratch PR A from a branch off the staging tip into the staging branch, with one docs-only commit (a line in `docs/harness-feedback/README.md`).
   - Confirm `classify` says `prose`, `quality-gate` and `isolation-suite` succeed on the reduced path, and total wall time is ≤ about 2½ minutes.
   - Record the run URL and timings in progress.md.
-- [ ] 4.2 Open scratch PR B the same way, with a one-line code commit (a comment in `scripts/lib/change-classification.mjs`).
+- [x] 4.2 Open scratch PR B the same way, with a one-line code commit (a comment in `scripts/lib/change-classification.mjs`).
   - Confirm `classify` says `code` and every full-pipeline step runs. Record the run URL.
-- [ ] 4.3 Close both scratch PRs unmerged and delete their branches. Confirm the staging PR into `main` ran the full pipeline.
+- [x] 4.3 Close both scratch PRs unmerged and delete their branches. Confirm the staging PR into `main` ran the full pipeline.
