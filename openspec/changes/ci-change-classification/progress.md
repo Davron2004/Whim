@@ -43,3 +43,6 @@
 - 2026-12-03 #315 (staging PR, base `main` has no classifier): classify answered `code` ("base revision has no classifier") and the job stayed green; both required jobs ran in full and passed, on the push and PR runs alike.
 - 2026-12-03 dispatched sonar-1 (S6505 fix, Sonnet): BASE e2e5e4c3.
 - 2026-12-03 sonar-1: complete, GATE PASS, commit 4a498dd9. The prose-path install is now `npm ci --ignore-scripts` and its pin is updated. Integrity OK, ratchet PASS. Merged.
+- 2026-12-03 sonar-1 regate-pass; worktree removed. Staging pushed (68c84c6d); scratch #316 rebased onto it to prove the no-scripts install on GitHub.
+- 2026-12-03 E2E 4.1 re-run on #316, rebased onto the sonar-1 fix (run 47217417501): the reduced path runs with `npm ci --ignore-scripts`. quality-gate 1m09s, isolation-suite 4 s, all green.
+- 2026-12-03 closure poll on #315, head 68c84c6d: `checkverdict` SETTLED PASS. 7 checks: SonarCloud pass (round 2 green), plus classify, quality-gate and isolation-suite, each passing on both the push and PR runs. Sonar ledger: 1 line (S6505).
