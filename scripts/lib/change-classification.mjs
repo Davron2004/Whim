@@ -3,7 +3,9 @@
  * as `prose` or `code` before any other job works (`scripts/ci/classify-change.mjs`); the prose-reads
  * check keeps the exceptions honest. Both import this module, so the rules live in one place.
  *
- * A change is `prose` only when every changed path matches a prose glob and no exception. An
+ * A change is `prose` only when every changed path matches a prose glob, has a prose extension and
+ * matches no exception. Any other extension, or none (a dotfile such as `.gitignore`), is code
+ * wherever it lives: tsc, ESLint or a script reads a `.ts` or `.json` under `docs/` too. An
  * exception is a prose-looking path that code in the repo reads: changing it can fail a suite, so it
  * runs the full pipeline. Every exception names its reader, a repo-relative file.
  *
@@ -14,6 +16,11 @@
 /** @type {readonly string[]} */
 export const PROSE_GLOBS = Object.freeze(['openspec/**', 'docs/**', '*.md', '.claude/**/*.md']);
 
+/** The extensions (after the last dot of the file name, case-sensitive) a prose path needs. */
+const PROSE_EXTENSIONS = new Set([
+  'md', 'markdown', 'txt', 'tsv', 'yaml', 'yml', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'pdf', 'html', 'css',
+]);
+
 /** @type {readonly { glob: string, readBy: string }[]} */
 export const PROSE_EXCEPTIONS = Object.freeze([
   { glob: 'docs/sdk-reference.md', readBy: 'server/src/generation/prompts/inputs.ts' },
@@ -22,10 +29,12 @@ export const PROSE_EXCEPTIONS = Object.freeze([
   { glob: 'docs/design/system.md', readBy: 'scripts/lib/design-tokens.ts' },
   { glob: 'docs/design/mockups/**', readBy: 'scripts/lib/design-tokens.ts' },
   // Reachable only through cross-file flow: design-tokens.ts exports the path as PALETTE_JSON and
-  // another file reads it, so the prose-reads check cannot see this read. Keep it by hand.
+  // another file reads it, so the prose-reads check cannot see this read. Keep it by hand, although
+  // its `.json` extension already makes it code: the entry records the reader.
   { glob: 'docs/design/system-v1/palette.json', readBy: 'scripts/lib/design-tokens.ts' },
   { glob: 'docs/store/**', readBy: 'checks/test/release/store-listing.suite.ts' },
   { glob: '.claude/agents/**', readBy: 'scripts/sync-codex.mjs' },
+  { glob: 'AGENTS.md', readBy: 'scripts/sync-codex.mjs' },
 ]);
 
 /** One glob segment as an anchored regex: `*` is any run of characters, the rest is literal. */
@@ -61,9 +70,16 @@ export function exceptionFor(path, options = {}) {
   return exceptions.find((entry) => matchGlob(entry.glob, path)) ?? null;
 }
 
-/** Whether one path is prose: it matches a prose glob and no exception. */
+/** Whether the file name has a prose extension. A leading dot starts a dotfile's name, not an extension. */
+function hasProseExtension(path) {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const dot = name.lastIndexOf('.');
+  return dot > 0 && PROSE_EXTENSIONS.has(name.slice(dot + 1));
+}
+
+/** Whether one path is prose: it matches a prose glob, has a prose extension and matches no exception. */
 export function isProsePath(path, options = {}) {
-  return PROSE_GLOBS.some((glob) => matchGlob(glob, path)) && exceptionFor(path, options) === null;
+  return PROSE_GLOBS.some((glob) => matchGlob(glob, path)) && hasProseExtension(path) && exceptionFor(path, options) === null;
 }
 
 /**

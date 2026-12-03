@@ -96,7 +96,7 @@ What a prose diff can break is mapped in research.md:
 **D8. The base revision's classifier decides.** The reviewer found that the PR's own copy of the classifier decides whether that PR's tests run. A PR that breaks the classifier could therefore classify itself `prose` and skip the suite that tests it, and break the push-to-`main` rule along with it.
 - The `classify` job checks out the diff base into a second worktree (`git worktree add "$RUNNER_TEMP/base" <base>`) and runs that copy of `scripts/ci/classify-change.mjs`.
 - The base is trusted: `main` for a PR, and the merge base with `origin/main` for a push.
-- If the base has no classifier (the PR that introduces it, or a base older than it), node fails, no `kind` is written and the full path runs.
+- If the base has no classifier (the PR that introduces it, or a base older than it), the classify step writes `kind=code`, adds a step-summary line "base revision has no classifier: full pipeline" and exits 0 (job green). A failed base checkout or merge-base, or a crashing base classifier, leaves the job red with no `kind`, and the full path runs.
 - The workflow also forces `kind` to `code` for a push to `main` in its output expression, independently of any script.
 
 **D9. A push is classified against the merge base with `main`.** Classifying against `before` let a ledger-only push to a staging branch post a reduced `quality-gate`, while the PR run on the same commit ran in full. Both now diff from the merge base with `origin/main`, so they agree.
