@@ -48,7 +48,8 @@
   - The `classify` step runs `node scripts/ci/classify-change.mjs`.
 - [ ] 3.3 Red-check 3.2. Change one guard to `== 'code'`, and separately delete the `bridge:invariants` step; the suite must fail on each.
 - [ ] 3.4 Rewrite the CI row in `docs/harness.md` (:110) to describe the classify job, the reduced and full paths, the always-full push to `main`, and what CI actually runs (correcting "every Node suite" and "all three Chromium runners"). Update `invariants/sandbox-isolation/README.md:81` to match. Only that line: `invariants/` is owner-authored, so the README line is the only edit there.
-- [ ] 3.5 Run `scripts/gate-full.sh` on the chain tip and confirm `server:test`'s deploy-config workflow rules pass against the new workflow.
+- [ ] 3.5 Run `./scripts/gate.sh` and the targeted `npm run server:test -- --only deploy-config` on the chain tip, so the deploy-config workflow rules pass against the new workflow. (Amended at dispatch: gate-full runs once on the merged tip, apply step 10.)
+- [ ] 3.6 Annotate the `docs/design/system-v1/palette.json` exception in `scripts/lib/change-classification.mjs` as reachable only by cross-file flow, so it stays hand-maintained. (Added at dispatch after chain-2's report.)
 
 ## 4. End-to-end verification on GitHub (orchestrator, at closure)
 
