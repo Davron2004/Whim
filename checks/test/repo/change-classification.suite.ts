@@ -264,20 +264,23 @@ const MISSING_CLASSIFIER_TEST = 'if [ ! -f "$RUNNER_TEMP/base/scripts/ci/classif
 const MISSING_CLASSIFIER_OUTPUT = 'echo "kind=code" >> "$GITHUB_OUTPUT"';
 const MISSING_CLASSIFIER_SUMMARY = 'base revision has no classifier: full pipeline';
 /** The base checkout: the PR's base, or the push's merge base with origin/main (design D8/D9). */
-const BASE_CHECKOUT_LINES = [
+const BASE_CHECKOUT_SCRIPT = [
+  'if [ "$GITHUB_EVENT_NAME" = pull_request ]; then',
   'base="$CLASSIFY_BASE_SHA"',
+  'else',
   'base="$(git merge-base origin/main "$CLASSIFY_AFTER")"',
+  'fi',
   'git worktree add --detach "$RUNNER_TEMP/base" "$base"',
 ];
 const BASE_CHECKOUT_ENV = CLASSIFY_ENV.filter((wiring) => wiring.startsWith('CLASSIFY_BASE_SHA:') || wiring.startsWith('CLASSIFY_AFTER:'));
 const forcedKind = (id: string): string => `kind: \${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'code' || steps.${id}.outputs.kind }}`;
 
 function baseCheckoutProblems(steps: readonly Step[], classifierAt: number): string[] {
-  const checkoutAt = steps.findIndex((step) => step.run.split('\n').some((line) => line.trim() === BASE_CHECKOUT_LINES[2]));
+  const checkoutAt = steps.findIndex((step) => step.run.split('\n').some((line) => line.trim() === BASE_CHECKOUT_SCRIPT.at(-1)));
   if (checkoutAt === -1 || checkoutAt > classifierAt) return ['the classify job does not check out the diff base into $RUNNER_TEMP/base before the classifier step'];
   const problems: string[] = [];
-  const script = steps[checkoutAt]!.run.split('\n').map((line) => line.trim());
-  for (const line of BASE_CHECKOUT_LINES) if (!script.includes(line)) problems.push(`the base checkout lacks \`${line}\``);
+  const script = steps[checkoutAt]!.run.trim().split('\n').map((line) => line.trim());
+  if (script.join('\n') !== BASE_CHECKOUT_SCRIPT.join('\n')) problems.push(`the base checkout script is not exactly ${JSON.stringify(BASE_CHECKOUT_SCRIPT)}: ${JSON.stringify(script)}`);
   const env = nestedText(steps[checkoutAt]!.keys.get('env')).split('\n');
   for (const wiring of BASE_CHECKOUT_ENV) if (!env.includes(wiring)) problems.push(`the base checkout's env lacks ${wiring}`);
   return problems;
@@ -436,8 +439,9 @@ export async function run(): Promise<void> {
       const sample = glob.replace('**', 'sample.md');
       assert(matchGlob(glob, sample), `${glob} does not match ${sample}: the sample is wrong`);
       assert(!isProsePath(sample), `${sample} (exception ${glob}) is classified prose`);
-      // palette.json is code by its extension too; the rules module keeps it to record its reader.
-      assert(PROSE_GLOBS.some((prose) => matchGlob(prose, sample)), `${sample} lies outside every prose glob: the exception ${glob} covers no prose-looking path`);
+      // palette.json is code by its .json extension already, so only it can skip the exceptions-off check.
+      if (glob === 'docs/design/system-v1/palette.json') assert(PROSE_GLOBS.some((prose) => matchGlob(prose, sample)), `${sample} lies outside every prose glob: the exception ${glob} covers no prose-looking path`);
+      else assert(isProsePath(sample, { exceptions: [] }), `${sample} is code without the exceptions: the exception ${glob} excludes nothing`);
     }
   });
 
@@ -507,7 +511,12 @@ export async function run(): Promise<void> {
 
   await test('workflow shape: a base checkout that skips the merge base with origin/main is caught', () => {
     const mutated = plant(workflow, '            base="$(git merge-base origin/main "$CLASSIFY_AFTER")"\n', '            base="$CLASSIFY_BEFORE"\n');
-    assertCaught(workflowShapeProblems(mutated), 'the base checkout lacks `base="$(git merge-base origin/main "$CLASSIFY_AFTER")"`', 'push base');
+    assertCaught(workflowShapeProblems(mutated), 'the base checkout script is not exactly', 'push base');
+  });
+
+  await test('workflow shape: an extra line after the base checkout conditional is caught', () => {
+    const mutated = plant(workflow, '          fi\n          git worktree add', '          fi\n          base="$CLASSIFY_BEFORE"\n          git worktree add');
+    assertCaught(workflowShapeProblems(mutated), 'the base checkout script is not exactly', 'extra line');
   });
 
   await test('workflow shape: dropping the push-to-main force from the kind output is caught', () => {
