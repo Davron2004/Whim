@@ -1936,3 +1936,25 @@ sender can write. On Android, react-native-webview exposes the bridge with origi
 
 Device results and the tests that pin each property: docs/security/2026-11-19-verdict-channel.md
 ("Evidence", second part; "Pinned by").
+
+### 90. CI runs in full on ready pull requests and on `main`; a draft runs nothing `[DECIDED — owner, 2026-12-21; replaces the change classifier of the closed PR #315]`
+
+A docs-only commit used to cost the same 9½ minutes of CI as code. PR #315 answered that with a classifier that
+ran a reduced pipeline for prose-only changes. It was closed: 2,273 lines, and a hole. It judged a PR against its
+own base branch, so a docs-only PR stacked on an untested code branch, then retargeted to `main`, kept green checks
+for code CI never ran.
+
+- **The draft state is the switch.** `invariants.yml` runs on `opened`, `synchronize`, `reopened` and
+  `ready_for_review`, and each job is skipped while the PR is a draft. Nothing looks at what changed, so a green
+  check always means the whole pipeline ran.
+- **A skipped job must not carry a required name.** GitHub counts a skipped job as a passed required check. Each
+  job's `name` is an expression that yields the required name only on a real run. GitHub shows the raw expression
+  for a skipped job (measured on PR #318), so either way the required names stay unreported on a draft.
+- **Staging branches no longer run CI on push.** That run fired beside the PR's own, twice per push, and would have
+  run on drafts. SonarCloud is separate and still analyses drafts.
+- **Closure runs CI once, last:** Sonar rounds and history cleanup happen on the draft, then the ready flip runs CI
+  on the exact commits to be merged. `fixloop.sh checkverdict` now takes the names of the checks it waits for:
+  before, a draft's skipped jobs alone would have read as a settled pass before SonarCloud registered.
+- **Cost, accepted:** a problem only CI can see surfaces after the flip, not during Sonar rounds. `gate-full.sh`
+  runs locally before every merge into staging. A docs-only push to a ready PR still runs everything; switch it
+  back to draft to avoid that.

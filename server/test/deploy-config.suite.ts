@@ -3845,6 +3845,47 @@ function toolingNpxPinTests(): void {
   checkCaught('  red: a stale pin given with -p fails', workflowNpxProblems(runs('npx -p knip@6.16.1 knip'), lockedVersion), `npx installs knip@6.16.1, the lockfile resolves ${knip}`);
 }
 
+/** When CI runs (decision #90): every job of the workflow runs in full on a ready pull request and on
+ *  a push to main, and is skipped on a draft. GitHub counts a skipped job as a passed required check,
+ *  so each job's name is an expression that is the required name only when the job runs; GitHub shows
+ *  the expression itself as the name of a skipped job, which is not a required name either. */
+function ciTriggerProblems(workflow: string): string[] {
+  const code = workflow.split('\n').filter((line) => !line.trim().startsWith('#')).join('\n');
+  const problems: string[] = [];
+  const triggers = /^on:\n([\s\S]*?)^jobs:\n/m.exec(code)?.[1]?.trimEnd();
+  if (triggers !== '  push:\n    branches: [main]\n  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]') {
+    problems.push(`unexpected triggers: ${JSON.stringify(triggers)}`);
+  }
+  const jobs = (/^jobs:\n([\s\S]*)$/m.exec(code)?.[1] ?? '').split(/^(?= {2}[\w-]+:$)/m).filter((block) => /^ {2}[\w-]+:/.test(block));
+  const ids = jobs.map((block) => /^ {2}([\w-]+):/.exec(block)![1]!);
+  for (const required of ['quality-gate', 'isolation-suite']) if (!ids.includes(required)) problems.push(`no ${required} job`);
+  jobs.forEach((block, index) => {
+    const id = ids[index]!;
+    const jobKeys = block.split('\n').filter((line) => /^ {4}\S/.test(line));
+    if (!jobKeys.includes(`    name: \${{ github.event.pull_request.draft && '${id} (not run on a draft)' || '${id}' }}`)) problems.push(`${id}: a skipped run could report under the required name`);
+    if (!jobKeys.includes('    if: ${{ !github.event.pull_request.draft }}')) problems.push(`${id}: not exactly the draft condition`);
+    if (block.includes('continue-on-error:')) problems.push(`${id}: continue-on-error hides a failure`);
+    if (/^ {6,8}(?:- )?if:/m.test(block)) problems.push(`${id}: a step is conditional`);
+  });
+  return problems;
+}
+
+function toolingCiTriggerTests(): void {
+  section('Tooling: CI runs in full on ready pull requests and main, never on drafts');
+  const ci = readRepoFile('.github/workflows/invariants.yml');
+  const planted = (from: string, to: string): string[] => ciTriggerProblems(plant(ci, from, to));
+  checkClean('the workflow skips drafts, runs everything otherwise, and never reports a skipped job under a required name', ciTriggerProblems(ci));
+  checkCaught('  red: a run that marking a PR ready does not start fails', planted(', ready_for_review]', ']'), 'unexpected triggers');
+  checkCaught('  red: a push trigger on staging branches fails', planted('branches: [main]', 'branches: [main, "integration/**"]'), 'unexpected triggers');
+  checkCaught('  red: a path filter fails', planted('    branches: [main]\n', "    branches: [main]\n    paths-ignore: ['docs/**']\n"), 'unexpected triggers');
+  checkCaught('  red: a job with a fixed name fails', planted("github.event.pull_request.draft && 'quality-gate (not run on a draft)' || 'quality-gate'", "'quality-gate'"), 'quality-gate: a skipped run could report under the required name');
+  checkCaught('  red: a job that runs on drafts fails', planted('    if: ${{ !github.event.pull_request.draft }}\n', ''), 'quality-gate: not exactly the draft condition');
+  checkCaught('  red: a failure-swallowing job fails', planted('  isolation-suite:\n', '  isolation-suite:\n    continue-on-error: true\n'), 'isolation-suite: continue-on-error hides a failure');
+  checkCaught('  red: a failure-swallowing step fails', planted('        run: npm run invariants\n', '        continue-on-error: true\n        run: npm run invariants\n'), 'isolation-suite: continue-on-error hides a failure');
+  checkCaught('  red: a conditional step fails', planted('        run: npm run invariants\n', '        if: false\n        run: npm run invariants\n'), 'isolation-suite: a step is conditional');
+  checkCaught('  red: a renamed required job fails', planted('  isolation-suite:\n', '  isolation:\n'), 'no isolation-suite job');
+}
+
 function toolingPlaywrightTests(playwrightVersion: string, seccompFiles: readonly string[]): void {
   section('Tooling: Playwright version sites');
   const rels = ['.devcontainer/devcontainer.json', '.devcontainer/run-loop.sh', '.devcontainer/Dockerfile', '.github/workflows/invariants.yml'];
@@ -4712,6 +4753,7 @@ export async function runDeployConfigTests(): Promise<void> {
   imageTests(files, playwrightVersion);
   toolingPlaywrightTests(playwrightVersion, composeContext.seccompFiles);
   toolingNpxPinTests();
+  toolingCiTriggerTests();
   imageClosureTests(files);
   composeTests(files, composeContext);
   caddyTests(files, maxBodyBytes, siteFiles);

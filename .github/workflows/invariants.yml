@@ -13,15 +13,26 @@
 # agent (§16.4). Treat a diff to src/runtime/web/probes.js or this gate as security-critical.
 name: invariants
 
+# When it runs:
+# - A pull request that is ready for review: the whole pipeline, on every push and when the PR is
+#   marked ready (`ready_for_review`). It never looks at what changed: a PR's checks cover its code
+#   whatever its base branch was.
+# - A draft pull request: nothing. Its jobs are skipped.
+# - A push to main: the whole pipeline. No other branch runs it on push.
+#
+# GitHub counts a skipped job as a passed required check. So on a draft each job also takes another
+# name, and the names the ruleset requires (`quality-gate`, `isolation-suite`) stay unreported until
+# a real run reports them. The server suite pins this shape (deploy-config.suite.ts).
 on:
   push:
-    # integration/** : a run's staging branch gets CI on push before its PR exists. Once the PR exists
-    # the push and pull_request runs both fire; that duplication is accepted.
-    branches: [main, "integration/**"]
+    branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 jobs:
   quality-gate:
+    name: ${{ github.event.pull_request.draft && 'quality-gate (not run on a draft)' || 'quality-gate' }}
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -54,6 +65,8 @@ jobs:
             src/ 2>/dev/null
 
   isolation-suite:
+    name: ${{ github.event.pull_request.draft && 'isolation-suite (not run on a draft)' || 'isolation-suite' }}
+    if: ${{ !github.event.pull_request.draft }}
     # ubuntu-latest is 26.04 (Nov 2026); Playwright 1.65 lists it as a supported host. If a later
     # Playwright cannot install Chromium on a new image, pin the image here and say why.
     runs-on: ubuntu-latest

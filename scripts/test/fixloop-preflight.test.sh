@@ -471,16 +471,18 @@ assert_rc_is() {
 
 CHECKS_DIR=""
 
-# run_checkverdict <tool-rc> <output-text> -> OUT / RC
+# run_checkverdict <tool-rc> <output-text> [<required-check>...] -> OUT / RC (default: `build`)
 run_checkverdict() {
-  local text="$2" f
+  local rc="$1" text="$2" f
+  shift 2
+  [ "$#" -gt 0 ] || set -- build
   if [ -z "$CHECKS_DIR" ]; then
     CHECKS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/whim-checkverdict.XXXXXX")" || return 1
     FIXTURES+=("$CHECKS_DIR")
   fi
   f="$(mktemp "$CHECKS_DIR/out.XXXXXX")" || return 1
   printf '%s' "$text" > "$f"
-  OUT="$("$REAL_FIXLOOP" checkverdict "$1" "$f" 2>&1)"
+  OUT="$("$REAL_FIXLOOP" checkverdict "$rc" "$f" "$@" 2>&1)"
   RC=$?
 }
 
@@ -505,7 +507,33 @@ case_poll_every_check_reported() {
 
   # `skipping` is a terminal non-failure verdict — it settles, it does not block.
   run_checkverdict 0 "$(printf 'build\tpass\t1m2s\thttps://x/1\ndocs\tskipping\t0\thttps://x/3\n')"
-  assert_rc_is "a skipped check still settles" 0 "$RC" "$OUT"
+  assert_rc_is "a skipped check nobody requires still settles" 0 "$RC" "$OUT"
+
+  run_checkverdict 0 "$(printf 'SonarCloud Code Analysis\tpass\t40s\thttps://x/1\nquality-gate\tpass\t3m\thttps://x/2\n')" "SonarCloud Code Analysis" quality-gate
+  assert_rc_is "several required checks, one with spaces in its name, settle" 0 "$RC" "$OUT"
+}
+
+case_poll_required_check_must_pass() {
+  # A draft PR: the CI jobs report "skipping" at once under GitHub's unevaluated name expression,
+  # before SonarCloud registers. Nothing failed and nothing is pending, yet nothing was checked.
+  local draft="github.event.pull_request.draft && 'quality-gate (not run on a draft)' || 'quality-gate'"
+  run_checkverdict 0 "$(printf '%s\tskipping\t0\thttps://x/1\n' "$draft")" "SonarCloud Code Analysis"
+  assert_rc_is "a draft with only skipped jobs is PENDING" 8 "$RC" "$OUT"
+  assert_contains "the check still awaited is named" "$OUT" "SonarCloud Code Analysis"
+
+  # Just after the ready flip: SonarCloud's pass stands, the CI run has not registered.
+  run_checkverdict 0 "$(printf '%s\tskipping\t0\thttps://x/1\nSonarCloud Code Analysis\tpass\t40s\thttps://x/2\n' "$draft")" "SonarCloud Code Analysis" quality-gate
+  assert_rc_is "a required check that has not reported is PENDING" 8 "$RC" "$OUT"
+
+  run_checkverdict 0 "$(printf 'quality-gate\tskipping\t0\thttps://x/1\n')" quality-gate
+  assert_rc_is "a required check that was skipped is PENDING" 8 "$RC" "$OUT"
+
+  # Names match whole: another check's longer name does not stand in for the required one.
+  run_checkverdict 0 "$(printf 'quality-gate-extra\tpass\t1s\thttps://x/1\n')" quality-gate
+  assert_rc_is "a longer check name does not satisfy a required one" 8 "$RC" "$OUT"
+
+  OUT="$("$REAL_FIXLOOP" checkverdict 0 /dev/null 2>&1)"; RC=$?
+  assert_rc_is "naming no required check is a usage error" 1 "$RC" "$OUT"
 }
 
 case_poll_partial_is_pending() {
@@ -920,6 +948,7 @@ case_cleanup_target_in_worktree
 case_cleanup_target_not_checked_out
 case_poll_absent_verdict_is_pending
 case_poll_every_check_reported
+case_poll_required_check_must_pass
 case_poll_partial_is_pending
 case_poll_failure_is_settled_fail
 case_poll_unknown_state_is_pending

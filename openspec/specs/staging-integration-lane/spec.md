@@ -7,9 +7,7 @@ Created by syncing the `staging-branch-integration` change. Defines the per-run 
 Extended by the `harden-closure-lane` change with the closure phase's own verdict discipline: the check poll must assert a positive verdict from every required check rather than infer one from the absence of a pending signal, every command a closure step instructs must be runnable by the caller it names *in the environment that caller runs in*, a staging run must be parkable by the documented tool, and teardown must state the residue a sandboxed branch deletion leaves behind.
 
 Extended by the `automate-closure` change to remove human-in-the-loop steps that a server-side ruleset or a programmatic ingestion script can now perform safely: with a GitHub ruleset anchoring human gating at `main`, non-`main` pushes by the main thread (including staging force-pushes) no longer prompt; the human's merge click on the reviewed PR is the sole ratification act named directly, replacing the more general "performed by the human"; Sonar findings are ingested by the sonar-issue-ingestion capability instead of human transcription; and the orchestrator applies the cleanup lane's reset and force-push itself instead of the human doing so.
-
 ## Requirements
-
 ### Requirement: Every harness run integrates on a per-run staging branch, never on main
 
 At run start the orchestrator SHALL cut a staging branch `integration/<run-id>` (run-id = the OpenSpec change id for the feature loop, the fix-batch id for the fix loop) from `main`'s current tip, record that tip SHA in the run ledger, and set it as the run's integration target (`FIXLOOP_INTEGRATION_BRANCH`). All chain/fix merges, post-merge regates, and the pre-merge `gate-full` for that run SHALL target the staging branch. Worktree BASE SHALL be recorded from the staging branch's tip and recovered as `git merge-base <branch> integration/<run-id>`. At most one staging branch SHALL be active at a time.
@@ -68,7 +66,7 @@ Subagent force-operations naming an `integration/*` ref (`branch -f/-D/-m`, `che
 
 ### Requirement: External quality iteration happens on a draft PR from the staging branch
 
-The orchestrator SHALL push the staging branch and open a draft PR against `main` (`gh pr create --draft`) so SonarCloud automatic analysis and the CI `pull_request` jobs run on every push. The orchestrator SHALL poll the PR's checks (`gh pr checks`) as the trigger and verdict; on a red quality gate it SHALL ingest findings via the sonar-issue-ingestion capability and dispatch a fix-loop round whose integration target is the staging branch, then re-push and re-poll until green. Draft status is the "not yet reviewable" signal: the PR SHALL be flipped to ready-for-review (`gh pr ready`) only after Sonar is green, history cleanup has been applied and force-pushed, and the post-cleanup re-analysis has reported green on the new SHAs. The flip SHALL notify the human that the PR is ready for their review. Closure SHALL run on the attended host (never the deny-egress container); the human's presence is required, their execution is not.
+The orchestrator SHALL push the staging branch and open a draft PR against `main` (`gh pr create --draft`) so SonarCloud automatic analysis runs on every push; the CI jobs do not run on a draft. The orchestrator SHALL poll the PR's checks (`gh pr checks`) as the trigger and verdict, naming the checks it waits for, and SHALL NOT read a skipped or unreported check as a pass; on a red quality gate it SHALL ingest findings via the sonar-issue-ingestion capability and dispatch a fix-loop round whose integration target is the staging branch, then re-push and re-poll until green. Draft status is the "not yet reviewable" signal: the PR SHALL be flipped to ready-for-review (`gh pr ready`) only after Sonar is green, history cleanup has been applied and force-pushed, and the post-cleanup re-analysis has reported green on the new SHAs. The flip starts CI on the commits to be merged. The orchestrator SHALL notify the human that the PR is ready for their review only once every required check has passed on them, and SHALL return the PR to draft when one fails. Closure SHALL run on the attended host (never the deny-egress container); the human's presence is required, their execution is not.
 
 #### Scenario: Sonar findings round
 
@@ -78,7 +76,12 @@ The orchestrator SHALL push the staging branch and open a draft PR against `main
 #### Scenario: Ready flip gated on final green
 
 - **WHEN** cleanup has been force-pushed and the re-analysis has not yet reported on the new SHAs
-- **THEN** the PR stays in draft until the checks report green, and only then is flipped to ready-for-review
+- **THEN** the PR stays in draft until SonarCloud reports green, and only then is flipped to ready-for-review
+
+#### Scenario: CI fails after the ready flip
+
+- **WHEN** a required CI job fails on the PR after it was marked ready
+- **THEN** the PR goes back to draft, the failure goes through the fix loop, and the human is not told the PR is ready
 
 ### Requirement: History cleanup targets the staging branch before the final merge
 
@@ -198,3 +201,23 @@ rather than investigated as a fault.
 
 - **WHEN** a branch is deleted while sandboxed, the ref is removed, the configuration write is denied, and the command exits `0`
 - **THEN** teardown documentation SHALL identify the surviving configuration section as expected and cosmetic, and SHALL note that it cannot be removed in-session because the configuration command is denied to every caller
+
+### Requirement: CI runs in full on ready pull requests and on main, never on drafts
+
+The CI workflow SHALL run every job in full on a pull request that is not a draft, on each push to it and when it is marked ready for review, and on every push to `main`. It SHALL run no job on a draft pull request and SHALL NOT run on a push to any other branch. It SHALL NOT vary what it runs by which files changed. A job skipped on a draft SHALL NOT report under a name the `main` ruleset requires, because GitHub counts a skipped job as a passed required check.
+
+#### Scenario: A push to a draft
+
+- **WHEN** a commit is pushed to a draft pull request
+- **THEN** no CI job runs, and `quality-gate` and `isolation-suite` are unreported on that commit
+
+#### Scenario: A draft is marked ready
+
+- **WHEN** a draft pull request is marked ready for review
+- **THEN** both jobs run in full on its current commit, and the ruleset blocks the merge until they pass
+
+#### Scenario: A docs-only commit on a ready pull request
+
+- **WHEN** a commit that changes only documentation is pushed to a ready pull request
+- **THEN** both jobs run in full
+
