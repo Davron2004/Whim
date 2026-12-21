@@ -18,7 +18,8 @@
 #                                                    (likely ALREADY FIXED — do not dispatch). Format:
 #                                                    "## <repo-relative-path>" headers, then verbatim source lines.
 #   gatefull  <branch>                             run gate-full from the branch's committed tip in the PRIMARY working tree (passthrough exit)
-#   checkverdict <tool-rc> <output-file>           classify a `gh pr checks` result for closure's poll.
+#   checkverdict <tool-rc> <output-file> <required-check>...
+#                                                  classify a `gh pr checks` result for closure's poll.
 #                                                    exit 0 SETTLED PASS (every check reported an explicit
 #                                                    pass) | 8 PENDING (something has not reported — INCLUDING
 #                                                    "no checks reported", an empty result, or an unrecognised
@@ -325,15 +326,21 @@ case "$cmd" in
     # exits 0 both when everything passed and when nothing exists, which is the whole defect. The
     # classification comes from the output.
     #
-    #   usage: checkverdict <tool-rc> <output-file>
+    # The caller names the checks it is waiting for, and each must have PASSED, not just be absent
+    # or skipped. A draft PR reports its CI jobs as skipped within seconds, before SonarCloud has
+    # registered at all, so "everything reported so far passed" would settle on nothing (decision #90).
+    #
+    #   usage: checkverdict <tool-rc> <output-file> <required-check>...
     #   exit 0 SETTLED PASS | 8 PENDING (keep waiting) | 9 SETTLED FAIL | 2 unreadable output file.
     #   A MISSING positional argument exits 1, not 2 — that is the shell's `${N:?}` unbound-parameter
     #   check, which every subcommand in this script uses. Both are safely distinct from 0/8/9.
-    toolrc="${1:?usage: checkverdict <tool-rc> <output-file>}"
-    outfile="${2:?usage: checkverdict <tool-rc> <output-file>}"
+    toolrc="${1:?usage: checkverdict <tool-rc> <output-file> <required-check>...}"
+    outfile="${2:?usage: checkverdict <tool-rc> <output-file> <required-check>...}"
+    : "${3:?usage: checkverdict <tool-rc> <output-file> <required-check>...}"
+    shift 2
     [ -r "$outfile" ] || die "checkverdict: cannot read check output '$outfile'"
 
-    total=0; failing=0; waiting=0; unknown=""
+    total=0; failing=0; waiting=0; unknown=""; passed=$'\n'
     # `|| [ -n "$cname" ]` so a final line without a trailing newline is still classified.
     while IFS=$'\t' read -r cname cstate _rest || [ -n "${cname:-}" ]; do
       [ -n "${cname:-}" ] || continue
@@ -341,7 +348,8 @@ case "$cmd" in
       [ -n "${cstate:-}" ] || { cname=""; continue; }
       total=$((total + 1))
       case "$(printf '%s' "$cstate" | tr '[:upper:]' '[:lower:]')" in
-        pass|success|skipping|skipped|neutral) : ;;
+        pass|success) passed="$passed$cname"$'\n' ;;
+        skipping|skipped|neutral) : ;;
         fail|failure|error|cancelled|canceled|timed_out|action_required|startup_failure)
           failing=$((failing + 1)) ;;
         pending|queued|in_progress|expected|waiting|requested)
@@ -369,7 +377,18 @@ case "$cmd" in
       echo "PENDING — $waiting of $total check(s) have not reported a verdict yet (tool rc=$toolrc)."
       exit 8
     fi
-    echo "SETTLED PASS — all $total check(s) reported an explicit passing verdict (tool rc=$toolrc)."
+    missing=""
+    for required in "$@"; do
+      case "$passed" in
+        *$'\n'"$required"$'\n'*) : ;;
+        *) missing="${missing:+$missing, }$required" ;;
+      esac
+    done
+    if [[ -n "$missing" ]]; then
+      echo "PENDING — required check(s) have not passed yet: $missing (tool rc=$toolrc). Skipped or not reported is not passed."
+      exit 8
+    fi
+    echo "SETTLED PASS — every required check passed and none of $total check(s) failed (tool rc=$toolrc)."
     exit 0
     ;;
 
