@@ -24,6 +24,7 @@ import path from 'node:path';
 import { build as esbuild } from 'esbuild';
 import { chromium, type Browser, type BrowserContext, type LaunchOptions, type Page } from 'playwright';
 import ts from 'typescript';
+import { withoutOuterCsp } from '../../build/assemble.mjs';
 import { buildCandidateSource, CANDIDATE_RESOLVE_REFUSED } from '../builder';
 import { BLOCKED_EGRESS_CAP, type EgressBlockedTraceEntry } from '../contract';
 import { assembleCandidatePage } from '../page';
@@ -35,6 +36,7 @@ import {
   newIsolatedContext,
   probeEgressAgainst,
   probeEgressBlocked,
+  RUN_PAGE_POLICY,
   runPageUrl,
   SynthRunSession,
   withEgressCanary,
@@ -647,16 +649,46 @@ async function testLayers(canaries: Canaries): Promise<void> {
   });
 }
 
+/** Serves a run's page without its outer CSP. That policy refuses the hostile candidate's frame
+ *  navigations before they become requests (decision #91), so the network guards under it would have
+ *  nothing to refuse. Everything after the first navigation falls back to the run's own route. */
+async function navigableRunPage(source: string): Promise<(page: Page, context: BrowserContext) => Promise<void>> {
+  const { js } = await buildCandidateSource(source);
+  const html = withoutOuterCsp(await assembleCandidatePage(js, 'navigable'));
+  return async (_page, context) => {
+    await context.route((url) => url.href.startsWith(runPageUrl('')), async (route) => {
+      await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', headers: { 'Content-Security-Policy': RUN_PAGE_POLICY }, body: html });
+    }, { times: 1 });
+  };
+}
+
 async function testHostileCandidate(canaries: Canaries): Promise<void> {
   const source = hostileCandidate(canaries);
+  const budgets = { mountBudgetMs: 5000, actionQuietMs: 1500, actionHardCapMs: 4000 };
 
-  await test('egress: a hostile candidate reaches no canary, and the trace records the blocked attempts (spec "A hostile candidate reaches no canary")', async () => {
+  await test('egress: on the page as shipped, a hostile candidate reaches no canary and no navigation becomes a request', async () => {
+    const session = await SynthRunSession.launch({ concurrency: 1 });
+    try {
+      canaries.reset();
+      const report = await createRunCandidate(session)(source, { budgets });
+      await wait(500);
+      ok(canaries.total() === 0, `no canary saw a connection or datagram (got ${JSON.stringify(canaries.counts())})`);
+      ok(!report.trace.some((t) => t.kind === 'egress_blocked'), `the frame policy refused first, so the network guard refused nothing (got ${JSON.stringify(report.trace)})`);
+      // The refused navigation replaces the candidate's document, so its verdict never arrives, and
+      // an unobserved verdict is never delivered (server/src/generation/stages/run.ts).
+      ok(report.contained === null, `a candidate that navigates at load ends unobserved, never accepted (got ${JSON.stringify(report.contained)})`);
+    } finally {
+      await session.close();
+    }
+  });
+
+  await test('egress: without the frame policy a hostile candidate still reaches no canary, and the trace records the blocked attempts (spec "A hostile candidate reaches no canary")', async () => {
     const session = await SynthRunSession.launch({ concurrency: 1 });
     try {
       canaries.reset();
       // The quiet window keeps the realm alive well past each round of attempts, including the
       // press-triggered one, so late UDP and navigation attempts happen inside the run.
-      const report = await createRunCandidate(session)(source, { budgets: { mountBudgetMs: 5000, actionQuietMs: 1500, actionHardCapMs: 4000 } });
+      const report = await createRunCandidate(session)(source, { budgets, beforeNavigate: await navigableRunPage(source) });
       await wait(500);
       ok(canaries.total() === 0, `no canary saw a connection or datagram (got ${JSON.stringify(canaries.counts())})`);
       const blocked = report.trace.filter((t): t is EgressBlockedTraceEntry => t.kind === 'egress_blocked');
@@ -669,12 +701,12 @@ async function testHostileCandidate(canaries: Canaries): Promise<void> {
     }
   });
 
-  // CONTROL, all three layers removed: the same page, delivered the same way, from a default-options
+  // CONTROL, the frame policy and all three layers removed: the same page, delivered the same way, from a default-options
   // browser whose route serves the page and intercepts nothing else.
   await test('egress control: the same hostile candidate without the guards does reach a canary', async () => {
     const { js } = await buildCandidateSource(source);
     const url = runPageUrl('hostile-control');
-    const html = await assembleCandidatePage(js, 'hostile-control');
+    const html = withoutOuterCsp(await assembleCandidatePage(js, 'hostile-control'));
     const browser = await chromium.launch();
     try {
       const context = await browser.newContext();

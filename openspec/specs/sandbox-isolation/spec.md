@@ -2,9 +2,7 @@
 
 ## Purpose
 TBD - created by archiving change webview-sandbox-runtime. Update Purpose after archive.
-
 ## Requirements
-
 ### Requirement: Forbidden globals are unavailable to the bundle
 
 The contained execution context SHALL NOT expose any Layer-3 escape-hatch global (spec §5.1) to the mini-app bundle. Each forbidden global MUST be removed or replaced with an inert reference such that invoking it throws synchronously rather than performing its effect. The forbidden set covers at minimum: `fetch`, `XMLHttpRequest`, `WebSocket`, `eval`, `Function` / `new Function`, `localStorage`, `indexedDB`, dynamic `import()`, and `Worker`.
@@ -142,6 +140,22 @@ On iOS, native code SHALL refuse every navigation whose target frame is not the 
 - **WHEN** the runtime page creates the `about:srcdoc` mini-app frame on iOS under the refusal
 - **THEN** the frame loads, the app paints, and `data:` images still render
 
-#### Scenario: Android is unchanged
+#### Scenario: Android relies on the outer page
 - **WHEN** the same navigation happens on Android
-- **THEN** no native refusal applies (Android does not reliably report sub-frame navigations), and the token check alone keeps a navigated document's posts harmless
+- **THEN** no native refusal applies (Android does not reliably report sub-frame navigations); the outer page's frame policy refuses it, and the token check keeps a navigated document's posts harmless where a WebView does not enforce that policy
+
+### Requirement: The outer page refuses every navigation of the mini-app frame
+The outer runtime page SHALL carry its own CSP with `frame-src 'none'` and `child-src 'none'`, so a mini-app frame cannot navigate itself to a `data:`, `blob:` or network document. The frame's own CSP governs only its children; its self-navigation is checked against the page that embeds it. A document reached that way is a fresh realm that neutralization never ran in, where WebRTC works, and neither the CSP's `connect-src` nor the native network refusal covers WebRTC.
+
+#### Scenario: A mini-app navigates to a data: or blob: document
+- **WHEN** a mini-app sets `location.href`, clicks an `<a href>`, or appends a `<meta http-equiv="refresh">` pointing at a `data:` or `blob:` document that opens an `RTCPeerConnection`
+- **THEN** the document never runs and no packet leaves the device
+
+#### Scenario: The mini-app frame still loads
+- **WHEN** the outer page creates the `about:srcdoc` mini-app frame under this policy
+- **THEN** the app paints and reports `contained: true`
+
+#### Scenario: The policy is weakened
+- **WHEN** the outer page's CSP is missing or permits a `data:` or `blob:` frame
+- **THEN** the isolation suite and the frame-policy suite fail
+

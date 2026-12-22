@@ -30,6 +30,45 @@ export const LOCKED_CSP =
   "child-src 'none'; " +
   "worker-src 'none'";
 
+// The OUTER WebView page's CSP (the page that hosts the sandboxed iframe). Historically absent,
+// which left the mini-app frame free to navigate ITSELF to a `data:`/`blob:` document: the
+// iframe's own `frame-src 'none'` governs the frame's CHILDREN, never its self-navigation —
+// that navigation is checked against the EMBEDDER's (this page's) `frame-src`, and there was
+// none. On Android a sub-frame self-navigation is unrefused (decision #89; iOS refuses it), so
+// the mini-app reached a fresh realm neutralize never ran in and opened an RTCPeerConnection
+// there — WebRTC is covered by neither `connect-src` nor the native blockNetworkLoads leg (#74),
+// so STUN/TURN carried UDP off the device. Confirmed on the Android System WebView
+// (158.0.8127.46, Android 17 emulator, offline release build) on 2026-12-21.
+//
+// `frame-src 'none'` here refuses every nested-context navigation to `data:`/`blob:`/`http(s):`.
+// The legitimate mini-app frame and the exposure-probe frame are `srcdoc` documents the embedder
+// installs (`about:srcdoc`), which inherit this policy and are NOT subject to `frame-src`, so they
+// still load. `script-src 'unsafe-inline'` keeps the page's own inline orchestration script
+// running; the page talks to RN through `ReactNativeWebView.postMessage`, not the network, so
+// `connect-src 'none'` costs it nothing. Never widen `frame-src` here (that reopens this channel).
+export const OUTER_CSP =
+  "default-src 'none'; " +
+  "script-src 'unsafe-inline'; " +
+  "style-src 'unsafe-inline'; " +
+  'img-src data:; ' +
+  "connect-src 'none'; " +
+  "base-uri 'none'; " +
+  "form-action 'none'; " +
+  "frame-src 'none'; " +
+  "child-src 'none'; " +
+  "worker-src 'none'";
+
+const OUTER_CSP_META = '<meta http-equiv="Content-Security-Policy" content="' + OUTER_CSP + '">';
+
+/** TESTS ONLY: an assembled page without the outer document's CSP, so frames can navigate. The suites
+ *  that prove the layers under that policy (the nonce handshake, the token, the network guards) use
+ *  it; each also covers the page as shipped. Throws unless the page carries the policy exactly once
+ *  (the iframe's own CSP sits escaped in the srcdoc string and does not match). */
+export function withoutOuterCsp(html) {
+  if (html.split(OUTER_CSP_META).length !== 2) throw new Error('the page must carry OUTER_CSP exactly once');
+  return html.replace(OUTER_CSP_META, '');
+}
+
 // Escape a JS payload so it can sit inside a <script>…</script> element without the HTML
 // parser ending the script early (or starting an HTML comment).
 function inlineScript(js) {
@@ -198,7 +237,7 @@ function orchestrationScript(cfg) {
     '  var LOG_BUF_MAX = 64, logBuf = [], logDropped = 0;\n' +
     // The exposure probe (D5): runs once per page load, after `auth`. probeFrame is the current
     // throwaway frame, the only source whose `__whimExposure` phases are read; probeSaw records
-    // which of `navigating` / `still-here` / `leaving` it has said so far.
+    // which of `navigating` / `still-here` / `leaving` it has said so far, and whether the CSP blocked it.
     '  var EXPOSURE_SRCDOC = ' + jsLiteral(exposureSrcdoc()) + ', exposureRan = false, probeFrame = null, probeTimer = 0, probeSaw = {};\n' +
     '  function toRN(obj){ try{ if(window.ReactNativeWebView){ var s=JSON.stringify(obj); window.ReactNativeWebView.postMessage(TOKEN ? "W1."+TOKEN+"."+s : s); } }catch(e){} }\n' +
     // Relay a sysret string from the host back INTO the iframe (host→iframe; ev.source there is
@@ -216,10 +255,17 @@ function orchestrationScript(cfg) {
     // WebView says `Chrome/<n>`, WKWebView only `AppleWebKit`.
     "  function webviewName(){ var ua=String((window.navigator&&navigator.userAgent)||''); var c=/Chrome\\/(\\d+)/.exec(ua); if(c) return 'chrome-'+c[1]; return /AppleWebKit\\//.test(ua) ? 'webkit' : 'unknown'; }\n" +
     "  function runExposureProbe(){ if(exposureRan) return; exposureRan=true; var f=document.createElement('iframe'); f.setAttribute('sandbox','allow-scripts'); f.setAttribute('aria-hidden','true'); f.tabIndex=-1; f.style.cssText='position:absolute;left:0;top:0;width:0;height:0;border:0;visibility:hidden'; probeFrame=f; probeSaw={}; probeTimer=setTimeout(exposureDeadline, 3000); (document.body||document.documentElement).appendChild(f); f.srcdoc=EXPOSURE_SRCDOC; }\n" +
-    // The verdict at the 3 s deadline when no `report` came: `refused` only if the probe script ran
-    // (`navigating`), its realm was still alive 500 ms later (`still-here`) and never began to unload
-    // (`leaving`); otherwise `timedOut` (the script never ran, or a navigation was still under way).
-    "  function exposureDeadline(){ finishExposure((probeSaw.navigating && probeSaw['still-here'] && !probeSaw.leaving) ? 'refused' : 'timedOut', null); }\n" +
+    // This page's own `frame-src 'none'` refusing a frame's navigation (OUTER_CSP). The blocked frame
+    // becomes an error page, so its realm says `leaving` and never `still-here`; the violation event,
+    // which fires here and not in the frame, is what tells that refusal apart from a timeout. The
+    // mini-app frame's own blocked navigation raises the same event: at worst `timedOut` reads
+    // `refused`, because a `report` from a navigation that did commit always wins.
+    "  document.addEventListener('securitypolicyviolation', function(e){ if(probeFrame && probeSaw.navigating && e.effectiveDirective==='frame-src') probeSaw.blocked=true; });\n" +
+    // The verdict at the 3 s deadline when no `report` came: `refused` if the probe script ran
+    // (`navigating`) and either the CSP blocked it or its realm was still alive 500 ms later
+    // (`still-here`) and never began to unload (`leaving`); otherwise `timedOut` (the script never
+    // ran, or a navigation was still under way).
+    "  function exposureDeadline(){ finishExposure((probeSaw.navigating && (probeSaw.blocked || (probeSaw['still-here'] && !probeSaw.leaving))) ? 'refused' : 'timedOut', null); }\n" +
     // One phase from the probe frame: a `report` (only the navigated document sends one) finishes
     // the probe as `navigated` whatever came before; the others are only recorded.
     "  function exposurePhase(m){ if(!m || m.__whimExposure!==true) return; if(m.phase==='report'){ finishExposure('navigated', m.visible); return; } if(m.phase==='navigating' || m.phase==='still-here' || m.phase==='leaving') probeSaw[m.phase]=true; }\n" +
@@ -326,6 +372,9 @@ export function buildOuterHtml({ srcdoc, bundles, initial, channel, showDiagnost
     : canvasRule(PAGE_BG);
   return (
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">\n' +
+    // The outer page's own CSP: its `frame-src 'none'` is what refuses the mini-app frame a
+    // self-navigation to a `data:`/`blob:` realm (WebRTC egress, OUTER_CSP comment above).
+    OUTER_CSP_META + '\n' +
     // No maximum-scale: pinch zoom stays available (sandbox-rendering, design system §6).
     '<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
     '<title>WHIM:pending</title>\n<style>' + style + '</style>\n</head><body>\n' +

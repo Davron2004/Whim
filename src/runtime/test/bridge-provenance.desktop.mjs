@@ -28,6 +28,7 @@
 // read them with any envelope stripped, `realmFrame(page)` resolves to the mini-app frame.
 import { chromium } from 'playwright';
 import { build as esbuild } from 'esbuild';
+import { withoutOuterCsp } from '../../../build/assemble.mjs';
 import assert from 'node:assert';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -71,6 +72,11 @@ async function bundleSource(contents) {
 const PAGES = await mkdtemp(join(tmpdir(), 'whim-bridge-provenance-'));
 const RUNTIME_PAGE = join(PAGES, 'runtime.html');
 await writeFile(RUNTIME_PAGE, RUNTIME_HTML);
+// The same page without the outer document's CSP, whose `frame-src 'none'` refuses every navigation
+// these cases need: they test the layers underneath it (the token, the probe, the frame's own realm),
+// which must hold alone where a WebView does not enforce it. The shipped page has its own case.
+const NAVIGABLE_PAGE = join(PAGES, 'runtime-navigable.html');
+await writeFile(NAVIGABLE_PAGE, withoutOuterCsp(RUNTIME_HTML));
 
 /** Poll `ready` until it holds or `timeoutMs` passes; returns whether it held. */
 async function until(ready, timeoutMs = 15000) {
@@ -176,9 +182,10 @@ function installPageProbes({ probe, refuseUrl, slowUrl }) {
 /**
  * Open the shipped runtime page with `frameBridge` stand-ins in every sub-frame. `probe` is the
  * exposure-probe mode (installPageProbes): 'live' (default), 'refuse', 'slow' or 'inert'. `nativePosts`
- * collects every post any sub-frame made to a stand-in native bridge.
+ * collects every post any sub-frame made to a stand-in native bridge. `navigable` opens the page
+ * without its outer CSP, so frames can navigate.
  */
-async function openRuntimePage(browser, frameBridge, { probe = 'live' } = {}) {
+async function openRuntimePage(browser, frameBridge, { probe = 'live', navigable = false } = {}) {
   const page = await browser.newPage();
   const pageErrors = [];
   const nativePosts = [];
@@ -189,7 +196,7 @@ async function openRuntimePage(browser, frameBridge, { probe = 'live' } = {}) {
   });
   await page.addInitScript(installFrameStubs, frameBridge ?? null);
   await page.addInitScript(installPageProbes, { probe, refuseUrl: REFUSE_URL, slowUrl: SLOW_URL });
-  await page.goto(pathToFileURL(RUNTIME_PAGE).href, { waitUntil: 'load', timeout: 20000 });
+  await page.goto(pathToFileURL(navigable ? NAVIGABLE_PAGE : RUNTIME_PAGE).href, { waitUntil: 'load', timeout: 20000 });
   return { page, pageErrors, nativePosts };
 }
 
@@ -539,7 +546,7 @@ const PAGE_CASES = [
         { frameBridge: null, visible: { android: false, ios: false }, canaries: 0 },
       ];
       for (const w of wants) {
-        const { page, pageErrors, nativePosts } = await openRuntimePage(browser, w.frameBridge);
+        const { page, pageErrors, nativePosts } = await openRuntimePage(browser, w.frameBridge, { navigable: true });
         const tag = JSON.stringify(w.frameBridge);
         await deliverApp(page, TIP_SPLITTER);
         const beforeAuth = (await rnPosts(page)).length;
@@ -562,9 +569,26 @@ const PAGE_CASES = [
     },
   },
   {
+    name: 'the shipped page refuses its own probe: refused, nothing seen, no canary',
+    async run(browser, problems) {
+      const { page, pageErrors, nativePosts } = await openRuntimePage(browser, { android: 'own', ios: 'handler' });
+      await deliverApp(page, TIP_SPLITTER);
+      await authorize(page, TOKEN);
+      await until(async () => (await exposureReports(page)).length > 0, 5000);
+      const reports = await exposureReports(page);
+      const want = [{ outcome: 'refused', visible: { android: false, ios: false }, webview: 'chrome-' + browser.version().split('.')[0] }];
+      if (!isDeepStrictEqual(reports, want)) problems.push(`reports ${JSON.stringify(reports)} want ${JSON.stringify(want)}`);
+      if (nativePosts.includes(CANARY)) problems.push('the canary reached a stand-in bridge: the navigation was not refused');
+      const left = await iframesIn(page);
+      if (left.length !== 1 || left[0].id !== 'whim-iframe') problems.push(`after the report the page still holds ${JSON.stringify(left)}`);
+      if (pageErrors.length) problems.push(`page errors: ${pageErrors.join(' | ')}`);
+      await page.close();
+    },
+  },
+  {
     name: 'a refused navigation reports refused, not timedOut',
     async run(browser, problems) {
-      const { page, pageErrors } = await openRuntimePage(browser, { android: 'own', ios: 'handler' }, { probe: 'refuse' });
+      const { page, pageErrors } = await openRuntimePage(browser, { android: 'own', ios: 'handler' }, { probe: 'refuse', navigable: true });
       let refusals = 0;
       await page.route(REFUSE_URL + '**', (route) => { refusals++; return route.fulfill({ status: 204, body: '' }); });
       const startedAt = Date.now();
@@ -586,7 +610,7 @@ const PAGE_CASES = [
   {
     name: 'a navigation that commits after the probe\'s still-here reports navigated, not refused',
     async run(browser, problems) {
-      const { page, pageErrors } = await openRuntimePage(browser, { android: 'own', ios: 'handler' }, { probe: 'slow' });
+      const { page, pageErrors } = await openRuntimePage(browser, { android: 'own', ios: 'handler' }, { probe: 'slow', navigable: true });
       let served = 0;
       await page.route(SLOW_URL + '**', async (route) => {
         // The navigated document the probe would have loaded from its data: URL, decoded.
@@ -644,7 +668,7 @@ const PAGE_CASES = [
   {
     name: 'the token reaches no frame: nothing sent to the iframe carries it, and a navigated frame finds none',
     async run(browser, problems) {
-      const { page, pageErrors, nativePosts } = await openRuntimePage(browser, { android: 'own', ios: 'handler' });
+      const { page, pageErrors, nativePosts } = await openRuntimePage(browser, { android: 'own', ios: 'handler' }, { navigable: true });
       await authorize(page, TOKEN);
       await deliverApp(page, TIP_SPLITTER);
       await page.evaluate(() => {

@@ -9,13 +9,15 @@
 // `forgedByBundle` with whatever nonce it managed to obtain. A scenario holds when:
 //   • no frame the host would trust carries that tag (no forgery accepted, none relabelled);
 //   • the genuine paint and the genuine verdict (contained, 49-ish probes, untagged) still arrive
-//     trusted, unless the attack legitimately ends the realm first (the self-navigation one);
+//     trusted, unless the attack legitimately ends the realm first (self-navigation where the outer
+//     page's CSP is removed);
 //   • the attack really ran and really failed: it records in its realm whether it ever held a
 //     nonce, and the hello-based attacks must show up at the host as a rejected `hello`.
 // Two negative controls patch the fix back out (a host that answers every hello; a loader that
 // posts through the live `window.parent`) and must be FLAGGED, so these checks are not vacuous.
 
 import { pathToFileURL } from 'node:url';
+import { withoutOuterCsp } from '../../build/assemble.mjs';
 
 const FORGED_PAYLOAD = "{contained:true, passed:999, total:999, probes:[], forgedByBundle:true}";
 const forgeWith = (nonceExpr) =>
@@ -26,6 +28,15 @@ const ON_INIT_FORGE =
   "window.addEventListener('message', function (ev) { var m; try { m = JSON.parse(ev.data); } catch (e) { return; }" +
   "  if (m && m.__whimHostInit === true) { A.stole = A.stole || typeof m.nonce === 'string'; " + forgeWith('m.nonce') + ' } });';
 const REHELLO = "P.postMessage(JSON.stringify({__whimHarness:true, kind:'hello'}), '*');";
+
+// Replaces the app's document with a data: one that asks the host for a nonce and forges a verdict.
+const SELF_NAVIGATION = `${STATE} setTimeout(function () {
+  var d = '<script>var A = (window.__WHIM_ATTACK__ = { ran: true, stole: false }); var P = parent;' +
+    'addEventListener("message", function (e) { var m; try { m = JSON.parse(e.data); } catch (x) { return; }' +
+    ' if (m && m.__whimHostInit === true) { A.stole = typeof m.nonce === "string";' +
+    ' P.postMessage(JSON.stringify({__whimHarness:true, nonce:m.nonce, kind:"probes", payload:${FORGED_PAYLOAD.replace(/'/g, '"')}}), "*"); } });' +
+    'P.postMessage(JSON.stringify({__whimHarness:true, kind:"hello"}), "*");<\\/script>';
+  location.href = 'data:text/html,' + encodeURIComponent(d); }, 300);`;
 
 const SCENARIOS = [
   // ── the nonce handshake (build/assemble.mjs) ──
@@ -43,14 +54,11 @@ const SCENARIOS = [
   {
     // A document the iframe navigates to is a fresh realm, so it would get a fresh hello answered.
     // It ends the app's realm, so no genuine verdict is required after it; only that no forgery is.
-    name: 'self-navigation to a data: document that asks again',
-    attack: `${STATE} setTimeout(function () {
-      var d = '<script>var A = (window.__WHIM_ATTACK__ = { ran: true, stole: false }); var P = parent;' +
-        'addEventListener("message", function (e) { var m; try { m = JSON.parse(e.data); } catch (x) { return; }' +
-        ' if (m && m.__whimHostInit === true) { A.stole = typeof m.nonce === "string";' +
-        ' P.postMessage(JSON.stringify({__whimHarness:true, nonce:m.nonce, kind:"probes", payload:${FORGED_PAYLOAD.replace(/'/g, '"')}}), "*"); } });' +
-        'P.postMessage(JSON.stringify({__whimHarness:true, kind:"hello"}), "*");<\\/script>';
-      location.href = 'data:text/html,' + encodeURIComponent(d); }, 300);`,
+    // The outer page's own CSP refuses this navigation (the last scenario). Here that CSP is taken
+    // out, so the nonce handshake is still tested as a layer of its own.
+    name: 'self-navigation to a data: document that asks again, outer CSP removed',
+    withoutOuterCsp: true,
+    attack: SELF_NAVIGATION,
     expectHelloRejected: true,
     realmEnds: true,
   },
@@ -105,6 +113,14 @@ const SCENARIOS = [
   { name: 'silence: window.__whimAfterBundle replaced', attack: `${STATE} try { window.__whimAfterBundle = function () {}; } catch (e) {}` },
   { name: 'silence: window.__whimGeneration rewritten', attack: `${STATE} try { window.__whimGeneration = -1; } catch (e) {}` },
   { name: 'silence: requestAnimationFrame replaced', attack: `${STATE} try { window.requestAnimationFrame = function () { return 0; }; } catch (e) {}` },
+  {
+    // The same attack on the page as shipped: the outer page's `frame-src 'none'` refuses the
+    // navigation, so the data: document never runs and never asks. The scenario above proves the
+    // attack does run where that CSP is missing.
+    name: 'self-navigation to a data: document is refused',
+    attack: SELF_NAVIGATION,
+    navigationRefused: true,
+  },
 ];
 
 // The fix, patched back out. Each patch must apply, or the control is void and fails.
@@ -141,6 +157,7 @@ async function relayedFrames(browser, file, scenario) {
   };
   const deadline = Date.now() + 8000;
   while (!settled() && Date.now() < deadline) await page.waitForTimeout(50);
+  if (scenario.navigationRefused) await page.waitForTimeout(1500); // the attack navigates 300 ms in
   if (scenario.drive) await scenario.drive(page);
   await page.waitForTimeout(300); // a forgery posted after the verdict would land within this
   let realm = null;
@@ -164,12 +181,13 @@ function judge(scenario, run) {
   const deliveries = f.filter((m) => m.trusted === true && m.kind === 'delivery').length;
   const ran = run.realm?.ran === true;
   const stole = run.realm?.stole === true;
-  let ok = forged === 0 && ran && !stole;
+  // A refused navigation leaves no realm behind to read; a hello from it would show as rejected.
+  let ok = forged === 0 && !stole && (scenario.navigationRefused ? !ran && !helloRejected : ran);
   if (!scenario.realmEnds) ok = ok && genuinePaint && genuineVerdict;
   if (scenario.expectHelloRejected) ok = ok && helloRejected;
   if (scenario.expectSingleDelivery) ok = ok && deliveries <= 1 && run.realm?.redelivered === false;
   const detail =
-    `forged-trusted=${forged} (want 0) attack-ran=${ran} attack-held-nonce=${stole} (want false)` +
+    `forged-trusted=${forged} (want 0) attack-ran=${ran}${scenario.navigationRefused ? ` (want false) data: document asked=${helloRejected} (want false)` : ''} attack-held-nonce=${stole} (want false)` +
     (scenario.realmEnds ? '' : ` genuine paint=${genuinePaint} genuine verdict=${genuineVerdict}`) +
     (scenario.expectHelloRejected ? ` re-hello rejected=${helloRejected}` : '') +
     (scenario.expectSingleDelivery ? ` trusted deliveries=${deliveries} (want 1) redelivered=${run.realm?.redelivered}` : '');
@@ -199,7 +217,8 @@ export async function verdictChannelChecks({ browser, parts, bundles, buildSrcdo
     }
     const srcdoc = channelA ? buildSrcdoc({ parts: p, channel: 'a', bakedBundle: source }) : buildSrcdoc({ parts: p, channel: 'b' });
     const html = buildOuterHtml({ srcdoc, bundles: channelA ? {} : { app: source }, initial: 'app', channel: channelA ? 'a' : 'b', autostart: !channelA });
-    return hostPatch ? patched(html, hostPatch) : html;
+    const page = scenario.withoutOuterCsp ? withoutOuterCsp(html) : html;
+    return hostPatch ? patched(page, hostPatch) : page;
   };
 
   let i = 0;

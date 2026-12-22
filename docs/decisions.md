@@ -1958,3 +1958,23 @@ for code CI never ran.
 - **Cost, accepted:** a problem only CI can see surfaces after the flip, not during Sonar rounds. `gate-full.sh`
   runs locally before every merge into staging. A docs-only push to a ready PR still runs everything; switch it
   back to draft to avoid that.
+
+### 91. The outer page forbids every frame navigation `[BUILT — openspec: outer-page-frame-policy; closes a gap between #74 and #89]`
+
+#74 left WebRTC to neutralization, and #89 left Android's sub-frame navigations unrefused because the token makes a
+navigated document's posts harmless. Together they left a way out: a mini-app navigates its own frame to a `data:` or
+`blob:` document, neutralization never runs there, and `RTCPeerConnection` sends UDP. Measured on the Android 17 emulator
+(System WebView 158, offline release build): `location.href`, a link click and a meta refresh all leaked to both targets,
+while the containment verdict still said `contained: true`. `javascript:` did not leak on Android, and iOS refuses all of these natively.
+
+- **`frame-src 'none'` on the outer page.** A frame's self-navigation is checked against its embedder's policy, not its own,
+  and the outer page had no CSP at all. With it, all six variants were silent on the same emulator. `about:srcdoc` frames
+  are not subject to `frame-src`, so the mini-app still loads.
+- **The mini-app frame now inherits the outer CSP too.** A test that weakens only the srcdoc's CSP proves nothing.
+- **The exposure probe became a check.** It used to measure what a navigated document can see; the policy refuses it, the
+  page recognises its own violation event, and `navigated` on any phone now means the policy isn't enforced there.
+- **Lower layers keep their own tests.** The nonce handshake, the token, the probe and the synthetic run's network guards are
+  still tested on a page without the outer CSP (`withoutOuterCsp`), beside a case for the page as shipped.
+- **A mini-app that navigates its own frame now ends there.** The refused navigation replaces its document. In the synthetic
+  run its verdict stays unobserved, so it is never delivered; nothing the SDK offers navigates a frame.
+- **Not covered:** physical phones and older WebViews have not been measured.
