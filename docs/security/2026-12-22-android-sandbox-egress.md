@@ -20,6 +20,9 @@ code that names `location` or the network globals, but code can be disguised. It
 **Affected:** very likely every Android build so far, including beta-2 (1.1.0, 437758); only builds of the current `main` were tested. No tester had opted in on Google Play when this was found. Nobody is
 known to have used it.
 
+**iPhone:** hole 2 was open there too, and #92 closes it. Measured on the iOS 27.0 simulator on 2026-12-22: silent as shipped, WebRTC packets with the new
+script lock removed. Holes 3 and 4 were already stopped by the iOS rule list (#74), and hole 1 by the frame refusal (#89).
+
 ## Why the layers missed it
 
 | Layer | Why it didn't stop these |
@@ -49,8 +52,7 @@ silence means something.
 
 ## Not tested
 
-- iPhone or the iOS simulator, for holes 2 to 4. iOS refuses hole 1 natively (#89). In macOS WebKit with Whim's iOS protections all 83 variants were
-  silent; hole 2 leaked there without #92, so iPhones probably had it.
+- Physical iPhones, and on the iOS simulator the four variants that need a finger tap.
 - Physical Android phones. WebViews other than 158 for the full set of variants.
 - How much data WebRTC could carry in practice.
 
