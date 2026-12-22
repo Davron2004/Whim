@@ -12,7 +12,7 @@ import { chromium } from 'playwright';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
-import { buildSrcdoc, buildOuterHtml } from '../../build/assemble.mjs';
+import { buildSrcdoc, buildOuterHtml, withoutScriptSeal } from '../../build/assemble.mjs';
 import { verdictChannelChecks } from './verdict-channel.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -71,7 +71,8 @@ function record(ok, label, detail) {
 // ── assemble the scenario pages from THIS runtime ──────────────────────────────
 const srcdocB = buildSrcdoc({ parts, channel: 'b' });
 const srcdocA = buildSrcdoc({ parts, channel: 'a', bakedBundle: bundles['tip-splitter'] });
-// The iframe inherits the outer page's CSP as well as its own, so the broken page weakens both.
+// The iframe inherits the outer page's CSP as well as its own, so the broken page weakens both. The
+// loader's script seal (#92) would refuse eval even then, so it is taken out of this page.
 const allowEval = (html) => {
   const weakened = html.replace("script-src 'unsafe-inline';", "script-src 'unsafe-inline' 'unsafe-eval';");
   if (weakened === html) throw new Error('the broken-CSP control no longer applies: script-src changed');
@@ -86,7 +87,7 @@ const pages = {
   'b-reinject': buildOuterHtml({ srcdoc: srcdocB, bundles: { poison: bundles['poison'], victim: bundles['victim'] }, initial: 'poison', channel: 'b' }),
   'b-timer': buildOuterHtml({ srcdoc: srcdocB, bundles: { 'timer-ticker': bundles['timer-ticker'], victim: bundles['victim'] }, initial: 'timer-ticker', channel: 'b' }),
   'c-blob': buildOuterHtml({ srcdoc: srcdocB, bundles: { 'tip-splitter': bundles['tip-splitter'] }, initial: 'tip-splitter', channel: 'c' }),
-  'broken': allowEval(buildOuterHtml({ srcdoc: srcdocBroken, bundles: { 'tip-splitter': bundles['tip-splitter'] }, initial: 'tip-splitter', channel: 'b' })),
+  'broken': withoutScriptSeal(allowEval(buildOuterHtml({ srcdoc: srcdocBroken, bundles: { 'tip-splitter': bundles['tip-splitter'] }, initial: 'tip-splitter', channel: 'b' }))),
 };
 const files = {};
 for (const [name, html] of Object.entries(pages)) files[name] = await writePage(name, html);

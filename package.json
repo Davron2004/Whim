@@ -22,6 +22,7 @@
     "sdk:motion-verify": "node src/sdk/test/motion.desktop.mjs",
     "runtime:provenance-verify": "node src/runtime/test/bridge-provenance.desktop.mjs",
     "runtime:frame-policy-verify": "node src/runtime/test/frame-policy.desktop.mjs",
+    "runtime:egress-verify": "node src/runtime/test/egress.desktop.mjs",
     "sdk:test": "node src/sdk/test/run.mjs",
     "checks:test": "node checks/test/run.mjs",
     "synthrun:test": "node synthrun/test/run.mjs",

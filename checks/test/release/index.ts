@@ -10,6 +10,7 @@ import { run as runReleaseCli } from './release-cli.suite';
 import { run as runDomainLockstep } from './domain-lockstep.suite';
 import { run as runNativeNetworkDeny } from './native-network-deny.suite';
 import { run as runWebviewMainFrame } from './webview-main-frame.suite';
+import { run as runWebviewEgress } from './webview-egress.suite';
 import { run as runSecureRandom } from './secure-random.suite';
 import { run as runDisclosure } from './disclosure.suite';
 import { run as runSourceMaps } from './source-maps.suite';
@@ -28,6 +29,7 @@ export async function runReleaseSuites(): Promise<void> {
   await runDomainLockstep();
   await runNativeNetworkDeny();
   await runWebviewMainFrame();
+  await runWebviewEgress();
   await runSecureRandom();
   await runDisclosure();
   await runSourceMaps();

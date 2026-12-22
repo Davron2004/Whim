@@ -23,4 +23,10 @@ class NetworkDeniedWebViewManager : RNCWebViewManager() {
     wrapper.webView.settings.blockNetworkLoads = true
     return wrapper
   }
+
+  /** The library installs a plain RNCWebViewClient here; ours serves the page with its header. */
+  override fun addEventEmitters(reactContext: ThemedReactContext, view: RNCWebViewWrapper) {
+    val webView = view.webView as MainFrameOnlyWebView
+    webView.webViewClient = webView.pageClient
+  }
 }

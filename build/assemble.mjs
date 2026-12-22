@@ -69,6 +69,16 @@ export function withoutOuterCsp(html) {
   return html.replace(OUTER_CSP_META, '');
 }
 
+const SEAL_CALL = 'window.__whimSealScripts();';
+
+/** TESTS ONLY: an assembled page whose bundles run without the script seal (loader.js, decision #92), so
+ *  a suite can reach the layers under it: a second delivery into one realm, a document or child frame
+ *  that runs scripts, a weakened srcdoc CSP. Throws unless the page carries the seal. */
+export function withoutScriptSeal(html) {
+  if (!html.includes(SEAL_CALL)) throw new Error('the page must seal scripts before a bundle runs');
+  return html.replaceAll(SEAL_CALL, '');
+}
+
 // Escape a JS payload so it can sit inside a <script>…</script> element without the HTML
 // parser ending the script early (or starting an HTML comment).
 function inlineScript(js) {
@@ -94,7 +104,7 @@ function jsLiteral(value) {
 // instead (so no app code runs before the auth nonce is set). Keep in sync with loader.js.
 export function wrapBundle(bundleSrc, callAfter) {
   return (
-    '(function(){ "use strict";\n' +
+    'window.__whimSealScripts();(function(){ "use strict";\n' +
     '  var fetch=void 0, XMLHttpRequest=void 0, WebSocket=void 0, EventSource=void 0,\n' +
     '      Worker=void 0, SharedWorker=void 0, localStorage=void 0, sessionStorage=void 0,\n' +
     '      indexedDB=void 0, caches=void 0, RTCPeerConnection=void 0, importScripts=void 0;\n' +

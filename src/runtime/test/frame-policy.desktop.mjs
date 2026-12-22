@@ -19,7 +19,7 @@
 //   npm run build && npm run runtime:frame-policy-verify
 import { chromium } from 'playwright';
 import { build as esbuild } from 'esbuild';
-import { withoutOuterCsp } from '../../../build/assemble.mjs';
+import { withoutOuterCsp, withoutScriptSeal } from '../../../build/assemble.mjs';
 import assert from 'node:assert';
 import { writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -136,28 +136,35 @@ async function test(name, fn) {
   catch (e) { failures++; console.error(`FAIL: ${name}\n  ${e && e.message}`); }
 }
 
-// 1. The fix: a bundle navigating its frame to data: is REFUSED — the data: realm never runs.
-await test('shipped page refuses the mini-app frame a data: self-navigation', async () => {
-  const { page, dir } = await openPage(browser, RUNTIME_HTML);
-  try {
-    await deliver(page, HOSTILE_APP);
-    // Give the navigation every chance to commit, then require the data: realm never pinged.
-    await new Promise((r) => setTimeout(r, 3000));
-    const frames = relayed(await postsOf(page));
-    const reached = frames.some((f) => f.kind === 'ui-event' && f.payload && f.payload.label === REACHED);
-    assert.strictEqual(reached, false, `the data: realm was reached under the shipped frame policy (REACHED relayed)`);
-  } finally {
-    await page.close(); await rm(dir, { recursive: true, force: true });
-  }
-});
+// 1. The fix: a bundle navigating its frame to data: is REFUSED — the data: realm never runs. A data:
+//    document also inherits the script seal (decision #92) and could not ping, so the policy is tried
+//    on its own as well, on the page without the seal: that is the case only `frame-src` can pass.
+for (const { name, html } of [
+  { name: 'shipped page refuses the mini-app frame a data: self-navigation', html: RUNTIME_HTML },
+  { name: 'the outer CSP alone refuses it, script seal removed', html: withoutScriptSeal(RUNTIME_HTML) },
+]) {
+  await test(name, async () => {
+    const { page, dir } = await openPage(browser, html);
+    try {
+      await deliver(page, HOSTILE_APP);
+      // Give the navigation every chance to commit, then require the data: realm never pinged.
+      await new Promise((r) => setTimeout(r, 3000));
+      const frames = relayed(await postsOf(page));
+      const reached = frames.some((f) => f.kind === 'ui-event' && f.payload && f.payload.label === REACHED);
+      assert.strictEqual(reached, false, 'the data: realm was reached under the shipped frame policy (REACHED relayed)');
+    } finally {
+      await page.close(); await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
 
 // 2. Negative control (non-vacuous): remove the ENTIRE outer-page CSP (the pre-fix state — the
 //    outer page carried no CSP at all; dropping only frame-src would fall back to default-src
 //    'none' and still block frames) and the navigation reaches the data: realm. If this did not
 //    fire, test 1 would prove nothing. Only the outer page's raw meta matches — the srcdoc CSPs
 //    are JSON-escaped inside the srcdoc string.
-await test('control: with the outer CSP removed, the data: self-navigation reaches the realm', async () => {
-  const stripped = withoutOuterCsp(RUNTIME_HTML);
+await test('control: with the outer CSP and the seal removed, the data: self-navigation reaches the realm', async () => {
+  const stripped = withoutScriptSeal(withoutOuterCsp(RUNTIME_HTML));
   const { page, dir } = await openPage(browser, stripped);
   try {
     await deliver(page, HOSTILE_APP);

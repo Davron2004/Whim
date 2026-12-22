@@ -373,6 +373,43 @@
     return true;
   }
 
+  // ── No script after the bundle (sandbox-egress, decision #92) ─────────────────
+  // A child frame app code makes with `srcdoc` is not subject to `frame-src`, inherits this document's
+  // CSP and runs in a realm neutralize.js never touched, WebRTC intact. The bundle's script is the last
+  // inline script this document needs, so its first statement, before any app code, tightens the policy
+  // to `script-src 'none'`: every later script, handler attribute and `javascript:` URL is refused here
+  // and in every document made from here, and a policy can't be loosened again. (A nonce for our own
+  // scripts was rejected: app code can read it from `securitypolicyviolation`'s `originalPolicy`.)
+  // It then proves the policy took, and throws if an inline script still runs, which ends the
+  // bundle's script before app code. Not configurable, so nothing a bundle hoists into global scope
+  // can stand in for it. One bundle per realm follows: the host resets the realm for the next one.
+  let sealed = false;
+  function appendInlineScript(source) {
+    const s = document.createElement('script');
+    s.textContent = source;
+    (document.head || document.documentElement).appendChild(s);
+    return s;
+  }
+  function sealScripts() {
+    if (sealed) return;
+    const meta = document.createElement('meta');
+    meta.httpEquiv = 'Content-Security-Policy';
+    meta.content = "script-src 'none'";
+    document.head.appendChild(meta);
+    let ran = false;
+    Object.defineProperty(window, '__whimSealProbe', { get: function () { ran = true; return 0; }, configurable: true });
+    appendInlineScript('window.__whimSealProbe;').remove();
+    delete window.__whimSealProbe;
+    if (ran) {
+      post('error', { where: 'seal', message: 'inline scripts still run after the policy was tightened' });
+      throw new TypeError('the script seal did not take');
+    }
+    sealed = true;
+  }
+  Object.defineProperty(window, '__whimSealScripts', {
+    value: sealScripts, writable: false, enumerable: false, configurable: false,
+  });
+
   function wrappedBundleSource(bundle) {
     // Wrap the bundle so (a) its externalized `require` resolves through the H1b resolver,
     // (b) it gets a benign CommonJS {exports} shim, and (c) the value-type forbidden globals
@@ -380,8 +417,9 @@
     // window-level strip is the real defense and is what the probes/T1 exercise). eval/
     // Function are NOT shadowed: `eval` is a reserved binding in strict mode and `Function`
     // is reachable via constructor-walk regardless — the CSP neutralizes those.
+    // The seal call shares the wrapper's first line: source-map line offsets count these lines.
     return (
-      '(function(){ "use strict";\n' +
+      'window.__whimSealScripts();(function(){ "use strict";\n' +
       '  var fetch=void 0, XMLHttpRequest=void 0, WebSocket=void 0, EventSource=void 0,\n' +
       '      Worker=void 0, SharedWorker=void 0, localStorage=void 0, sessionStorage=void 0,\n' +
       '      indexedDB=void 0, caches=void 0, RTCPeerConnection=void 0, importScripts=void 0;\n' +
@@ -417,16 +455,19 @@
   }
 
   function deliverInline(wrapped) {
-    const s = document.createElement('script');
-    s.textContent = wrapped; // DOM-inserted INLINE script (NOT eval) — runs synchronously on append
-    (document.head || document.documentElement).appendChild(s);
+    appendInlineScript(wrapped); // DOM-inserted INLINE script (NOT eval) — runs synchronously on append
     post('delivery', { accepted: true, generation: generation, note: 'DOM-inserted inline script appended without throwing' });
-    deliveryBusy = false; // re-injection ready (a new generation in the SAME realm)
+    deliveryBusy = false;
   }
 
   function deliverBundle(msg) {
     deliveryBusy = true;
     generation = generation + 1;
+    if (sealed) {
+      post('delivery', { accepted: false, generation: generation, note: 'this realm already ran a bundle and takes no more scripts; reset it' });
+      deliveryBusy = false;
+      return;
+    }
     try {
       const wrapped = wrappedBundleSource(own(msg, 'bundle'));
       if (own(msg, 'viaBlob') === true) {
