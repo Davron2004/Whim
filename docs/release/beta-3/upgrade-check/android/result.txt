@@ -1,0 +1,8 @@
+upgrade check: android, 20261222-163353
+server: http://127.0.0.1:8787 {"ok":true,"service":"whim-server","commit":"unknown","minBuild":{"ios":0,"android":0}}
+device: emulator-5560 (AVD Whim_Verify, wiped)
+from: ~/.cache/whim-upgrade/beta-2/to-437758.apk, build 437758, sha256 6652ce3b3812524680adc9aa4349da5ed2840eafefdaad39f12370b98bf40463
+seed: scripts/release/upgrade-check/seed.yaml
+to: ~/.cache/whim-upgrade/beta-3/to-512484.apk, build 512484, sha256 3a4e066bb25d6da2f5ee758edd098abf4469ace2659ec68c1e203606f585770c
+upgrade-diff: PASS: 4 apps, 5 versions, 2 saved values, the consent grant and the device id are unchanged
+RESULT: PASS
