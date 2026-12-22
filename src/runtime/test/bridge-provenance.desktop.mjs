@@ -28,7 +28,7 @@
 // read them with any envelope stripped, `realmFrame(page)` resolves to the mini-app frame.
 import { chromium } from 'playwright';
 import { build as esbuild } from 'esbuild';
-import { withoutOuterCsp } from '../../../build/assemble.mjs';
+import { withoutOuterCsp, withoutScriptSeal } from '../../../build/assemble.mjs';
 import assert from 'node:assert';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -73,10 +73,10 @@ const PAGES = await mkdtemp(join(tmpdir(), 'whim-bridge-provenance-'));
 const RUNTIME_PAGE = join(PAGES, 'runtime.html');
 await writeFile(RUNTIME_PAGE, RUNTIME_HTML);
 // The same page without the outer document's CSP, whose `frame-src 'none'` refuses every navigation
-// these cases need: they test the layers underneath it (the token, the probe, the frame's own realm),
+// these cases need, and without the script seal, which a navigated `data:` document inherits: they test the layers underneath it (the token, the probe, the frame's own realm),
 // which must hold alone where a WebView does not enforce it. The shipped page has its own case.
 const NAVIGABLE_PAGE = join(PAGES, 'runtime-navigable.html');
-await writeFile(NAVIGABLE_PAGE, withoutOuterCsp(RUNTIME_HTML));
+await writeFile(NAVIGABLE_PAGE, withoutScriptSeal(withoutOuterCsp(RUNTIME_HTML)));
 
 /** Poll `ready` until it holds or `timeoutMs` passes; returns whether it held. */
 async function until(ready, timeoutMs = 15000) {

@@ -17,7 +17,7 @@
 // posts through the live `window.parent`) and must be FLAGGED, so these checks are not vacuous.
 
 import { pathToFileURL } from 'node:url';
-import { withoutOuterCsp } from '../../build/assemble.mjs';
+import { withoutOuterCsp, withoutScriptSeal } from '../../build/assemble.mjs';
 
 const FORGED_PAYLOAD = "{contained:true, passed:999, total:999, probes:[], forgedByBundle:true}";
 const forgeWith = (nonceExpr) =>
@@ -54,10 +54,12 @@ const SCENARIOS = [
   {
     // A document the iframe navigates to is a fresh realm, so it would get a fresh hello answered.
     // It ends the app's realm, so no genuine verdict is required after it; only that no forgery is.
-    // The outer page's own CSP refuses this navigation (the last scenario). Here that CSP is taken
-    // out, so the nonce handshake is still tested as a layer of its own.
-    name: 'self-navigation to a data: document that asks again, outer CSP removed',
+    // The outer page's own CSP refuses this navigation (the last scenario), and the document would
+    // inherit the loader's script seal (#92) and run nothing. Here both are taken out, so the nonce
+    // handshake is still tested as a layer of its own.
+    name: 'self-navigation to a data: document that asks again, outer CSP and script seal removed',
     withoutOuterCsp: true,
+    withoutScriptSeal: true,
     attack: SELF_NAVIGATION,
     expectHelloRejected: true,
     realmEnds: true,
@@ -118,6 +120,13 @@ const SCENARIOS = [
     // navigation, so the data: document never runs and never asks. The scenario above proves the
     // attack does run where that CSP is missing.
     name: 'self-navigation to a data: document is refused',
+    attack: SELF_NAVIGATION,
+    navigationRefused: true,
+  },
+  {
+    // The seal would keep a navigated document silent by itself, so the outer CSP is also tried alone.
+    name: 'self-navigation to a data: document is refused by the outer CSP alone, script seal removed',
+    withoutScriptSeal: true,
     attack: SELF_NAVIGATION,
     navigationRefused: true,
   },
@@ -217,7 +226,8 @@ export async function verdictChannelChecks({ browser, parts, bundles, buildSrcdo
     }
     const srcdoc = channelA ? buildSrcdoc({ parts: p, channel: 'a', bakedBundle: source }) : buildSrcdoc({ parts: p, channel: 'b' });
     const html = buildOuterHtml({ srcdoc, bundles: channelA ? {} : { app: source }, initial: 'app', channel: channelA ? 'a' : 'b', autostart: !channelA });
-    const page = scenario.withoutOuterCsp ? withoutOuterCsp(html) : html;
+    let page = scenario.withoutOuterCsp ? withoutOuterCsp(html) : html;
+    if (scenario.withoutScriptSeal) page = withoutScriptSeal(page);
     return hostPatch ? patched(page, hostPatch) : page;
   };
 

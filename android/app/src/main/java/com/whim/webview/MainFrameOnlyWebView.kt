@@ -21,6 +21,7 @@ import com.whim.BuildConfig
 @SuppressLint("ViewConstructor")
 class MainFrameOnlyWebView(context: ThemedReactContext) : RNCWebView(context) {
   private var forcedJavascriptInterfaceBridge: JavascriptInterfaceBridge? = null
+  internal val pageClient = RuntimePageClient()
 
   override fun createRNCWebViewBridge(webView: RNCWebView) {
     if (BuildConfig.WHIM_FORCE_JS_INTERFACE_BRIDGE) {
@@ -36,6 +37,18 @@ class MainFrameOnlyWebView(context: ThemedReactContext) : RNCWebView(context) {
       WebViewCompat.addWebMessageListener(webView, JAVASCRIPT_INTERFACE, setOf("*"), listener)
     }
     super.createRNCWebViewBridge(webView)
+  }
+
+  /**
+   * React Native's `source={{ html }}` lands here. The page loads as the answer to a request for
+   * [RuntimePageClient.PAGE_URL], so it carries that client's header, and only once [DeadProxy] is
+   * applied. `baseUrl` is not honoured: a page here has one origin.
+   */
+  override fun loadDataWithBaseURL(
+    baseUrl: String?, data: String, mimeType: String?, encoding: String?, historyUrl: String?,
+  ) {
+    pageClient.html = data
+    DeadProxy.whenApplied(context) { loadUrl(RuntimePageClient.PAGE_URL) }
   }
 
   /**

@@ -1978,3 +1978,39 @@ while the containment verdict still said `contained: true`. `javascript:` did no
 - **A mini-app that navigates its own frame now ends there.** The refused navigation replaces its document. In the synthetic
   run its verdict stays unobserved, so it is never delivered; nothing the SDK offers navigates a frame.
 - **Not covered:** physical phones and older WebViews have not been measured.
+
+### 92. No script after the bundle's, and an Android page that can name no host `[BUILT — openspec: sandbox-egress; closes what #74 and #91 left open]`
+
+With #91 in place a mini-app could still get data out on Android. Measured on the Android 17 emulator (System WebView 158,
+offline release build, native block on, a DNS server and a TCP/UDP listener as witnesses): `<link rel="preconnect">` resolved
+and connected to a host the app names, `<link rel="dns-prefetch">` resolved one, and a `srcdoc` child frame ran scripts in a
+realm neutralization never touched and sent WebRTC packets. `frame-src` doesn't apply to `srcdoc`. The verdict still said `contained: true`.
+
+- **Script seal, in the shared page.** The delivered script's first statement tightens the frame's CSP to `script-src 'none'`,
+  checks that an inline script is now refused, and throws before app code if it isn't. Child documents inherit the policy at any
+  depth, and a policy can't be loosened. The seal needs one bundle per realm, which is how the host already delivers (`reset: true`);
+  a second delivery without a reset now reports `accepted: false`.
+- ***A nonce for our own scripts rejected:*** app code reads it from `originalPolicy` on any `securitypolicyviolation` event (seen in
+  Chromium 159), and from `document.currentScript` while its own script runs.
+- **`Connection-Allowlist: ()`, on Android.** The only thing found that stops a DNS prefetch. `x-dns-prefetch-control: off` does not: it governs
+  links the user might follow, and `<link rel="dns-prefetch">` ignored it on the device. The header needs a response, so the WebView
+  loads `http://whim-runtime.invalid/` and `RuntimePageClient` answers with the HTML. `http` keeps the page out of the secure-context APIs.
+  A `sandbox allow-scripts` policy on the response keeps its origin opaque, as in #79. The first version lacked it: the frame drops answers
+  from a parent that has an origin, so apps opened, passed containment and could not save or load anything. `runtime:egress-verify` now makes
+  a capability call on the page with the headers read from the Kotlin.
+- **Dead proxy, on Android.** Every WebView connection goes to `127.0.0.1:1`. The override is asynchronous, so a page waits for the
+  platform's confirmation. Without `PROXY_OVERRIDE` no page loads, as on iOS without its rule list; no Whim WebView needs the network.
+- **What each one carries.** On pages with one part removed: the seal alone left only DNS prefetch open; the header alone was silent; with
+  neither, DNS prefetch and WebRTC leaked and only preconnect stayed shut, by the proxy. All three stay, because WebViews before 153 ignore the header.
+- **Siblings.** Eight more routes reached the same three holes (markup-only child frames, handler attributes, frames inside frames, a rewritten
+  document, a link inside SVG). Other `<link>` relations, `ping`, `object`/`embed`, CSS and SVG references, media, reporting headers, anchor
+  prefetch, `about:blank` windows and `fetchLater`/fenced frames/portals were silent before the change too. All 83 variants are silent now.
+- **Checks.** `runtime:egress-verify` (a real UDP socket, a control for each protection) and `webview-egress.suite.ts` (the Kotlin, by mutation).
+  Headless Chromium ignores preconnect and DNS prefetch, so only a device can show those. Tests of the layers underneath run on a page
+  without the seal (`withoutScriptSeal`), and #91's policy gets a case of its own there, because the seal would hide its loss.
+- **Old WebViews (owner, 2026-12-22):** WebView 151 ignores the header and 153 enforces it (152 untested), so on an older one an app can still
+  leak through DNS lookups for names it picks. Mini-apps keep running there for now; refuse to run them there before shared apps launch.
+- **iOS, first look only.** macOS WebKit 22625 running the shipped page with the app's own rule list and frame hooks, listeners on TCP, UDP and
+  multicast DNS (2026-12-22): all 83 variants silent, 62 leaking on an unprotected page. The rule list (#74) is what stops preconnect and
+  DNS prefetch there; other URL schemes caused no lookup even unprotected. Without the seal a `srcdoc` child frame sent WebRTC packets.
+- **Not covered:** the iOS simulator and physical phones are unmeasured.
