@@ -2010,7 +2010,9 @@ realm neutralization never touched and sent WebRTC packets. `frame-src` doesn't 
   without the seal (`withoutScriptSeal`), and #91's policy gets a case of its own there, because the seal would hide its loss.
 - **Old WebViews (owner, 2026-12-22):** WebView 151 ignores the header and 153 enforces it (152 untested), so on an older one an app can still
   leak through DNS lookups for names it picks. Mini-apps keep running there for now; refuse to run them there before shared apps launch.
-- **iOS, first look only.** macOS WebKit 22625 running the shipped page with the app's own rule list and frame hooks, listeners on TCP, UDP and
-  multicast DNS (2026-12-22): all 83 variants silent, 62 leaking on an unprotected page. The rule list (#74) is what stops preconnect and
-  DNS prefetch there; other URL schemes caused no lookup even unprotected. Without the seal a `srcdoc` child frame sent WebRTC packets.
-- **Not covered:** the iOS simulator and physical phones are unmeasured.
+- **iOS (simulator, iOS 27.0, 2026-12-22).** The shipped page in a Debug build whose native protection code matches the current source, listeners on
+  TCP, UDP and multicast DNS: the 79 variants that need no tap were silent, by host name and by address, and every app ran contained. Without the
+  seal, WebRTC in a `srcdoc` child frame sent packets, so iOS had that hole before this change. A saved value survives a restart. macOS WebKit gave
+  the same answers. With the native half removed there, preconnect and DNS prefetch leaked, so on Apple's engine the rule list (#74) is what
+  stops those two.
+- **Not covered:** the four variants that need a tap on Apple's engine, and physical phones.
