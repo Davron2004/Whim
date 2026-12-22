@@ -31,7 +31,7 @@ import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
-import { buildSrcdoc, buildOuterHtml } from '../../../../build/assemble.mjs';
+import { buildSrcdoc, buildOuterHtml, withoutOuterCsp } from '../../../../build/assemble.mjs';
 import { PAGE_BG } from '../../../design/generated/page.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -220,6 +220,7 @@ export { acceptRuntimeMessage, authControlJs, mintRuntimeToken, RuntimeChannel, 
   return import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);
 })();
 const productPage = await writePage('product', RUNTIME_HTML);
+const navigablePage = await writePage('product-navigable', withoutOuterCsp(RUNTIME_HTML));
 /** The OS CSPRNG standing in for the `WhimRandom` module. */
 const nodeRandom = { randomHex: (n) => randomBytes(n).toString('hex') };
 
@@ -486,7 +487,8 @@ async function realmChecks(browser) {
     const relayed = async () => (await toRN()).slice(posted.length).map(verified).filter((body) => body !== null).map((body) => JSON.parse(body));
     const paints = async () => (await relayed()).filter((f) => f.kind === 'paint');
     await until(async () => (await paints()).length > 0);
-    const launch = page.frames().find((f) => f !== page.mainFrame());
+    // By element: the hidden exposure-probe frame is on the page too until its deadline.
+    const launch = await (await page.$('#whim-iframe')).contentFrame();
     const launchRealm = await launch.evaluate(() => ({
       held: Object.prototype.hasOwnProperty.call(window, '__heldByTheIdleRealm'),
       rendered: (document.getElementById('whim-root')?.childNodes.length ?? 0) > 0,
@@ -577,7 +579,12 @@ async function realmChecks(browser) {
   // is one exposure record per page load, the canary from a sub-frame joined to it, in the
   // device-diagnostics grammar; nothing else the page signed is dropped. A sub-frame's stand-in
   // carries its post to the top frame's record (not JSON, so the page itself reads nothing into it).
-  {
+  // The shipped page's own CSP refuses the probe's navigation (decision #91); the page without it
+  // stands for a WebView that does not enforce that policy, where the exposure must still be read.
+  for (const { name, url, want } of [
+    { name: 'exposure report as RN reads it', url: productPage, want: { record: { code: 'refused', webview: true }, canaryFrom: [], dropped: 0 } },
+    { name: 'exposure report as RN reads it, outer CSP not enforced', url: navigablePage, want: { record: { code: 'navigated:android+canary', webview: true }, canaryFrom: ['sub-frame'], dropped: 1 } },
+  ]) {
     const page = await browser.newPage();
     await page.addInitScript(() => {
       if (window.top === window) {
@@ -591,7 +598,7 @@ async function realmChecks(browser) {
         window.ReactNativeWebView = { postMessage: (s) => window.top.postMessage(`native:${s}`, '*') };
       }
     });
-    await page.goto(pathToFileURL(productPage).href, { waitUntil: 'load', timeout: 20000 });
+    await page.goto(pathToFileURL(url).href, { waitUntil: 'load', timeout: 20000 });
     const posts = [];
     const collect = async () => { posts.splice(0, posts.length, ...(await page.evaluate(() => window.__raw.slice()))); };
     const records = [];
@@ -612,12 +619,8 @@ async function realmChecks(browser) {
       canaryFrom: canary.map((p) => (p.main ? 'main frame' : 'sub-frame')),
       dropped: channel.snapshot().dropped,
     };
-    checks['exposure report as RN reads it'] = isDeepStrictEqual(seen, {
-      record: { code: 'navigated:android+canary', webview: true },
-      canaryFrom: ['sub-frame'],
-      dropped: 1,
-    });
-    detail['exposure report as RN reads it'] = JSON.stringify(seen);
+    checks[name] = isDeepStrictEqual(seen, want);
+    detail[name] = JSON.stringify(seen);
     await page.close();
   }
   return { checks, detail };

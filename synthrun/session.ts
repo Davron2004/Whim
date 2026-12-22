@@ -57,7 +57,7 @@ export const DELIVERY_ORIGIN = 'https://synthrun.invalid';
  *  carry origin `null`, the only origin the production syscall marshaller accepts from its parent
  *  and the one the device WebView presents. It is delivery only: the page's bytes and its own CSP
  *  are the production artifacts, and policies intersect, so this widens nothing. */
-const RUN_PAGE_POLICY = 'sandbox allow-scripts';
+export const RUN_PAGE_POLICY = 'sandbox allow-scripts';
 
 /** The one URL a run's page is served at: `${DELIVERY_ORIGIN}/run/<runId>`. */
 export function runPageUrl(runId: string): string {

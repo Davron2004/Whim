@@ -71,7 +71,13 @@ function record(ok, label, detail) {
 // ── assemble the scenario pages from THIS runtime ──────────────────────────────
 const srcdocB = buildSrcdoc({ parts, channel: 'b' });
 const srcdocA = buildSrcdoc({ parts, channel: 'a', bakedBundle: bundles['tip-splitter'] });
-const srcdocBroken = srcdocB.replace("script-src 'unsafe-inline'", "script-src 'unsafe-inline' 'unsafe-eval'");
+// The iframe inherits the outer page's CSP as well as its own, so the broken page weakens both.
+const allowEval = (html) => {
+  const weakened = html.replace("script-src 'unsafe-inline';", "script-src 'unsafe-inline' 'unsafe-eval';");
+  if (weakened === html) throw new Error('the broken-CSP control no longer applies: script-src changed');
+  return weakened;
+};
+const srcdocBroken = allowEval(srcdocB);
 
 const pages = {
   'b-tip': buildOuterHtml({ srcdoc: srcdocB, bundles: { 'tip-splitter': bundles['tip-splitter'] }, initial: 'tip-splitter', channel: 'b' }),
@@ -80,7 +86,7 @@ const pages = {
   'b-reinject': buildOuterHtml({ srcdoc: srcdocB, bundles: { poison: bundles['poison'], victim: bundles['victim'] }, initial: 'poison', channel: 'b' }),
   'b-timer': buildOuterHtml({ srcdoc: srcdocB, bundles: { 'timer-ticker': bundles['timer-ticker'], victim: bundles['victim'] }, initial: 'timer-ticker', channel: 'b' }),
   'c-blob': buildOuterHtml({ srcdoc: srcdocB, bundles: { 'tip-splitter': bundles['tip-splitter'] }, initial: 'tip-splitter', channel: 'c' }),
-  'broken': buildOuterHtml({ srcdoc: srcdocBroken, bundles: { 'tip-splitter': bundles['tip-splitter'] }, initial: 'tip-splitter', channel: 'b' }),
+  'broken': allowEval(buildOuterHtml({ srcdoc: srcdocBroken, bundles: { 'tip-splitter': bundles['tip-splitter'] }, initial: 'tip-splitter', channel: 'b' })),
 };
 const files = {};
 for (const [name, html] of Object.entries(pages)) files[name] = await writePage(name, html);

@@ -31,4 +31,5 @@ declare module '*/build/assemble.mjs' {
     autostart?: boolean;
     syscallSink?: 'rn' | 'exposed';
   }): string;
+  export function withoutOuterCsp(html: string): string;
 }

@@ -2,9 +2,7 @@
 
 ## Purpose
 The RN host acts only on messages from the outer runtime page of a WebView it created, never on ones a mini-app frame or a page it navigated to can send. Each WebView instance gets its own secret token, the outer page signs every message with it, RN drops unsigned messages before reading them, and native code drops messages from any frame but the main one (decision #89).
-
 ## Requirements
-
 ### Requirement: Each hosting WebView instance has its own secret token
 The RN host SHALL mint a token of at least 128 bits from a cryptographically secure source for every WebView instance that loads the runtime page, at its first main-frame load end, and deliver that same token at every later one; load-start events and repeated load ends MUST NOT change it, and there MUST be no fallback to a guessable value: without a token, the host accepts no message from that WebView.
 
@@ -103,6 +101,10 @@ After accepting a token, the outer page SHALL run one exposure probe per page lo
 - **WHEN** the platform refuses the probe frame's navigation (as iOS does under the native subframe refusal)
 - **THEN** the probe frame's original realm is still alive after the navigation attempt and reports so, and the outcome is `refused`, not `timedOut`
 
+#### Scenario: The shipped page refuses its own probe
+- **WHEN** the probe frame tries to navigate on the shipped page, whose frame policy forbids it
+- **THEN** the outer page sees its own policy violation and the outcome is `refused`; a `navigated` outcome therefore means the policy is not enforced on that WebView
+
 #### Scenario: The canary is recognized without being parsed
 - **WHEN** RN receives the canary string on the bridge
 - **THEN** RN recognizes it by exact string equality before the token check, marks `canaryReachedNative` for that WebView, and drops it
@@ -114,3 +116,4 @@ After accepting a token, the outer page SHALL run one exposure probe per page lo
 #### Scenario: Hosts without a token run no exposure probe
 - **WHEN** the runtime page runs in a host that delivers no token
 - **THEN** no throwaway frame is created
+
