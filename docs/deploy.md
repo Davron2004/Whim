@@ -456,7 +456,8 @@ mandatory for this endpoint and cannot be disabled`): `z-ai/glm-5.3-flash`, `ste
 Rule out a candidate `WHIM_REWRITE_MODEL` against this before deploying it.
 
 `WHIM_PROVIDER_SORT` (optional) is `price`, `throughput`, or `latency`; when set, every request
-asks OpenRouter to route by it. Unset (default) sends no provider preference.
+asks OpenRouter to route by it, except a call resent without its price cap, which asks for the
+cheapest ("Price caps"). Unset (default) sends no provider preference.
 
 `WHIM_PROVIDER_QUANTIZATIONS` (optional) limits every request to providers serving one of the
 listed quantizations (`provider.quantizations`). Entries are trimmed and empty ones dropped; a name
@@ -469,22 +470,23 @@ OpenRouter counts dearer "priority" endpoints as ordinary providers of an open m
 `WHIM_PROVIDER_SORT=throughput` prefers them, so without a cap the same model costs anything from
 $0.10 to $3.65 per million output tokens. Two caps go out as `provider.max_price`:
 
-- `WHIM_MAX_PRICE_SHORT` (`0.10/0.30`) for the safety check, clarify, rewrite, internal plan,
-  summary and breaker probe. They are short, so a slower provider costs a fraction of a second.
+- `WHIM_MAX_PRICE_SHORT` (`0.10/0.30`) for the safety check, clarify, rewrite, internal plan
+  and summary. They are short, so a slower provider costs a fraction of a second.
 - `WHIM_MAX_PRICE_CODE` (`0.30/1.00`) for the draft and repairs. It leaves the fast endpoints up to
   $1.00 and drops the $2.30 to $3.65 ones. A lower cap would save more, but a draft is ~20,000
   tokens long and the cheap providers take about 100 s over it instead of about 27 s.
 
-**A cap never fails a request.** When no provider fits (OpenRouter answers `404`, or `503`), the
-server sends the call once more without the cap and with `sort: price`, so it goes to the cheapest
-provider there is, and logs `price cap dropped` (`role`, `model`, `priceClass`, `status`). Nothing
-emails about it. To see whether it happens:
+**A cap never fails a request.** When no provider fits (OpenRouter answers `404`, or `503`), or those
+that fit are busy or failing (`429`, `5xx`), the server sends the call once more without the cap and
+with `sort: price`, so it goes to the cheapest provider there is, and logs `price cap dropped`
+(`role`, `model`, `priceClass`, `errorKind`, `status`). A second attempt at a failed call and the
+breaker's probe have no cap at all. Nothing emails about it. To see whether it happens:
 
 ```sh
 gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="whim-server" AND jsonPayload.msg="price cap dropped"' --limit 20 --freshness 7d
 ```
 
-A steady trickle means prices moved or a model changed: the caps were set for
+A steady trickle of `404`s means prices moved or a model changed: the caps were set for
 `deepseek/deepseek-v4.1-flash-1214`, so look at its providers' prices again and reset both when you
 change a model.
 
@@ -492,8 +494,8 @@ change a model.
 
 Every model call states a `max_tokens` (`CALL_LIMITS` in `server/src/generation/model.ts`, thinking
 included): draft 64,000, repair 24,000, internal plan 8,000, rewrite 2,000, clarify 1,000, summary
-400, safety check 48. An answer that runs into it is a failed call (`errorKind: "output_limit"` on
-its `model call` line), never a short answer: a draft or repair ends the run with "This turned out
+400, safety check 48. An answer that runs into it is a failed call (`errorKind: "output_limit"` on its `model call` line), never a short
+answer: a draft or repair ends the run with "This turned out
 too big to make in one go. Try asking for something simpler." and the ledger code `output_limit`;
 a plan and a rewrite are asked for once more first; a summary is left out. The repair limit assumes
 `WHIM_REPAIR_REASONING=off`: raise it before you turn thinking on for repairs.
@@ -621,7 +623,7 @@ string the deploy scripts use, from `deploy/lib.sh`).
   | Whim: API down | `https://<WHIM_API_HOST>/health` (checked every 5 min from 3 regions) failed its last two checks in at least two regions | while it lasts | `deploy/cloudrun/smoke.sh --no-live` from a laptop: it names the failing layer |
   | Whim: new report | a user sent a report; the email names its id and reason only | at most 1 per 5 min | `node server/admin.mjs reports show <id>` (then `reports list` for any the rate limit folded in) |
   | Whim: generation failures | more than 5 `terminal failure` lines in an hour (log metric `whim-terminal-failures`) | while it lasts | `node server/admin.mjs usage --days 1` for counts by reason, then the "Terminal failures" query above. A provider outage ends runs as `provider_unavailable` terminals, so it can fire this alert too, next to "AI provider unavailable" |
-  | Whim: credit exhausted | a `budget_exhausted` refusal (`jsonPayload.msg="request" jsonPayload.error="budget_exhausted"`), or a provider `402` on any model call (`jsonPayload.msg="model call" jsonPayload.errorKind="credit"`, and `jsonPayload.scope="run" jsonPayload.msg="provider credit exhausted"` mid-generation) | at most 1 per hour | check the account at https://openrouter.ai/settings/credits and the production key's own limit, then top up or raise it |
+  | Whim: credit exhausted | a `budget_exhausted` refusal (`jsonPayload.msg="request" jsonPayload.error="budget_exhausted"`), or any model call the provider refused for lack of credit: a `402`, or a `403` once the key's own limit is spent (`jsonPayload.msg="model call" jsonPayload.errorKind="credit"`, and `jsonPayload.scope="run" jsonPayload.msg="provider credit exhausted"` mid-generation) | at most 1 per hour | check the account at https://openrouter.ai/settings/credits and the production key's own limit, then top up or raise it |
   | Whim: credit running low | the OpenRouter account is under `WHIM_LOW_BALANCE_ALERT_USD` (`jsonPayload.scope="credit" jsonPayload.msg="account balance low"`), or its balance could not be read for 15 minutes (`jsonPayload.msg="account balance unreadable"`) | at most 1 per day | low: top up at https://openrouter.ai/settings/credits. Unreadable: read `lookupFailed` on the line; `http_status` with a new key usually means the key can't read `/api/v1/credits` |
   | Whim: AI provider unavailable | the provider breaker opened: `jsonPayload.msg="provider breaker open"`, after 4 consecutive upstream model failures (a 5xx, a rate limit, a network error or a timeout) within 3 minutes | at most 1 per hour | read `errorKind` and `status` on that line, check https://status.openrouter.ai; the first admission after the cooldown probes the provider: a completed probe closes the breaker itself, a probe that fails upstream re-opens it and logs the line again (`reopened: true`), and a probe that fails with a `401`, `402` or `400` closes it so the credit check can answer. Only engineer-model calls count (plan or repair under a `WHIM_PLAN_MODEL`/`WHIM_REPAIR_MODEL` override do not); a refusal by the open breaker has `jsonPayload.refusedBy="breaker"` on its `request` line, a mid-call `provider_unavailable` does not |
   | Whim: device error | a phone sent a diagnostic at `ERROR` or above | at most 1 per hour | the "Device errors" query above, plus `severity>=ERROR` |
@@ -637,10 +639,18 @@ string the deploy scripts use, from `deploy/lib.sh`).
   probes the provider). The breaker's state is in memory, so a restart closes it.
 
   The credit readings behind the two credit alerts are cached for a minute (`WHIM_CREDIT_CACHE_TTL_MS`)
-  and dropped at once on any `402`. **A reading that fails admits the request**, so OpenRouter's
+  and dropped at once when a model call finds the credit gone. **A reading that fails admits the request**, so OpenRouter's
   account endpoints going down doesn't take Whim down: the request logs `operator credit lookup failed open`,
   the next one tries again, and until it works the other reading, the daily limits and OpenRouter's
-  own `402` are what bound spending.
+  own refusals are what bound spending.
+
+  **One `402` is not exhausted credit.** OpenRouter holds the estimated cost of running calls against
+  a share of the account's credit; when a few calls at once fill it, the next is refused for some
+  seconds with `limit_source: openrouter_in_flight_budget`. The server waits and tries again
+  (`waiting for in-flight budget`, with `waitMs`), and a call that still doesn't fit fails with
+  `errorKind: "in_flight_budget"`: the person is asked to try again shortly (`server_busy`,
+  `policy_unavailable`, or a run ending as `provider_busy`), and nobody is emailed. Seeing it often
+  means it is time to top up.
 
   "While it lasts" means one email when the condition starts and one when it clears. The budget
   (created by `provision.sh`) also emails the billing account's admins.

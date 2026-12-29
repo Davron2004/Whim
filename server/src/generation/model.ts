@@ -42,7 +42,11 @@ export type PriceClass = 'short' | 'code';
 export interface CallLimits {
   /** `max_tokens` on the wire: visible text and reasoning together. */
   readonly maxTokens: number;
-  readonly priceClass: PriceClass;
+  /** `'none'`: no price cap. */
+  readonly priceClass: PriceClass | 'none';
+  /** The longest the call may wait, in all, for the provider account's in-flight budget to clear
+   *  (`isInFlightBudgetError`): what a person can be kept waiting for this kind of answer. */
+  readonly inFlightWaitMs: number;
   /** Whether an answer that ran into `maxTokens` is still the answer. `false` fails the call with an
    *  output-limit error (`isOutputLimitError`), so a caller can't mistake a cut-off answer for a
    *  whole one. The classifier judges its text either way (a cut verdict doesn't parse, and is
@@ -52,16 +56,18 @@ export interface CallLimits {
 
 /** Every kind of call's limits. An exhaustive record, so a new `ModelCallLabel` can't be added
  *  without deciding them. The longest code answer measured by 2026-12-28 was 43.8k tokens; `repair`
- *  assumes reasoning off (`WHIM_REPAIR_REASONING=off`), where 7.4k was the longest. */
+ *  assumes reasoning off (`WHIM_REPAIR_REASONING=off`), where 7.4k was the longest. The policy check
+ *  waits for the in-flight budget itself, inside its own deadline. The probe asks whether anyone
+ *  answers at all, so a cap must not narrow who may. */
 export const CALL_LIMITS: Readonly<Record<ModelCallLabel, CallLimits>> = {
-  policy: { maxTokens: 48, priceClass: 'short', acceptsCutOff: true },
-  clarify: { maxTokens: 1000, priceClass: 'short', acceptsCutOff: false },
-  rewrite: { maxTokens: 2000, priceClass: 'short', acceptsCutOff: false },
-  summary: { maxTokens: 400, priceClass: 'short', acceptsCutOff: false },
-  plan: { maxTokens: 8000, priceClass: 'short', acceptsCutOff: false },
-  generate: { maxTokens: 64_000, priceClass: 'code', acceptsCutOff: false },
-  repair: { maxTokens: 24_000, priceClass: 'code', acceptsCutOff: false },
-  probe: { maxTokens: 1, priceClass: 'short', acceptsCutOff: true },
+  policy: { maxTokens: 48, priceClass: 'short', inFlightWaitMs: 0, acceptsCutOff: true },
+  clarify: { maxTokens: 1000, priceClass: 'short', inFlightWaitMs: 20_000, acceptsCutOff: false },
+  rewrite: { maxTokens: 2000, priceClass: 'short', inFlightWaitMs: 20_000, acceptsCutOff: false },
+  summary: { maxTokens: 400, priceClass: 'short', inFlightWaitMs: 3000, acceptsCutOff: false },
+  plan: { maxTokens: 8000, priceClass: 'short', inFlightWaitMs: 60_000, acceptsCutOff: false },
+  generate: { maxTokens: 64_000, priceClass: 'code', inFlightWaitMs: 60_000, acceptsCutOff: false },
+  repair: { maxTokens: 24_000, priceClass: 'code', inFlightWaitMs: 60_000, acceptsCutOff: false },
+  probe: { maxTokens: 1, priceClass: 'none', inFlightWaitMs: 0, acceptsCutOff: true },
 };
 
 export interface ModelRequest {
@@ -77,6 +83,9 @@ export interface ModelRequest {
   /** Required so every call is attributable (design D4) — see `ModelCallLabel`'s doc comment. It
    *  also decides the call's `CALL_LIMITS`, which the adapter applies. */
   role: ModelCallLabel;
+  /** True on a call that replaces one that just failed: it goes out with no price cap, so the cap
+   *  can't be what fails both. */
+  afterFailure?: boolean;
   /** The request-bound logger (spec request-envelope "One request id follows a /v1 request
    *  everywhere") — when present, the adapter's `model call` line uses THIS instead of its own
    *  module logger, so the line carries the same `requestId` as the rest of that request. Bound
@@ -108,11 +117,24 @@ export interface ModelClient {
   stream(req: ModelRequest, signal?: AbortSignal): ModelStream;
 }
 
-/** True when a model call failed because the operator's provider credit is exhausted (HTTP 402,
- *  design D6b). Structural so it stays provider-agnostic: an adapter signals it by throwing an
- *  error whose `status` is `402`, as `OpenRouterCreditError` does. */
+/** True when a model call failed because the operator's provider credit is exhausted (design D6b): the
+ *  account's, or a spending limit on the key. Structural so it stays provider-agnostic: an adapter
+ *  signals it with `kind: 'credit'`, as `OpenRouterCreditError` does, or a bare `status` of `402`. */
 export function isCreditExhaustedError(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && (err as { status?: unknown }).status === 402;
+  return modelFailureOf(err).errorKind === 'credit';
+}
+
+/** True when a model call was refused only until the account's other calls settle, and the wait it was
+ *  allowed (`CallLimits.inFlightWaitMs`) didn't cover that. Not exhausted credit, and no provider's
+ *  fault: trying again shortly works. */
+export function isInFlightBudgetError(err: unknown): err is { retryAfterMs: number } {
+  return modelFailureOf(err).errorKind === 'in_flight_budget';
+}
+
+/** True when a call was stopped, by its own time limit say, while a price cap still limited who could
+ *  answer it. Structural, like the others. */
+export function isStoppedUnderPriceCap(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { underPriceCap?: unknown }).underPriceCap === true;
 }
 
 /** True when a model call failed because its answer ran into `CALL_LIMITS`' `maxTokens` and was cut
@@ -280,12 +302,14 @@ export function defaultModelRoster(rewriteModel: string, engineerModel: string):
 export function openRouterModelClient(client: OpenRouterClient): ModelClient {
   return {
     stream(req: ModelRequest, signal?: AbortSignal): ModelStream {
-      const { maxTokens, priceClass, acceptsCutOff } = CALL_LIMITS[req.role];
+      const { maxTokens, priceClass, inFlightWaitMs, acceptsCutOff } = CALL_LIMITS[req.role];
       return client.stream({
         model: req.model,
         messages: req.messages,
         maxTokens,
-        priceClass,
+        priceClass: priceClass === 'none' ? undefined : priceClass,
+        afterFailure: req.afterFailure,
+        inFlightWaitMs,
         failOnCutOff: !acceptsCutOff,
         temperature: req.temperature,
         reasoning: req.reasoning,

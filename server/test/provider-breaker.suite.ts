@@ -578,6 +578,18 @@ async function testFeed(): Promise<void> {
   }
 }
 
+async function testCappedTimeoutsDoNotCount(): Promise<void> {
+  section('The feed: a call that timed out under a price cap says nothing about the provider');
+  const timedOut = (underPriceCap: boolean): ScriptedTurn => failingTurn(Object.assign(new OpenRouterNetworkError('aborted'), underPriceCap ? { underPriceCap } : {}));
+  const late = AbortSignal.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+  for (const [label, underPriceCap, ok] of [['under a cap never open it', true, true], ['with no cap do', false, false]] as const) {
+    const r = rig();
+    const wrapped = withProviderBreaker(new ScriptedModelClient(ROSTER, [1, 2, 3, 4].map(() => timedOut(underPriceCap))), r.breaker, ROSTER.engineer.model);
+    for (let i = 0; i < 4; i++) await consume(wrapped, late);
+    eq(`four calls that time out ${label}`, (await r.breaker.admit()).ok, ok);
+  }
+}
+
 async function testFeedIsEngineerOnly(): Promise<void> {
   section('The feed counts and resets on engineer-model calls only: another model\'s calls change nothing');
 
@@ -641,6 +653,7 @@ export async function runProviderBreakerTests(): Promise<void> {
   await testProbe();
   await testModelProbe();
   await testFeed();
+  await testCappedTimeoutsDoNotCount();
   await testFeedIsEngineerOnly();
   await testComposition();
 }

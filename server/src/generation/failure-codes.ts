@@ -13,6 +13,7 @@ export const TERMINAL_FAILURE_CODES = [
   'expired',
   'output_limit',
   'credit_exhausted',
+  'provider_busy',
   'provider_unavailable',
   'internal_error',
 ] as const;

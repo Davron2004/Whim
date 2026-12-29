@@ -38,6 +38,47 @@ export function creditsResponse(balanceUsd: number): CreditLookupResponse {
 /** A `CreditTransport.lookupCredits` for a suite that is not about the balance: well above every floor. */
 export const healthyCredits = (): Promise<CreditLookupResponse> => Promise.resolve(creditsResponse(60));
 
+/** The bodies OpenRouter refuses a call with, by what they mean. Documented, not recorded: copied on
+ *  2026-12-28 from https://openrouter.ai/docs/api_reference/limits.md ("In-flight spending budget",
+ *  "Handling 403 budget errors", "Rate limits") and errors-and-debugging.md. The pages print no body
+ *  for `credits`, `tooDear` and `spentKeyLimit`, so those fill the documented shape with the values
+ *  the text names; amounts are invented. */
+export const REFUSED = {
+  /** 402, temporary: the account's running requests fill its in-flight budget. */
+  inFlight: {
+    status: 402,
+    body: '{"error":{"code":402,"message":"This request would exceed your available credits given your current in-flight requests. Retry after in-flight requests settle, or add credits.","metadata":{"reason":"in_flight_budget_exhausted","limit_source":"openrouter_in_flight_budget","remedy_hint":"Retry after your in-flight requests settle (see the Retry-After header). Adding credits at https://openrouter.ai/settings/credits raises your in-flight budget, up to a capped ceiling."}}}',
+  },
+  credits: { status: 402, body: '{"error":{"code":402,"message":"Insufficient credits","metadata":{"limit_source":"openrouter_credits","remedy_hint":"Add credits."}}}' },
+  /** 402 for one request dearer than the whole in-flight budget: waiting doesn't help. */
+  tooDear: { status: 402, body: '{"error":{"code":402,"message":"This request costs too much","metadata":{"reason":"weight_exceeds_budget","limit_source":"openrouter_credits","remedy_hint":"Lower max_tokens."}}}' },
+  spentKeyLimit: {
+    status: 403,
+    body: '{"error":{"code":403,"message":"Key limit exceeded (daily limit). $5.01 of $5.00 used; resets 2026-12-29T00:00:00.000Z.","metadata":{"limit_source":"openrouter_key_limit","remedy_hint":"Wait for the limit to reset.","scope":"key_limit","limit_usd":5,"spend_usd":5.01,"resets_at":"2026-12-29T00:00:00.000Z"}}}',
+  },
+  spentBudget: {
+    status: 403,
+    body: '{"error":{"code":403,"message":"Org member budget limit exceeded (weekly limit). Contact your org admin. $52.00 of $50.00 used; resets 2026-10-12T00:00:00.000Z.","metadata":{"limit_source":"openrouter_guardrail_budget","remedy_hint":"Wait for the budget window to reset (see metadata.resets_at), or ask your org admin to raise the guardrail budget.","scope":"member","limit_usd":50,"spend_usd":52,"resets_at":"2026-10-12T00:00:00.000Z"}}}',
+  },
+  /** 403 about the request, not about money. */
+  blocked: { status: 403, body: '{"error":{"code":403,"message":"Request blocked: prompt injection patterns detected","metadata":{"patterns":["ignore all previous instructions"]}}}' },
+  /** 429 from the model's providers, once every one the request may go to has refused it. */
+  providersBusy: { status: 429, body: '{"error":{"code":429,"message":"Rate limit exceeded","metadata":{"error_type":"rate_limit_exceeded","provider_code":"rate_limited"}}}' },
+  /** 429 from OpenRouter itself, whoever would have answered. */
+  accountRateLimit: { status: 429, body: '{"error":{"code":429,"message":"Rate limit reached: new accounts are limited to 20 requests per minute","metadata":{"limit_source":"openrouter_new_account"}}}' },
+} as const;
+
+/** One of `REFUSED` as the response it arrives in. */
+export function refusedResponse({ status, body }: { status: number; body: string }, headers: Record<string, string> = {}): Response {
+  return new Response(body, { status, headers: { 'content-type': 'application/json', ...headers } });
+}
+
+/** `text` as a whole streamed OpenRouter answer. */
+export function answerResponse(text: string, id = 'gen-answer'): Response {
+  const frame = { id, choices: [{ index: 0, delta: { content: text }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 } };
+  return new Response(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
+
 /** The protocol level every `/v1` request declares (beta-1 D16), as the header a suite's request
  *  carries beside its device header. Without it the request edge answers `426`. */
 export const PROTOCOL_HEADERS: Readonly<Record<string, string>> = Object.freeze({ [PROTOCOL_HEADER]: String(PROTOCOL_LEVEL) });

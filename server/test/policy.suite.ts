@@ -14,7 +14,7 @@ import { check, eq, caught, section } from './harness';
 import { captureLogs, withMessage } from './log-capture';
 import type { GenerateRequest, RewriteRequest, Usage } from '@whim/contract';
 import { openRouterModelClient, type ModelClient, type ModelDelta, type ModelRequest, type ModelStream } from '../src/generation/model';
-import { OpenRouterClient, OpenRouterCreditError, type FetchFn } from '../src/openrouter';
+import { OpenRouterClient, OpenRouterCreditError, OpenRouterInFlightBudgetError, type FetchFn } from '../src/openrouter';
 import { loadContentPolicyDocument } from '../src/generation/prompts/inputs';
 import {
   ModelContentPolicy,
@@ -433,6 +433,44 @@ async function testBoundedRetry(): Promise<void> {
   }
 }
 
+/** The provider's temporary 402. A refused call reached no classifier, so it is no attempt. */
+async function testInFlightBudgetIsWaitedOut(): Promise<void> {
+  section('ModelContentPolicy — a full in-flight budget is waited out inside the deadline, and is not exhausted credit');
+  const held = (retryAfterMs: number): (() => ModelStream) => failingWith(new OpenRouterInFlightBudgetError('full', retryAfterMs));
+
+  {
+    const clock = new SteppedClock();
+    const client = plannedClient([held(3000), held(3000), answering('{"verdict":"allow"}', ZERO_USAGE, 'gen-after-wait')]);
+    const checking = retryPolicy(client, 10_000, 4500, clock).check('a moment', 'generate');
+    checking.catch(() => undefined); // read below, once the clock has moved
+    for (const [at, calls] of [[3000, 2], [6000, 3]] as const) {
+      eq(`before ${at} ms it has not asked again`, client.signals.length, calls - 1);
+      await new Promise((resolve) => setTimeout(resolve, 5)); // lets the check reach its wait
+      clock.advanceTo(at);
+      check(`at ${at} ms it asks again`, await eventually(() => client.signals.length === calls));
+    }
+    const outcome = await settledWithin(checking, 4000);
+    eq('the verdict stands, and only the answered call counts', outcome !== NO_ANSWER && 'value' in outcome ? [outcome.value.verdict, outcome.value.calls.length] : outcome, ['allow', 1]);
+  }
+
+  // No room left for the wait and a call after it: the person hears at once.
+  for (const [label, plan] of [['a wait past the deadline', [held(9500)]], ['a second wait past it, after a failed attempt', [failingWith(Object.assign(new Error('HTTP 503'), { kind: 'network', status: 503 })), held(9500)]]] as const) {
+    const client = plannedClient(plan);
+    const outcome = await settledWithin(retryPolicy(client, 10_000, 4500, new SteppedClock()).check('no time', 'generate'), 4000);
+    const error = outcome !== NO_ANSWER && 'error' in outcome ? outcome.error : undefined;
+    eq(`${label}: fails closed as a check worth trying again`, error instanceof PolicyUnavailableError && [error.creditExhausted, error.calls.length, client.signals.length], [false, plan.length - 1, plan.length]);
+  }
+
+  // The second attempt has no price cap; the first does.
+  const afterFailure: (boolean | undefined)[] = [];
+  const client = fakeClient((req) => {
+    afterFailure.push(req.afterFailure);
+    return afterFailure.length === 1 ? erroringStream(Object.assign(new Error('HTTP 503'), { kind: 'network', status: 503 })) : textStream('{"verdict":"allow"}');
+  });
+  await policyOn(client).check('text', 'generate');
+  eq('only the second attempt is marked as replacing a failed one', afterFailure, [false, true]);
+}
+
 async function testCreditExhaustionIsNamed(): Promise<void> {
   section('ModelContentPolicy — the provider\'s 402 fails closed, and the error names the operator\'s credit');
 
@@ -761,6 +799,7 @@ export async function runPolicyTests(): Promise<void> {
   await testCheckResultUsage();
   await testBoundedRetry();
   await testCreditExhaustionIsNamed();
+  await testInFlightBudgetIsWaitedOut();
   await testClassifierBounds();
   await testClassifierWireReasoningIsExplicitlyOff();
   await testInputCoverage();

@@ -2025,7 +2025,12 @@ $0.0235 on average (12 real runs, 2026-12-22), about 90% of it in the one code-w
 - **The account's balance, not only the key's limit.** Admission also reads `GET /api/v1/credits` (an ordinary key may), cached 60 s: under
   $1 new work is refused as `budget_exhausted`, under $5 the owner gets one email a day. A failed reading admits the request, because the
   daily limits and OpenRouter's own `402` still bound spend; 15 minutes of failures emails the owner too.
-- **A `402` means out of credit everywhere.** The safety check used to answer it with "try again in a moment" and set off no alert.
+- **Exhausted credit reads as out of budget everywhere.** The safety check used to answer it with "try again in a moment" and set off no alert.
+  It is a `402`, or a `403` that names a spent key limit or budget. **One kind of `402` is temporary:** OpenRouter holds the estimated cost of
+  running calls against a share of the credit, and answers `openrouter_in_flight_budget` when that is full. The call then waits as long as
+  `Retry-After` asks (at most 60 s for a build's calls, 20 s for clarify and rewrite, the safety check's own 10 s deadline) and after that the
+  person is asked to try again shortly. It sets off no alert and doesn't count towards the breaker. Both shapes are from OpenRouter's
+  documentation, not seen live.
 - **Lower limits, all in `deploy.env`.** 100 builds a day for everyone and 10 per phone, 500 clarify and rewrite calls and 30 of each per phone,
   150 queued safety checks and 12 per phone. A launch day is a config deploy (`docs/deploy.md`, "Daily limits and a launch day").
 - **Every call has a `max_tokens`** (code 64,000; the longest seen was 43,800). A cut-off answer is a failed call with its own message, never
@@ -2033,7 +2038,8 @@ $0.0235 on average (12 real runs, 2026-12-22), about 90% of it in the one code-w
 - **Two price caps.** `0.10/0.30` USD per million tokens in and out for the short calls, `0.30/1.00` for code and repairs. Throughput
   routing (#69) had been buying the same model for up to $3.65. Under the caps, with `data_collection: 'deny'`, five short calls took
   0.3 to 1.1 s and a safety check cost $0.00002 instead of $0.0002; two drafts ran on Modal's fast endpoint at 550 to 650 tokens a second
-  and passed the static checks (2026-12-28). When no provider fits, the call is sent again uncapped and cheapest first, so a cap never fails a request.
+  and passed the static checks (2026-12-28). When no provider under the cap answers, whatever the reason,
+  the call is sent again uncapped and cheapest first, and the breaker's probe has no cap, so a cap never fails a request or opens the breaker.
   ***The low cap on code rejected for now:*** it would save about 60%, but a draft would take about 100 s instead of 27 s.
 - **No repair after an unchanged file.** One benchmark build bought three repairs of the same length to within a token, almost certainly the same file. The rule for test-budget overruns (#176) is unchanged.
 - **The pages service runs at most one instance.**

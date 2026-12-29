@@ -79,7 +79,8 @@ export function deviceBusyRefusal(): ServiceRefusal {
   return refusal(429, 'device_busy', REFUSAL_HINTS.device_busy);
 }
 
-/** `429` — a global concurrency cap is reached, or the server is draining. No `Retry-After`. */
+/** `429` — a global concurrency cap is reached, the server is draining, or the provider account's
+ *  in-flight budget stayed full for as long as the call could wait. No `Retry-After`. */
 export function serverBusyRefusal(): ServiceRefusal {
   return refusal(429, 'server_busy', REFUSAL_HINTS.server_busy_capacity);
 }
@@ -100,13 +101,14 @@ export function policyUnavailableRefusal(): ServiceRefusal {
 }
 
 /** What a policy check with no verdict is refused as: `policy_unavailable`, or `budget_exhausted` when
- *  the classifier's call was the provider's `402`, since trying again in a moment can't help (#321). */
-export function unavailablePolicyRefusal(creditExhausted: boolean): ServiceRefusal {
-  return creditExhausted ? budgetExhaustedRefusal() : policyUnavailableRefusal();
+ *  its error (`PolicyUnavailableError`) says the operator's credit is gone, since trying again in a
+ *  moment can't help (#321). */
+export function unavailablePolicyRefusal(error: { readonly creditExhausted: boolean } | undefined): ServiceRefusal {
+  return error?.creditExhausted ? budgetExhaustedRefusal() : policyUnavailableRefusal();
 }
 
-/** `503` — the operator's provider credit is below the floor, before admission or from a
- *  mid-call `402`. No `Retry-After`: the refill time is unknowable. */
+/** `503` — the operator's provider credit is below the floor before admission, or a call found it
+ *  exhausted. No `Retry-After`: the refill time is unknowable. */
 export function budgetExhaustedRefusal(): ServiceRefusal {
   return refusal(503, 'budget_exhausted', REFUSAL_HINTS.budget_exhausted);
 }

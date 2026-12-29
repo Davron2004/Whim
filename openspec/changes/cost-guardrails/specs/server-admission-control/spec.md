@@ -3,7 +3,7 @@
 ### Requirement: Admission reads the account's real balance beside the key's limit
 Admission on `/v1/clarify`, `/v1/rewrite` and `/v1/generate` SHALL read the operator account's balance, `data.total_credits - data.total_usage` from `GET https://openrouter.ai/api/v1/credits` with the server's own key, in the same step as the key's limit, and SHALL refuse with the same `503 budget_exhausted` when it is below `WHIM_MIN_BALANCE_USD` (default 1).
 
-The reading SHALL be cached for `WHIM_CREDIT_CACHE_TTL_MS`, shared by concurrent admissions, and dropped by any provider `402`. A lookup that fails (transport error, non-2xx status, malformed body) SHALL cache nothing and SHALL admit the request as far as the balance goes, with a warning naming the failure: the key's limit, the daily limits and the provider's own `402` still apply. The two readings SHALL fail independently, so a failed one never opens admission that the other refuses.
+The reading SHALL be cached for `WHIM_CREDIT_CACHE_TTL_MS`, shared by concurrent admissions, and dropped by any model call that finds the credit exhausted. A lookup that fails (transport error, non-2xx status, malformed body) SHALL cache nothing and SHALL admit the request as far as the balance goes, with a warning naming the failure: the key's limit, the daily limits and the provider's own `402` still apply. The two readings SHALL fail independently, so a failed one never opens admission that the other refuses.
 
 The server SHALL log one `account balance low` warning per lookup that finds less than `WHIM_LOW_BALANCE_ALERT_USD` (default 5), and one `account balance unreadable` warning per failed lookup once lookups have failed for 15 minutes without a success. Neither line SHALL carry the key.
 
@@ -101,7 +101,7 @@ When a generation finds every slot busy, the server SHALL admit a ledger row of 
 The row's id SHALL be the request's id followed by `:policy-check`, so it never collides with the generation's own row. The server SHALL settle the row with the check's result:
 - `ok` for an allow (cached or not);
 - `refused` with failure reason `content_policy` for a refusal;
-- `unavailable` when no verdict was produced, with failure reason `budget_exhausted` when the classifier's call was the provider's `402` and `policy_unavailable` otherwise.
+- `unavailable` when no verdict was produced, with failure reason `budget_exhausted` when the classifier's call found the operator's credit exhausted and `policy_unavailable` otherwise.
 
 The row SHALL carry the check's tokens, generation ids and resolved cost. The server SHALL NOT refund a `policy-check` unit.
 
@@ -126,3 +126,45 @@ Admitting, settling or limiting this row SHALL NOT spend or refund a `generate` 
 #### Scenario: The free-slot path is unchanged
 - **WHEN** a generation takes a free slot at once and its policy check allows it
 - **THEN** no `policy-check` row exists, and the check's tokens are attributed to the `generate` row
+
+### Requirement: The provider breaker counts consecutive upstream failures
+The server SHALL keep one in-memory provider breaker per process, fed with the outcome of every call to the roster's engineer model, the model its probe checks. A completed call SHALL reset the consecutive-failure count and close an open breaker; an upstream failure (specs/generation-server "An upstream failure is exactly a server, rate-limit, network or timeout failure") SHALL add one, except a call that its own time limit stopped while a price cap still limited who could answer it, which says nothing about the providers over the cap; any other outcome, and every call to another model, SHALL change nothing.
+
+#### Scenario: A success in between resets the count
+- **WHEN** three calls fail upstream, one completes, and three more fail upstream
+- **THEN** the breaker stays closed
+
+#### Scenario: Failures that are not upstream do not count
+- **WHEN** four calls fail with `401`, `402` (exhausted credit or a full in-flight budget), a client cancel and a `400`
+- **THEN** the breaker stays closed
+
+#### Scenario: An engineer-model outage opens it between completed calls to other models
+- **WHEN** four engineer-model calls fail upstream, each one after a completed policy or clarify call on another model
+- **THEN** the breaker opens on the fourth failure
+
+#### Scenario: Another model's failures do not count
+- **WHEN** six calls to the clarify model fail with `503`, and separately a call to it completes while the breaker is open
+- **THEN** the first leaves the breaker closed and the second leaves it open, because only engineer-model calls count and reset it
+
+#### Scenario: Slow providers under a price cap do not open it
+- **WHEN** four calls under a price cap time out, and separately four calls without one do
+- **THEN** the first four leave the breaker closed and the second four open it
+
+### Requirement: A lazy probe decides when the provider breaker closes
+After the cooldown, the next admission SHALL start one probe (a one-token engineer-model call, reasoning off, no price cap, 10 s timeout, credited to no device) that concurrent admissions await. A probe that completes or fails for a non-upstream reason SHALL close the breaker and let them reach the credit check; one that fails upstream SHALL re-open it, log `provider breaker open` again and refuse them. A failed probe SHALL log `provider probe failed` (`errorKind`, `status`).
+
+#### Scenario: A successful probe closes the breaker
+- **WHEN** the cooldown has passed, a clarify request arrives, and the probe completes
+- **THEN** one probe call is made to the engineer model with one output token and reasoning off, `provider breaker closed` is logged, and the clarify request is answered normally
+
+#### Scenario: A failed probe re-opens the breaker
+- **WHEN** the cooldown has passed and the probe fails with a `502`
+- **THEN** the request is refused with `provider_unavailable` and a `Retry-After` equal to the full cooldown, and `provider probe failed` and a second `provider breaker open` (marked `reopened: true`, with `errorKind` and `status`) are logged
+
+#### Scenario: A probe the provider answers with a 402 closes the breaker
+- **WHEN** the cooldown has passed and the probe fails with a `402`
+- **THEN** the breaker closes, `provider breaker closed` is logged with `errorKind: credit` and `status: 402`, and the request continues to the credit check, where it can be refused `budget_exhausted`
+
+#### Scenario: Concurrent admissions share one probe
+- **WHEN** three admissions arrive after the cooldown while the probe is still in flight
+- **THEN** exactly one probe call is made and all three admissions follow its result

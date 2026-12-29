@@ -55,20 +55,42 @@ export class OpenRouterAuthError extends Error {
 export class OpenRouterRateLimitError extends Error {
   readonly kind = 'rate_limit' as const;
   readonly status = 429 as const;
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** Which of OpenRouter's own limits it was; absent when the model's providers were the busy ones. */
+    readonly limitSource?: string,
+  ) {
     super(message);
     this.name = 'OpenRouterRateLimitError';
   }
 }
 
-/** The operator's provider credit is exhausted (HTTP 402). `status` is what provider-agnostic
- *  callers read, through `isCreditExhaustedError` (`./generation/model.ts`). */
+/** The operator can't pay for the call: the account is out of credit or too low for this one request
+ *  (HTTP 402), or the key's own limit or another budget set in OpenRouter is spent (HTTP 403).
+ *  Provider-agnostic callers read `kind`, through `isCreditExhaustedError` (`./generation/model.ts`). */
 export class OpenRouterCreditError extends Error {
   readonly kind = 'credit' as const;
-  readonly status = 402 as const;
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly status: 402 | 403 = 402,
+  ) {
     super(message);
     this.name = 'OpenRouterCreditError';
+  }
+}
+
+/** A temporary HTTP 402: the estimated cost of the account's running and just-finished requests fills
+ *  its in-flight budget, though it has credit. No provider saw the call, and it fits once they settle. */
+export class OpenRouterInFlightBudgetError extends Error {
+  readonly kind = 'in_flight_budget' as const;
+  readonly status = 402 as const;
+  constructor(
+    message: string,
+    /** How long OpenRouter asks to wait before sending it again. */
+    readonly retryAfterMs: number,
+  ) {
+    super(message);
+    this.name = 'OpenRouterInFlightBudgetError';
   }
 }
 
@@ -78,6 +100,9 @@ export class OpenRouterCreditError extends Error {
  *  `./generation/model.ts`). */
 export class OpenRouterNetworkError extends Error {
   readonly kind = 'network' as const;
+  /** Set on a call that was stopped while a price cap still limited who could answer it, so its
+   *  silence says nothing about the providers over the cap (`isStoppedUnderPriceCap`). */
+  underPriceCap?: true;
   constructor(
     message: string,
     public readonly cause?: unknown,
@@ -113,6 +138,10 @@ export interface OpenRouterOptions {
   maxTokens?: number;
   /** Which of `ProviderRouting.maxPrice`'s caps the call runs under; absent, it has none. */
   priceClass?: PriceClass;
+  /** This call replaces one that failed. It has no price cap, so the cap can't fail both. */
+  afterFailure?: boolean;
+  /** The longest the call may wait, in all, for a full in-flight budget to clear. Absent, not at all. */
+  inFlightWaitMs?: number;
   /** Whether an answer cut off at the token limit ends as an `OpenRouterOutputLimitError` once its
    *  last frame is in. Absent, a cut-off answer completes like any other. */
   failOnCutOff?: boolean;
@@ -162,6 +191,7 @@ export type FetchFn = typeof globalThis.fetch;
 interface SseErrorPayload {
   status?: number;
   message?: string;
+  limitSource?: string;
 }
 
 interface TokenDetails {
@@ -200,15 +230,49 @@ function reasoningField(setting: ReasoningSetting | undefined): Record<string, u
   }
 }
 
-/** The statuses OpenRouter answers a request with when no provider meets its routing preferences:
- *  `404` ("No endpoints found that satisfy the max price for this request", measured 2026-12-28)
- *  and the documented `503` ("no available model provider that meets your routing requirements"). */
-const NO_PROVIDER_STATUSES: ReadonlySet<number> = new Set([404, 503]);
+/** `error.metadata.limit_source` of the temporary 402
+ *  (https://openrouter.ai/docs/api_reference/limits.md, "In-flight spending budget"). */
+const IN_FLIGHT_LIMIT = 'openrouter_in_flight_budget';
 
-/** The same routing with no price cap, cheapest provider first: how a call is sent again when no
- *  provider fits the cap, so it pays as little over the cap as it can. */
+/** `error.metadata.limit_source` of a 403 that means a spending limit is used up (the same page,
+ *  "Budget limits"). Any other 403 is about the request. */
+const SPENT_LIMITS: ReadonlySet<string> = new Set(['openrouter_key_limit', 'openrouter_guardrail_budget', 'openrouter_workspace_budget']);
+
+/** The wait before a refused call goes out again when OpenRouter names none, and the shortest one. */
+const DEFAULT_RETRY_AFTER_MS = 2000;
+const MIN_RETRY_AFTER_MS = 500;
+
+/** Whether the price cap may be why a call failed before any answer: a provider, or the lack of one,
+ *  failed it. A refusal by OpenRouter itself (the key, the money, one of its own rate limits) would
+ *  be the same without the cap. */
+function capMayBeWhy(err: TypedOpenRouterError): boolean {
+  return err instanceof OpenRouterNetworkError || (err instanceof OpenRouterRateLimitError && err.limitSource === undefined);
+}
+
+/** The same routing with no price cap, cheapest provider first: how a call is sent again when the cap
+ *  may be why it failed, so it pays as little over the cap as it can. */
 function withoutPriceCap(routing: ProviderRouting): ProviderRouting {
   return { ...routing, sort: 'price', maxPrice: undefined };
+}
+
+/** How a call that replaces a failed one is routed. A short one keeps the operator's own order: it may
+ *  have failed by being slow, and its few tokens cost next to nothing at any price. */
+function routingAfterFailure(routing: ProviderRouting, priceClass: PriceClass | undefined): ProviderRouting {
+  return priceClass === 'short' ? { ...routing, maxPrice: undefined } : withoutPriceCap(routing);
+}
+
+/** Resolves after `ms`, or at once when `signal` aborts. */
+function waitFor(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    if (signal?.aborted) done();
+    else signal?.addEventListener('abort', done, { once: true });
+  });
 }
 
 function requestBody(options: OpenRouterOptions, routing: ProviderRouting): string {
@@ -236,6 +300,7 @@ function requestBody(options: OpenRouterOptions, routing: ProviderRouting): stri
 type TypedOpenRouterError =
   | OpenRouterAuthError
   | OpenRouterCreditError
+  | OpenRouterInFlightBudgetError
   | OpenRouterRateLimitError
   | OpenRouterNetworkError
   | OpenRouterOutputLimitError;
@@ -244,6 +309,7 @@ function isTypedOpenRouterError(err: unknown): err is TypedOpenRouterError {
   return (
     err instanceof OpenRouterAuthError ||
     err instanceof OpenRouterCreditError ||
+    err instanceof OpenRouterInFlightBudgetError ||
     err instanceof OpenRouterRateLimitError ||
     err instanceof OpenRouterNetworkError ||
     err instanceof OpenRouterOutputLimitError
@@ -252,21 +318,41 @@ function isTypedOpenRouterError(err: unknown): err is TypedOpenRouterError {
 
 /** The ONE status→error mapping. Shared by the pre-stream HTTP check and the mid-stream error
  *  frame, so a provider `402` is the same `OpenRouterCreditError` (and so
- *  `isCreditExhaustedError` fires) whichever way it arrives. */
-function statusError(status: number | undefined, message: string): TypedOpenRouterError {
+ *  `isCreditExhaustedError` fires) whichever way it arrives. `limitSource` is the error's
+ *  `metadata.limit_source`: a 402 without one counts as out of credit. */
+function statusError(status: number | undefined, message: string, limitSource?: string, retryAfterMs = DEFAULT_RETRY_AFTER_MS): TypedOpenRouterError {
   if (status === 401) return new OpenRouterAuthError(message);
+  if (status === 402 && limitSource === IN_FLIGHT_LIMIT) return new OpenRouterInFlightBudgetError(message, retryAfterMs);
   if (status === 402) return new OpenRouterCreditError(message);
-  if (status === 429) return new OpenRouterRateLimitError(message);
+  if (status === 403 && limitSource !== undefined && SPENT_LIMITS.has(limitSource)) return new OpenRouterCreditError(message, 403);
+  if (status === 429) return new OpenRouterRateLimitError(message, limitSource);
   return new OpenRouterNetworkError(message, undefined, status);
 }
 
-function responseError(response: Response): TypedOpenRouterError | null {
-  if (response.status === 401) return statusError(401, 'OpenRouter: unauthorized (401)');
-  if (response.status === 402) return statusError(402, 'OpenRouter: payment required (402)');
-  if (response.status === 429) return statusError(429, 'OpenRouter: rate limit exceeded (429)');
-  if (!response.ok) return statusError(response.status, `OpenRouter: HTTP ${response.status}`);
-  if (!response.body) return new OpenRouterNetworkError('OpenRouter: response body is null');
-  return null;
+/** The `Retry-After` header, which OpenRouter sends as a number of seconds. */
+function retryAfterMsOf(response: Response): number {
+  const seconds = Number(response.headers.get('retry-after') ?? Number.NaN);
+  return Number.isFinite(seconds) && seconds >= 0 ? Math.max(MIN_RETRY_AFTER_MS, seconds * 1000) : DEFAULT_RETRY_AFTER_MS;
+}
+
+/** A refusal's `error` object, or `undefined` when its body has none. */
+async function refusalPayload(response: Response): Promise<SseErrorPayload | undefined> {
+  try {
+    const parsed: unknown = JSON.parse(await response.text());
+    return typeof parsed === 'object' && parsed !== null ? errorFrom(parsed as Record<string, unknown>) : undefined;
+  // eslint-disable-next-line no-restricted-syntax -- intentional: a body that can't be read or parsed says nothing beyond its status, which decides alone
+  } catch {
+    return undefined;
+  }
+}
+
+/** The typed error a response that is no stream stands for. Its message never quotes the body. */
+async function responseError(response: Response): Promise<TypedOpenRouterError | null> {
+  const { status } = response;
+  if (response.ok) return response.body ? null : new OpenRouterNetworkError('OpenRouter: response body is null');
+  const refusal = await refusalPayload(response);
+  const meaning = { 401: 'unauthorized', 402: 'payment required', 429: 'rate limit exceeded' }[status];
+  return statusError(status, meaning ? `OpenRouter: ${meaning} (${status})` : `OpenRouter: HTTP ${status}`, refusal?.limitSource, retryAfterMsOf(response));
 }
 
 function usageFrom(parsed: Record<string, unknown>): Usage | undefined {
@@ -342,9 +428,11 @@ function errorFrom(parsed: Record<string, unknown>): SseErrorPayload | undefined
   if (!raw || typeof raw !== 'object') return undefined;
   const e = raw as Record<string, unknown>;
   const code = typeof e.code === 'string' ? Number(e.code) : e.code;
+  const limitSource = (e.metadata as { limit_source?: unknown } | null | undefined)?.limit_source;
   return {
     status: typeof code === 'number' && Number.isFinite(code) ? code : undefined,
     message: typeof e.message === 'string' ? e.message : undefined,
+    limitSource: typeof limitSource === 'string' ? limitSource : undefined,
   };
 }
 
@@ -352,7 +440,7 @@ function errorFrom(parsed: Record<string, unknown>): SseErrorPayload | undefined
 function streamFrameError(error: SseErrorPayload): TypedOpenRouterError {
   const status = error.status === undefined ? 'no status' : String(error.status);
   const detail = error.message === undefined ? '' : `: ${error.message}`;
-  return statusError(error.status, `OpenRouter: stream error (${status})${detail}`);
+  return statusError(error.status, `OpenRouter: stream error (${status})${detail}`, error.limitSource);
 }
 
 function parseSseLine(line: string): ParsedSseFrame | null {
@@ -385,10 +473,13 @@ function decodeChunk(decoder: TextDecoder, chunk: Uint8Array | ArrayBufferLike):
 export class OpenRouterClient {
   private readonly fetchFn: FetchFn;
   private readonly routing: ProviderRouting;
+  private readonly wait: typeof waitFor;
 
-  constructor(fetchFn: FetchFn = globalThis.fetch, routing: ProviderRouting = {}) {
+  /** `wait` is how a call waits for the in-flight budget; a test passes one that takes no time. */
+  constructor(fetchFn: FetchFn = globalThis.fetch, routing: ProviderRouting = {}, wait: typeof waitFor = waitFor) {
     this.fetchFn = fetchFn;
     this.routing = routing;
+    this.wait = wait;
   }
 
   /**
@@ -403,16 +494,22 @@ export class OpenRouterClient {
    *
    * Throws (from the delta iterator, always also rejecting `usage`):
    *   OpenRouterAuthError     on HTTP 401
-   *   OpenRouterCreditError   on HTTP 402
+   *   OpenRouterCreditError   on HTTP 402, or a 403 that names a spent spending limit
+   *   OpenRouterInFlightBudgetError on the temporary 402, once `inFlightWaitMs` can't cover its wait
    *   OpenRouterRateLimitError on HTTP 429
    *   OpenRouterNetworkError  on fetch throw or other transport failures
    *   OpenRouterOutputLimitError when the answer was cut off and `failOnCutOff` is set
    * A failure the provider delivers mid-stream (`data: {"error":{"code":...}}`) raises the SAME
    * typed error its HTTP status would, so a credit exhaustion is never mistaken for a short reply.
    *
-   * A call under a price cap (`ProviderRouting.maxPrice` for its `priceClass`) that no provider fits
-   * is sent once more without the cap, cheapest provider first: a cap never fails a call. That logs
-   * one `price cap dropped` warning, and the call still has one `model call` line.
+   * Before any answer has arrived, a failed call may go out again on its own, and still has one
+   * `model call` line:
+   *  - a temporary 402 waits as long as OpenRouter asks, up to `inFlightWaitMs` in all, and logs
+   *    `waiting for in-flight budget`;
+   *  - a call under a price cap (`ProviderRouting.maxPrice` for its `priceClass`) that no provider
+   *    would take is sent once more without the cap, cheapest provider first, and logs `price cap
+   *    dropped`: a cap never fails a call. OpenRouter reports such a failure as a status, or as an
+   *    error frame in a `200` when a provider had already accepted the call.
    *
    * Whenever the stream settles — completed, failed, or aborted — logs exactly one `model call`
    * info line (design D4): `role`/`model`, `provider` and token-detail fields when present,
@@ -420,7 +517,7 @@ export class OpenRouterClient {
    * `errorKind` (plus `status` when the error carried one). No message content.
    */
   stream(options: OpenRouterOptions): StreamResult {
-    const { fetchFn, routing } = this;
+    const { fetchFn, routing, wait } = this;
     const apiKey = process.env.OPENROUTER_API_KEY ?? '';
     // `options.logger`, when present, already carries `requestId` — rebinding `scope` on it keeps
     // this call's `model call` line identical to the module-logger shape in every other field.
@@ -430,6 +527,10 @@ export class OpenRouterClient {
     let capturedProvider: string | undefined;
     let capturedTokenDetails: TokenDetails | undefined;
     let capturedGenerationId: string | undefined;
+    let capturedUsage: Usage | undefined;
+    /** The generation id of the stream being read. The call takes it as its own at the first delta or
+     *  the end, so one that is sent again carries the id of the stream that answered. */
+    let streamId: string | undefined;
     let cutOff = false;
 
     let resolveUsage!: (usage: Usage) => void;
@@ -493,115 +594,107 @@ export class OpenRouterClient {
         signal: options.signal,
       });
 
-    /** Sends the call under its price cap, and once more without one when no provider fits it. */
-    async function sendWithinCap(): Promise<Response> {
-      const response = await send(routing);
-      const capped = options.priceClass !== undefined && routing.maxPrice?.[options.priceClass] !== undefined;
-      if (!capped || !NO_PROVIDER_STATUSES.has(response.status)) return response;
-      callLog.warn(
-        {
-          ...(options.role !== undefined ? { role: options.role } : {}),
-          model: options.model,
-          priceClass: options.priceClass,
-          status: response.status,
-        },
-        'price cap dropped',
-      );
-      await response.body?.cancel();
-      return send(withoutPriceCap(routing));
+    const aboutCall = { ...(options.role !== undefined ? { role: options.role } : {}), model: options.model };
+    const hasCap = options.priceClass !== undefined && routing.maxPrice?.[options.priceClass] !== undefined;
+    let capped = hasCap && !options.afterFailure;
+    let nextRouting = hasCap && options.afterFailure ? routingAfterFailure(routing, options.priceClass) : routing;
+    let waitLeftMs = options.inFlightWaitMs ?? 0;
+
+    /** What a call that failed before any answer does about it: gets ready to go out again and
+     *  resolves `true`, or resolves `false` when the failure stands. */
+    async function readyToResend(err: TypedOpenRouterError): Promise<boolean> {
+      if (options.signal?.aborted) return false;
+      if (err instanceof OpenRouterInFlightBudgetError && err.retryAfterMs <= waitLeftMs) {
+        callLog.info({ ...aboutCall, waitMs: err.retryAfterMs }, 'waiting for in-flight budget');
+        waitLeftMs -= err.retryAfterMs;
+        await wait(err.retryAfterMs, options.signal);
+        return options.signal?.aborted !== true;
+      }
+      if (!capped || !capMayBeWhy(err)) return false;
+      const { errorKind, status } = modelFailureOf(err);
+      callLog.warn({ ...aboutCall, priceClass: options.priceClass, errorKind, ...(status !== undefined ? { status } : {}) }, 'price cap dropped');
+      capped = false;
+      nextRouting = withoutPriceCap(routing);
+      return true;
     }
 
-    async function* makeDeltas(): AsyncIterable<ModelDelta> {
-      let response: Response;
-      try {
-        response = await sendWithinCap();
-      } catch (err) {
-        const netErr = new OpenRouterNetworkError('fetch failed', err);
-        captureId(undefined);
-        logSettle(outcomeFor(), undefined, netErr);
-        rejectUsage(netErr);
-        throw netErr;
-      }
-
-      const validationError = responseError(response);
-      if (validationError) {
-        captureId(undefined);
-        logSettle(outcomeFor(), undefined, validationError);
-        rejectUsage(validationError);
-        throw validationError;
-      }
-      // `responseError` above already rejects+throws on a null body, so this guard is
-      // unreachable at runtime — it exists to narrow `body` to non-null for the loop below.
-      // Kept consistent with every other throw path (reject the usage promise, never leave it
-      // pending) so it degrades safely if that invariant is ever weakened.
-      const body = response.body;
-      if (!body) {
-        const netErr = new OpenRouterNetworkError('OpenRouter: response body is null');
-        captureId(undefined);
-        logSettle(outcomeFor(), undefined, netErr);
-        rejectUsage(netErr);
-        throw netErr;
-      }
-
-      let capturedUsage: Usage | undefined;
+    /** Sends the call once and streams its answer, leaving the stream's facts in the captures above. */
+    async function* attempt(): AsyncGenerator<ModelDelta> {
+      const response = await send(nextRouting);
+      const refusal = await responseError(response);
+      if (refusal) throw refusal;
       const decoder = new TextDecoder();
       let buffer = '';
 
-      // Apply one parsed SSE frame: capture the generation id and provider, remember usage and
+      // Apply one parsed SSE frame: note the generation id and provider, remember usage and
       // token details, emit any reasoning delta then any content delta (reasoning precedes the
       // content it led to within one frame). Shared by the per-line loop and the trailing-buffer
       // flush so the two paths cannot drift — a new field (tool calls) is handled once.
       function* emitFrame(rawLine: string): Generator<ModelDelta> {
         const frame = parseSseLine(rawLine);
-        if (frame) captureId(frame.id);
+        if (frame?.id) streamId ??= frame.id;
         if (frame?.provider) capturedProvider = frame.provider;
         if (frame?.usage) capturedUsage = frame.usage;
         if (frame?.tokenDetails) capturedTokenDetails = frame.tokenDetails;
         if (frame?.cutOff) cutOff = true;
         // A mid-stream failure frame ends the stream as a failure rather than as a short, complete
         // reply: dropping it would hand the caller a truncated candidate and hide a `402` from
-        // `isCreditExhaustedError`. The catch below preserves this typed error as-is.
+        // `isCreditExhaustedError`.
         if (frame?.error) throw streamFrameError(frame.error);
-        if (frame?.reasoning) {
-          firstDeltaAt ??= Date.now();
-          yield { kind: 'reasoning', text: frame.reasoning };
-        }
-        if (frame?.content) {
-          firstDeltaAt ??= Date.now();
-          yield { kind: 'text', text: frame.content };
-        }
+        if (frame?.reasoning) yield { kind: 'reasoning', text: frame.reasoning };
+        if (frame?.content) yield { kind: 'text', text: frame.content };
       }
 
-      try {
-        for await (const chunk of body) {
-          buffer += decodeChunk(decoder, chunk);
-          const lines = buffer.split('\n');
-          buffer = lines.pop() ?? '';
+      // `responseError` has already refused a null body.
+      for await (const chunk of response.body ?? []) {
+        buffer += decodeChunk(decoder, chunk);
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
 
-          for (const line of lines) yield* emitFrame(line);
-        }
-
-        // Flush the trailing buffer (a final frame with no terminating newline)
-        yield* emitFrame(buffer);
-
-        // Only now: the usage frame follows the one that carries the finish reason.
-        if (cutOff && options.failOnCutOff) {
-          throw new OpenRouterOutputLimitError(`OpenRouter: the answer was cut off at max_tokens (${options.maxTokens ?? 'unset'})`);
-        }
-
-        captureId(undefined);
-        const finalUsage = capturedUsage ?? ZERO_USAGE;
-        logSettle('completed', finalUsage);
-        resolveUsage(finalUsage);
-      } catch (streamErr) {
-        // A typed error raised by `emitFrame` (a mid-stream failure frame) keeps its own class and
-        // status; anything else (a genuine read failure) is wrapped as a transport error.
-        const err = isTypedOpenRouterError(streamErr) ? streamErr : new OpenRouterNetworkError('stream read failed', streamErr);
-        captureId(undefined);
-        logSettle(outcomeFor(), capturedUsage, err);
-        rejectUsage(err);
-        throw err;
+        for (const line of lines) yield* emitFrame(line);
       }
+
+      // Flush the trailing buffer (a final frame with no terminating newline)
+      yield* emitFrame(buffer);
+
+      // Only now: the usage frame follows the one that carries the finish reason.
+      if (cutOff && options.failOnCutOff) {
+        throw new OpenRouterOutputLimitError(`OpenRouter: the answer was cut off at max_tokens (${options.maxTokens ?? 'unset'})`);
+      }
+    }
+
+    /** Settles the call as failed and returns the error for its consumer. */
+    function settleFailure(err: TypedOpenRouterError): TypedOpenRouterError {
+      if (capped && options.signal?.aborted && err instanceof OpenRouterNetworkError) err.underPriceCap = true;
+      captureId(streamId);
+      logSettle(outcomeFor(), capturedUsage, err);
+      rejectUsage(err);
+      return err;
+    }
+
+    async function* makeDeltas(): AsyncIterable<ModelDelta> {
+      for (;;) {
+        streamId = capturedProvider = capturedUsage = capturedTokenDetails = undefined;
+        cutOff = false;
+        try {
+          for await (const delta of attempt()) {
+            firstDeltaAt ??= Date.now();
+            captureId(streamId);
+            yield delta;
+          }
+          break;
+        } catch (thrown) {
+          // A refusal or a failure frame keeps its own class and status; anything else (the fetch or
+          // a read failing) is wrapped as a transport error, which no cap can have caused.
+          const err = isTypedOpenRouterError(thrown) ? thrown : new OpenRouterNetworkError('OpenRouter: transport failed', thrown);
+          if (err === thrown && firstDeltaAt === undefined && (await readyToResend(err))) continue;
+          throw settleFailure(err);
+        }
+      }
+      captureId(streamId);
+      const finalUsage = capturedUsage ?? ZERO_USAGE;
+      logSettle('completed', finalUsage);
+      resolveUsage(finalUsage);
     }
 
     return { deltas: makeDeltas(), usage: usagePromise, id: idPromise };

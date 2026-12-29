@@ -4,7 +4,8 @@
  * model"). Metered through the same `UsageStore` as generation. A model failure is a `502` with
  * an `ApiError` body, except an upstream one (`../model-failure.ts`: a server, rate-limit, network
  * or timeout failure, the route's own per-call timeout included), which is a `503` with
- * `provider_unavailable` and no `Retry-After` (#66). This route NEVER falls back to returning the
+ * `provider_unavailable` and no `Retry-After` (#66), and a full in-flight budget the call couldn't
+ * wait out, which is a `429` with `server_busy`. This route NEVER falls back to returning the
  * input prompt disguised as a rewrite (design D5: "a model failure can no longer be papered over").
  *
  * It is also the plan screen's endpoint (design D10): the request may carry the clarify exchange's
@@ -23,13 +24,13 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { RewriteRequest, RewriteResponse, type ApiError, type Clarification, type PlanRow, type Usage } from '@whim/contract';
-import { isCreditExhaustedError, isOutputLimitError, type ModelClient, type ModelMessage, type ModelRoster } from '../generation/model';
+import { isCreditExhaustedError, isInFlightBudgetError, isOutputLimitError, type ModelClient, type ModelMessage, type ModelRoster } from '../generation/model';
 import type { FailureReason, UsageStore, RequestOutcome } from '../usage-store';
 import type { ServerConfig } from '../config';
 import type { SlotController } from '../admission/slots';
 import type { ProviderBreaker } from '../admission/provider-breaker';
 import { creditCheckOptions, invalidateCreditCache, type CreditTransport } from '../admission/credit';
-import { budgetExhaustedRefusal, payloadTooLargeRefusal, providerUnavailableRefusal } from '../admission/refusals';
+import { budgetExhaustedRefusal, payloadTooLargeRefusal, providerUnavailableRefusal, serverBusyRefusal } from '../admission/refusals';
 import { modelFailureOf } from '../model-failure';
 import type { ContentPolicy } from '../policy';
 import { buildRewritePolicyInput } from '../policy/input';
@@ -113,6 +114,7 @@ type RewriteAttemptOutcome = {
 } & (
   | { outcome: 'ok'; response: RewriteResponse }
   | { outcome: 'budget_exhausted' }
+  | { outcome: 'server_busy' }
   | { outcome: 'failed'; upstream: boolean }
 );
 
@@ -171,7 +173,7 @@ async function rewriteWithRetry(
 
 type RewriteAttempt =
   | { ok: true; shaped: RewriteResponse; usage: Usage; generationId?: string }
-  | { ok: false; budgetExhausted: boolean; upstream: boolean; cutOff: boolean; generationId?: string };
+  | { ok: false; refusedAs?: 'budget_exhausted' | 'server_busy'; upstream: boolean; cutOff: boolean; generationId?: string };
 
 type RewriteAttemptStep =
   | { outcome: RewriteAttemptOutcome; stop?: never; best?: never }
@@ -202,8 +204,8 @@ async function applyRewriteAttempt(
 
   if (!result.ok && result.cutOff) return { stop: false, best };
   if (!result.ok) {
-    const ending = result.budgetExhausted
-      ? { outcome: 'budget_exhausted' as const }
+    const ending = result.refusedAs
+      ? { outcome: result.refusedAs }
       : { outcome: 'failed' as const, upstream: result.upstream };
     return { outcome: { ...ending, generationIds, creditedGenerationIds, usage } };
   }
@@ -245,7 +247,8 @@ async function runRewriteAttempt(
     const generationId = await stream.id.catch(() => undefined);
     return {
       ok: false,
-      budgetExhausted: isCreditExhaustedError(err),
+      ...(isCreditExhaustedError(err) ? { refusedAs: 'budget_exhausted' } : {}),
+      ...(isInFlightBudgetError(err) ? { refusedAs: 'server_busy' } : {}),
       upstream: modelFailureOf(err, signal).upstream,
       cutOff: isOutputLimitError(err),
       generationId,
@@ -381,6 +384,11 @@ export function makeRewriteRoute(
           invalidateCreditCache();
           await finish('error', result.generationIds, result.creditedGenerationIds, result.usage, 'budget_exhausted');
           const r = budgetExhaustedRefusal();
+          return c.json(r.body, r.status, r.headers);
+        }
+        if (result.outcome === 'server_busy') {
+          await finish('error', result.generationIds, result.creditedGenerationIds, result.usage, 'server_busy');
+          const r = serverBusyRefusal();
           return c.json(r.body, r.status, r.headers);
         }
         if (result.outcome === 'failed' && result.upstream) {

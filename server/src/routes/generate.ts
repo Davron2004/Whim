@@ -370,11 +370,11 @@ async function admitWithSlot(
   const { requestId } = unit;
   onAdmitted(requestId);
 
-  const { checked, creditExhausted, metering } = await checkPolicy(deps);
+  const { checked, unavailable, metering } = await checkPolicy(deps);
   // The classifier calls happened either way, so their usage is the device's the moment they return.
   if (metering.usage) await usageStore.credit(deviceId, metering.usage);
   if (!checked) {
-    const refusal = unavailablePolicyRefusal(creditExhausted);
+    const refusal = unavailablePolicyRefusal(unavailable);
     await usageStore.settle(requestId, { outcome: 'unavailable', failureReason: refusal.body.error, usage: metering.usage, now: clock() });
     await usageStore.refund(requestId);
     handle.release();
@@ -432,13 +432,13 @@ async function admitIntoLine(ticket: LineTicket, deps: AdmissionDeps, onAdmitted
   const checkRowId = checkUnit.requestId;
   onAdmitted(checkRowId);
 
-  const { checked, creditExhausted, metering } = await checkPolicy(deps);
+  const { checked, unavailable, metering } = await checkPolicy(deps);
   if (metering.usage) await usageStore.credit(deviceId, metering.usage);
-  await usageStore.settle(checkRowId, { ...checkSettlement(checked, creditExhausted), usage: metering.usage, now: clock() });
+  await usageStore.settle(checkRowId, { ...checkSettlement(checked, unavailable), usage: metering.usage, now: clock() });
   resolvePolicyCost(deps, checkRowId, metering);
   if (!checked) {
     ticket.leave();
-    return { ok: false, refusal: unavailablePolicyRefusal(creditExhausted) };
+    return { ok: false, refusal: unavailablePolicyRefusal(unavailable) };
   }
   if (checked.verdict !== 'allow') {
     ticket.leave();
@@ -450,8 +450,8 @@ async function admitIntoLine(ticket: LineTicket, deps: AdmissionDeps, onAdmitted
 
 /** How a `policy-check` row settles: `ok` on an allow, `refused` for `content_policy` on a refusal,
  *  `unavailable` for what the request was refused as with no verdict. */
-function checkSettlement(checked: PolicyCheckResult | undefined, creditExhausted: boolean): Pick<SettleParams, 'outcome' | 'failureReason'> {
-  if (!checked) return { outcome: 'unavailable', failureReason: unavailablePolicyRefusal(creditExhausted).body.error };
+function checkSettlement(checked: PolicyCheckResult | undefined, unavailable: PolicyUnavailableError | undefined): Pick<SettleParams, 'outcome' | 'failureReason'> {
+  if (!checked) return { outcome: 'unavailable', failureReason: unavailablePolicyRefusal(unavailable).body.error };
   return checked.verdict === 'allow' ? { outcome: 'ok' } : { outcome: 'refused', failureReason: 'content_policy' };
 }
 
@@ -485,9 +485,9 @@ function resolvePolicyCost(deps: AdmissionDeps, rowId: string, metering: PolicyM
 
 /** The content policy's verdict, or `checked: undefined` when there is none, with every classifier
  *  call the check made either way. Any failure to produce a verdict refuses the request
- *  (specs/content-policy "The policy check fails closed"), `creditExhausted` saying whether it was
- *  the provider's `402`; `cachedPolicy` has already logged it as `unavailable`. */
-async function checkPolicy(deps: AdmissionDeps): Promise<{ checked: PolicyCheckResult | undefined; creditExhausted: boolean; metering: PolicyMetering }> {
+ *  (specs/content-policy "The policy check fails closed"), and `unavailable` is the check's own error,
+ *  which says whether the operator's credit is gone; `cachedPolicy` has already logged it as `unavailable`. */
+async function checkPolicy(deps: AdmissionDeps): Promise<{ checked: PolicyCheckResult | undefined; unavailable: PolicyUnavailableError | undefined; metering: PolicyMetering }> {
   let unavailable: PolicyUnavailableError | undefined;
   const checked = await deps.policy.check(buildGeneratePolicyInput(deps.request), 'generate', deps.signal, deps.log).then(
     (result): PolicyCheckResult | undefined => result,
@@ -496,7 +496,7 @@ async function checkPolicy(deps: AdmissionDeps): Promise<{ checked: PolicyCheckR
       return undefined;
     },
   );
-  return { checked, creditExhausted: unavailable?.creditExhausted ?? false, metering: policyMetering(checked?.calls ?? unavailable?.calls ?? []) };
+  return { checked, unavailable, metering: policyMetering(checked?.calls ?? unavailable?.calls ?? []) };
 }
 
 /** The refusal for a daily unit that is not there: the device's own limit, or the global ceiling. */
