@@ -17,7 +17,7 @@
  * Logs carry counts, durations and the closed `errorKind`/`status` vocabulary, never content.
  */
 import type { ServerConfig } from '../config';
-import type { ModelClient, ModelDelta, ModelRequest, ModelRoster, ModelStream } from '../generation/model';
+import { isStoppedUnderPriceCap, type ModelClient, type ModelDelta, type ModelRequest, type ModelRoster, type ModelStream } from '../generation/model';
 import type { ServerLogger } from '../logger';
 import { modelFailureOf, type ModelFailure } from '../model-failure';
 import { invalidateCreditCache } from './credit';
@@ -190,12 +190,13 @@ export function createProviderBreaker(options: ProviderBreakerOptions): Provider
 
 /** Streams `deltas` through, then records how the call came to an end: the iterator finishing is a
  *  completed call, a throw is a failure classified under the signal the call ran with. A consumer
- *  that stops early ends the call as neither. */
+ *  that stops early ends the call as neither, and so does a time limit that ran out under a price
+ *  cap: only the providers under the cap were slow, and the next attempt goes out without it. */
 async function* observeDeltas(deltas: AsyncIterable<ModelDelta>, signal: AbortSignal | undefined, breaker: ProviderBreaker): AsyncGenerator<ModelDelta> {
   try {
     yield* deltas;
   } catch (err) {
-    breaker.record(modelFailureOf(err, signal));
+    if (!isStoppedUnderPriceCap(err)) breaker.record(modelFailureOf(err, signal));
     throw err;
   }
   breaker.record('completed');
@@ -216,7 +217,7 @@ export function withProviderBreaker(inner: ModelClient, breaker: ProviderBreaker
 
 const PROBE_PROMPT = 'Reply with one word: ok.';
 
-/** The probe: one output token (`CALL_LIMITS.probe`) from the engineer model, reasoning off, through the inner client
+/** The probe: one output token and no price cap (`CALL_LIMITS.probe`) from the engineer model, reasoning off, through the inner client
  *  the decorator does not wrap, so the probe's own outcome is not counted twice. It has its own
  *  `model call` line and writes no ledger row. */
 export function createModelProbe(client: ModelClient, roster: ModelRoster): ProviderProbe {

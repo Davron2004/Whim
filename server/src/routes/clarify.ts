@@ -9,7 +9,8 @@
  * Zero questions is a first-class success (`200` with an empty list), never an error and never a
  * degraded mode: most prompts need nothing clarified. What is NOT dressed up as zero questions is
  * a broken model call: an honest `502`, mirroring `/v1/rewrite`, or `503 provider_unavailable`
- * when the provider failed upstream (#66, `../model-failure.ts`).
+ * when the provider failed upstream (#66, `../model-failure.ts`), or `429 server_busy` when the
+ * provider account's in-flight budget stayed full for as long as the call could wait.
  *
  * Admission (design D6a/D8; specs/server-admission-control "Admission checks run in a fixed
  * order"): raw body cap, body validation, prompt byte cap, provider breaker, operator credit, drain state, the
@@ -24,7 +25,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { ClarifyRequest, ClarifyResponse, type ApiError, type ClarifyLimit, type Usage } from '@whim/contract';
-import { isCreditExhaustedError, type ModelClient, type ModelRoster } from '../generation/model';
+import { isCreditExhaustedError, isInFlightBudgetError, type ModelClient, type ModelRoster } from '../generation/model';
 import type { FailureReason, UsageStore, RequestKind, RequestOutcome } from '../usage-store';
 import type { ServerConfig } from '../config';
 import type { SlotController, SlotHandle } from '../admission/slots';
@@ -38,6 +39,7 @@ import {
   payloadTooLargeRefusal,
   providerUnavailableRefusal,
   serverBusyCeilingRefusal,
+  serverBusyRefusal,
   slotRefusal,
   unavailablePolicyRefusal,
   type ServiceRefusal,
@@ -395,7 +397,7 @@ async function settleUnavailablePolicyAdmission(
   const { deviceId, usageStore, clock, resolveTransport, resolveBounds, resolveTracker } = deps;
   const metering = policyMetering(error.calls);
   if (metering.usage) await usageStore.credit(deviceId, metering.usage);
-  const refusal = unavailablePolicyRefusal(error.creditExhausted);
+  const refusal = unavailablePolicyRefusal(error);
   await usageStore.settle(requestId, { outcome: 'unavailable', failureReason: refusal.body.error, usage: metering.usage, now: clock() });
   await usageStore.refund(requestId);
   handle.release();
@@ -539,6 +541,13 @@ interface ClarifyWork {
   readonly headers?: Readonly<Record<string, string>>;
 }
 
+/** What a failed clarify call is refused as, or `undefined` for the plain `502 model_failure`. */
+function refusalForFailedCall(err: unknown, signal: AbortSignal): ServiceRefusal | undefined {
+  if (isCreditExhaustedError(err)) return budgetExhaustedRefusal();
+  if (isInFlightBudgetError(err)) return serverBusyRefusal();
+  return modelFailureOf(err, signal).upstream ? providerUnavailableRefusal() : undefined;
+}
+
 /**
  * The route's actual work, once admission has allowed it through: the stub short-circuit, the
  * unconfigured-server refusal, or a real bounded model call — extracted so `makeClarifyRoute`'s
@@ -598,19 +607,10 @@ async function runClarifyWork(
   } catch (err) {
     const generationId = await stream.id.catch(() => undefined);
     const ids = generationId ? [generationId] : [];
-    if (isCreditExhaustedError(err)) {
-      invalidateCreditCache();
-      await finish('error', undefined, ids, false, 'budget_exhausted');
-      const r = budgetExhaustedRefusal();
-      return r;
-    }
-    if (modelFailureOf(err, combined).upstream) {
-      await finish('error', undefined, ids, false, 'provider_unavailable');
-      const r = providerUnavailableRefusal();
-      return r;
-    }
-    await finish('error', undefined, ids, false, 'model_failure');
-    return { body: MODEL_FAILURE, status: 502 };
+    if (isCreditExhaustedError(err)) invalidateCreditCache();
+    const refusal = refusalForFailedCall(err, combined);
+    await finish('error', undefined, ids, false, refusal?.body.error ?? 'model_failure');
+    return refusal ?? { body: MODEL_FAILURE, status: 502 };
   }
 
   // Store failures must reach the app's 500 handler, not be retried as model failures.

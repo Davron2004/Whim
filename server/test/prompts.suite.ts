@@ -140,13 +140,13 @@ async function testModelClientAdapter(): Promise<void> {
   {
     const short = { prompt: 0.1, completion: 0.3 };
     const code = { prompt: 0.3, completion: 1 };
-    const expected: Record<ModelCallLabel, { max_tokens: number; max_price: typeof short }> = {
+    const expected: Record<ModelCallLabel, { max_tokens: number; max_price: typeof short | undefined }> = {
       policy: { max_tokens: 48, max_price: short },
       clarify: { max_tokens: 1000, max_price: short },
       rewrite: { max_tokens: 2000, max_price: short },
       summary: { max_tokens: 400, max_price: short },
       plan: { max_tokens: 8000, max_price: short },
-      probe: { max_tokens: 1, max_price: short },
+      probe: { max_tokens: 1, max_price: undefined },
       generate: { max_tokens: 64_000, max_price: code },
       repair: { max_tokens: 24_000, max_price: code },
     };

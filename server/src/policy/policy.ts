@@ -6,7 +6,7 @@
  * sole place that emits the "content policy check" log record (spec "The policy check is metered
  * and observable without content"). A base policy used unwrapped emits no log record.
  */
-import { isCreditExhaustedError, isUpstreamModelFailure, type ModelClient, type ModelRequest } from '../generation/model';
+import { isCreditExhaustedError, isInFlightBudgetError, isUpstreamModelFailure, type ModelClient, type ModelRequest } from '../generation/model';
 import { parseJsonBlock } from '../generation/json-block';
 import type { Usage } from '@whim/contract';
 import { invalidateCreditCache } from '../admission/credit';
@@ -40,8 +40,9 @@ export class PolicyUnavailableError extends Error {
     /** Every classifier call the check made before it gave up, in order (spec "Every attempt that
      *  reached the provider SHALL be credited"). Empty when no call was made. */
     readonly calls: readonly PolicyCall[] = [],
-    /** The provider answered `402`: the operator's credit is gone. Still fail closed, but the routes
-     *  refuse as `budget_exhausted`, since a retry can't help (#321). */
+    /** The operator's credit is gone (`isCreditExhaustedError`). Still fail closed, but the routes
+     *  refuse as `budget_exhausted`, since a retry can't help (#321). A full in-flight budget is not
+     *  this: it clears in seconds, so it stays a check worth trying again in a moment. */
     readonly creditExhausted = false,
   ) {
     super(message);
@@ -187,17 +188,33 @@ const MAX_ATTEMPTS = 2;
 /** A second attempt starts only with at least this much of the deadline left. */
 const RETRY_FLOOR_MS = 1000;
 
-/** How one attempt ended: a verdict, or no verdict and whether a second attempt could help. */
+/** How one attempt ended: a verdict, no verdict and whether a second attempt could help, or refused
+ *  for the provider account's in-flight budget before any provider saw it, and for how long. */
 type AttemptOutcome =
   | { kind: 'verdict'; verdict: PolicyVerdict; call: PolicyCall }
-  | { kind: 'unavailable'; message: string; retryable: boolean; creditExhausted?: boolean; call: PolicyCall };
+  | { kind: 'unavailable'; message: string; retryable: boolean; creditExhausted?: boolean; call: PolicyCall }
+  | { kind: 'held'; message: string; retryAfterMs: number };
+
+/** What a classifier call that failed, inside its time, comes to. */
+function failedCall(err: unknown, route: PolicyRoute, call: PolicyCall): AttemptOutcome {
+  const message = `content policy classifier call failed for "${route}": ${err instanceof Error ? err.message : String(err)}`;
+  if (isInFlightBudgetError(err)) return { kind: 'held', message, retryAfterMs: err.retryAfterMs };
+  // Authoritative about the operator's credit, as on every other model call: the next admission
+  // re-queries it rather than trust a cached reading.
+  const creditExhausted = isCreditExhaustedError(err);
+  if (creditExhausted) invalidateCreditCache();
+  return { kind: 'unavailable', message, retryable: isUpstreamModelFailure(err), creditExhausted, call };
+}
 
 /** The classifier: a bounded call on the configured rewrite model (spec "The classifier is a
  *  bounded call on the configured rewrite model"), made at most twice inside one deadline. A second
  *  attempt runs only after an unable-to-verdict result — the attempt's own timeout, an upstream
  *  provider failure (`isUpstreamModelFailure`: a rate limit, a 5xx, a network drop) or output with
  *  no well-formed verdict — with the request still live and at least `RETRY_FLOOR_MS` of the
- *  deadline left. A verdict, an auth or credit error, and any other request-side failure are final. */
+ *  deadline left. It has no price cap, so a cap's slow or busy providers can't fail both. A verdict,
+ *  an auth or credit error, and any other request-side failure are final. A call held back by the
+ *  in-flight budget is not an attempt: it goes out again after the wait the provider asks for, while
+ *  the deadline allows. */
 export class ModelContentPolicy implements ContentPolicy {
   private readonly clock: NonNullable<ModelContentPolicyOptions['clock']>;
 
@@ -211,20 +228,34 @@ export class ModelContentPolicy implements ContentPolicy {
     const deadline = clock.timeout(this.opts.timeoutMs);
     const remainingMs = (): number => this.opts.timeoutMs - (clock.now() - startedAt);
     const calls: PolicyCall[] = [];
-    for (let attempt = 1; ; attempt++) {
+    for (let attempt = 1; ; ) {
       const boundMs = Math.min(this.opts.attemptTimeoutMs ?? this.opts.timeoutMs, remainingMs());
-      const outcome = await this.attempt(input, route, boundMs, deadline, signal, logger);
+      const outcome = await this.attempt(input, route, attempt > 1, boundMs, deadline, signal, logger);
+      if (outcome.kind === 'held') {
+        const waited = remainingMs() - outcome.retryAfterMs >= RETRY_FLOOR_MS && (await this.waitOut(outcome.retryAfterMs, deadline, signal));
+        if (!waited) throw new PolicyUnavailableError(outcome.message, calls);
+        continue;
+      }
       calls.push(outcome.call);
       if (outcome.kind === 'verdict') return { verdict: outcome.verdict, calls };
       const retry =
         outcome.retryable && attempt < MAX_ATTEMPTS && !signal?.aborted && !deadline.aborted && remainingMs() >= RETRY_FLOOR_MS;
       if (!retry) throw new PolicyUnavailableError(outcome.message, calls, outcome.creditExhausted);
+      attempt++;
     }
+  }
+
+  /** Waits `ms` on the check's own clock. `false` when the deadline or the request ended it first. */
+  private async waitOut(ms: number, deadline: AbortSignal, signal: AbortSignal | undefined): Promise<boolean> {
+    const over = AbortSignal.any([this.clock.timeout(ms), deadline, ...(signal ? [signal] : [])]);
+    if (!over.aborted) await new Promise((resolve) => over.addEventListener('abort', resolve, { once: true }));
+    return !deadline.aborted && !signal?.aborted;
   }
 
   private async attempt(
     input: string,
     route: PolicyRoute,
+    afterFailure: boolean,
     boundMs: number,
     deadline: AbortSignal,
     signal: AbortSignal | undefined,
@@ -240,6 +271,7 @@ export class ModelContentPolicy implements ContentPolicy {
       ],
       reasoning: 'off',
       role: 'policy',
+      afterFailure,
       logger,
     };
 
@@ -266,12 +298,7 @@ export class ModelContentPolicy implements ContentPolicy {
       if (attemptTimer.aborted && !signal?.aborted) {
         return { kind: 'unavailable', message: `content policy classifier call for "${route}" exceeded its attempt bound (${Math.floor(boundMs)}ms)`, retryable: true, call };
       }
-      const message = `content policy classifier call failed for "${route}": ${err instanceof Error ? err.message : String(err)}`;
-      // Authoritative about the operator's credit, as on every other model call: the next admission
-      // re-queries it rather than trust a cached reading.
-      const creditExhausted = isCreditExhaustedError(err);
-      if (creditExhausted) invalidateCreditCache();
-      return { kind: 'unavailable', message, retryable: isUpstreamModelFailure(err), creditExhausted, call };
+      return failedCall(err, route, call);
     }
 
     const call: PolicyCall = { usage, generationId };

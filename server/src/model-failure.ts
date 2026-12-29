@@ -10,7 +10,8 @@
  */
 
 /** Why a model call failed, as a closed vocabulary safe to log and to count. `server`,
- *  `rate_limit`, `network` and `timeout` are the provider's side (`upstream`). */
+ *  `rate_limit`, `network` and `timeout` are the provider's side (`upstream`). `credit` is the
+ *  operator unable to pay; `in_flight_budget` is a call refused only until others settle. */
 export type ModelErrorKind =
   | 'server'
   | 'rate_limit'
@@ -18,6 +19,7 @@ export type ModelErrorKind =
   | 'timeout'
   | 'auth'
   | 'credit'
+  | 'in_flight_budget'
   | 'client'
   | 'output_limit'
   | 'cancelled'
@@ -51,16 +53,22 @@ function abortKind(signal: AbortSignal): ModelErrorKind {
  *  first, because an abort surfaces from the provider client as a status-less network error that
  *  the typed error alone would call upstream. */
 export function modelFailureOf(err: unknown, signal?: AbortSignal): ModelFailure {
-  if (signal?.aborted) return failure(abortKind(signal));
-  if (typeof err !== 'object' || err === null) return failure('other');
-  const { kind, status } = err as { kind?: unknown; status?: unknown };
+  const { kind, status } = (typeof err === 'object' && err !== null ? err : {}) as { kind?: unknown; status?: unknown };
   const code = typeof status === 'number' ? status : undefined;
-  if (code !== undefined && code >= 500) return failure('server', code);
-  if (kind === 'rate_limit') return failure('rate_limit', code);
-  if (kind === 'network' && code === undefined) return failure('network');
-  if (kind === 'auth' || code === 401) return failure('auth', code);
-  if (kind === 'credit' || code === 402) return failure('credit', code);
-  if (code !== undefined && code >= 400 && code < 500) return failure('client', code);
-  if (kind === 'output_limit') return failure('output_limit');
-  return failure('other', code);
+  const aborted = signal?.aborted ? abortKind(signal) : undefined;
+  // Unless it was cancelled: a call still waiting when its time ran out never reached a provider.
+  if (kind === 'in_flight_budget' && aborted !== 'cancelled') return failure('in_flight_budget', code);
+  return aborted ? failure(aborted) : failure(kindOf(kind, code), code);
+}
+
+/** The kind an error's own `kind` and status name. */
+function kindOf(kind: unknown, code: number | undefined): ModelErrorKind {
+  if (code !== undefined && code >= 500) return 'server';
+  if (kind === 'rate_limit') return 'rate_limit';
+  if (kind === 'network' && code === undefined) return 'network';
+  if (kind === 'auth' || code === 401) return 'auth';
+  if (kind === 'credit' || code === 402) return 'credit';
+  if (code !== undefined && code >= 400 && code < 500) return 'client';
+  if (kind === 'output_limit') return 'output_limit';
+  return 'other';
 }

@@ -3,7 +3,7 @@
   "combiner": "OR",
   "conditions": [
     {
-      "displayName": "A budget_exhausted refusal, a mid-generation provider credit exhaustion or any model call answered 402 was logged",
+      "displayName": "A budget_exhausted refusal, a mid-generation provider credit exhaustion or any model call refused for lack of credit was logged",
       "conditionMatchedLog": {
         "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"whim-server\" AND logName:\"run.googleapis.com%2Fstdout\" AND ((jsonPayload.msg=\"request\" AND jsonPayload.error=\"budget_exhausted\") OR (jsonPayload.scope=\"run\" AND jsonPayload.msg=\"provider credit exhausted\") OR (jsonPayload.msg=\"model call\" AND jsonPayload.errorKind=\"credit\"))"
       }

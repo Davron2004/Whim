@@ -16,6 +16,9 @@
 - [x] 3.2 Providers proven under both caps with `data_collection: 'deny'` by real calls
 - [x] 3.3 No further repair after an unchanged file
 
+- [x] 3.4 Whatever the providers under a cap answer, the cap fails no request and opens no breaker
+- [x] 3.5 The temporary `402` is waited out and is not exhausted credit; a spent key limit's `403` is
+
 ## 4. Deploy and record
 
 - [x] 4.1 The pages service at one instance

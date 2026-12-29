@@ -6,16 +6,18 @@
  */
 import { check, eq, caught, section } from './harness';
 import { captureLogs, withMessage } from './log-capture';
+import { REFUSED, answerResponse, refusedResponse } from './route-doubles';
 import { Usage } from '@whim/contract';
 import {
   OpenRouterClient,
   OpenRouterAuthError,
   OpenRouterCreditError,
+  OpenRouterInFlightBudgetError,
   OpenRouterRateLimitError,
   OpenRouterNetworkError,
   OpenRouterOutputLimitError,
 } from '../src/openrouter';
-import { isCreditExhaustedError, isOutputLimitError, isUpstreamModelFailure, type ReasoningSetting } from '../src/generation/model';
+import { isCreditExhaustedError, isInFlightBudgetError, isOutputLimitError, isStoppedUnderPriceCap, isUpstreamModelFailure, type ReasoningSetting } from '../src/generation/model';
 import type { FetchFn, ProviderSort } from '../src/openrouter';
 import { loadServerConfig, providerRouting } from '../src/config';
 import { modelFailureOf, type ModelFailure } from '../src/model-failure';
@@ -344,6 +346,9 @@ export async function runOpenRouterTests(): Promise<void> {
 
   await testProviderQuantizations();
   await testPriceCaps();
+  await testCapIsNeverWhyACallFails();
+  await testInFlightBudget();
+  await testSpentLimits();
   await testCutOffAnswers();
 
   await testPreStreamHttpErrors();
@@ -945,7 +950,135 @@ async function testPriceCaps(): Promise<void> {
   const twice = await failing(routing, 404);
   eq('a 404 with and without the cap is tried twice, then fails as the request\'s own error', [twice.calls, modelFailureOf(twice.err)], [2, { errorKind: 'client', status: 404, upstream: false }]);
   eq('with no cap configured a 404 is not sent again', (await failing({ sort: 'throughput' }, 404)).calls, 1);
-  for (const status of [402, 429, 500]) eq(`a ${status} under a cap is not a missing provider, so the cap stays`, (await failing(routing, status)).calls, 1);
+}
+
+const CAPS = { short: { prompt: 0.1, completion: 0.3 }, code: { prompt: 0.3, completion: 1 } };
+
+type Provider = { sort?: string; max_price?: unknown };
+
+/** A client whose every request `answer` answers, given its `provider` object and its number from 0.
+ *  Waits take no time and are kept in `waits`. */
+function answeringClient(answer: (provider: Provider, n: number) => Response | Promise<Response>, routing: ConstructorParameters<typeof OpenRouterClient>[1] = { sort: 'throughput', maxPrice: CAPS }) {
+  const sent: Provider[] = [];
+  const waits: number[] = [];
+  const fetchFn: FetchFn = async (_input, init) => {
+    const { provider } = JSON.parse(init?.body as string) as { provider: Provider };
+    return answer(provider, sent.push(provider) - 1);
+  };
+  return { client: new OpenRouterClient(fetchFn, routing, async (ms) => { waits.push(ms); }), sent, waits };
+}
+
+async function outcomeOf(client: OpenRouterClient, options: Partial<Parameters<OpenRouterClient['stream']>[0]>): Promise<{ text: string; err: unknown; id: string | undefined }> {
+  const { deltas, usage, id } = client.stream({ model: MODEL_ID, messages: [{ role: 'user', content: 'hi' }], ...options });
+  usage.catch(() => undefined);
+  let text = '';
+  const err = await caught(async () => { for await (const delta of deltas) text += delta.text; });
+  return { text, err, id: await id };
+}
+
+const sseResponse = (...frames: string[]): Response => new Response(frames.join(''), { status: 200 });
+/** The documented chunk a provider failure after the `200` arrives as (errors-and-debugging.md,
+ *  "Mid-stream errors"): documented, not recorded. */
+const ERROR_FRAME = 'data: {"id":"gen-abc123","object":"chat.completion.chunk","created":1234567890,"model":"openai/gpt-4o","provider":"OpenAI","error":{"code":429,"message":"Rate limit exceeded","metadata":{"error_type":"rate_limit_exceeded"}},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}\n\n';
+
+/** cost-guardrails D4: whatever the providers under the cap answer, the call goes on without it. */
+async function testCapIsNeverWhyACallFails(): Promise<void> {
+  section('OpenRouter wrapper — a price cap is never why a call fails (cost-guardrails D4)');
+
+  const underCap: [string, () => Response][] = [
+    ['every provider under the cap answers 429', () => refusedResponse(REFUSED.providersBusy)],
+    ['one answers 500', () => new Response(null, { status: 500 })],
+    ['one answers 502', () => new Response(null, { status: 502 })],
+    ['one times out (408)', () => new Response(null, { status: 408 })],
+    ['one refuses the request (400)', () => new Response(null, { status: 400 })],
+    ['they fail after the 200, before any text', () => sseResponse(': OPENROUTER PROCESSING\n\n', ERROR_FRAME)],
+  ];
+  for (const [label, refuse] of underCap) {
+    const { client, sent } = answeringClient((provider) => (provider.max_price ? refuse() : answerResponse('Hello', 'gen-second')));
+    const { text, err, id } = await outcomeOf(client, { priceClass: 'short' });
+    eq(`${label}: the call succeeds without the cap, cheapest first, under the answering stream's id`, [text, err, id, sent.map((p) => [p.sort, p.max_price !== undefined])], ['Hello', undefined, 'gen-second', [['throughput', true], ['price', false]]]);
+  }
+
+  const sameEitherWay: [string, () => Response][] = [
+    ['a bad key', () => new Response(null, { status: 401 })],
+    ['an empty account', () => refusedResponse(REFUSED.credits)],
+    ['a spent key limit', () => refusedResponse(REFUSED.spentKeyLimit)],
+    ["OpenRouter's own rate limit", () => refusedResponse(REFUSED.accountRateLimit)],
+    ['a failure after some text', () => sseResponse(SUCCESS_FRAMES[0]!, ERROR_FRAME)],
+  ];
+  for (const [label, refuse] of sameEitherWay) {
+    const { client, sent } = answeringClient(refuse);
+    const { err } = await outcomeOf(client, { priceClass: 'short' });
+    eq(`${label}: is not the cap's doing, so it isn't sent again`, [sent.length, err !== undefined], [1, true]);
+  }
+
+  for (const [priceClass, sort] of [['short', 'throughput'], ['code', 'price']] as const) {
+    const { client, sent } = answeringClient(() => answerResponse('Hello'));
+    await outcomeOf(client, { priceClass, afterFailure: true });
+    eq(`a ${priceClass} call that replaces a failed one has no cap`, sent, [{ data_collection: 'deny', sort }]);
+  }
+  const uncapped = answeringClient(() => answerResponse('Hello'), { sort: 'throughput' });
+  await outcomeOf(uncapped.client, { priceClass: 'code', afterFailure: true });
+  eq("with the caps off it keeps the operator's own sort", uncapped.sent, [{ data_collection: 'deny', sort: 'throughput' }]);
+
+  // A call stopped by its own time limit: under the cap it says so, for the breaker.
+  for (const afterFailure of [false, true]) {
+    const signal = timeoutSignal(20);
+    const { deltas, usage } = new OpenRouterClient(makeHeldOpenSseFetch(), { maxPrice: CAPS }).stream({ model: MODEL_ID, messages: [{ role: 'user', content: 'hi' }], priceClass: 'short', afterFailure, signal });
+    usage.catch(() => undefined);
+    const err = await caught(() => drain(deltas));
+    eq(`a call that times out ${afterFailure ? 'with no cap' : 'under a cap'}`, [modelFailureOf(err, signal).errorKind, isStoppedUnderPriceCap(err)], ['timeout', !afterFailure]);
+  }
+}
+
+/** The temporary 402: waited out inside a bound, and never read as an empty account. */
+async function testInFlightBudget(): Promise<void> {
+  section('OpenRouter wrapper — a full in-flight budget is waited out, not reported as out of credit');
+  const inFlight = (retryAfter?: string): Response => refusedResponse(REFUSED.inFlight, retryAfter === undefined ? {} : { 'Retry-After': retryAfter });
+
+  {
+    const answers = [inFlight('7'), inFlight(), answerResponse('Hello')];
+    const { client, sent, waits } = answeringClient((_p, n) => answers[n]!);
+    const capture = captureLogs();
+    const { text, err } = await outcomeOf(client, { priceClass: 'code', role: 'generate', inFlightWaitMs: 60_000 }).finally(() => capture.stop());
+    eq('it waits as long as OpenRouter asks (2 s when it does not say), then the call succeeds', [text, err, waits], ['Hello', undefined, [7000, 2000]]);
+    eq('  ... still under its price cap', sent.map((p) => p.max_price), [CAPS.code, CAPS.code, CAPS.code]);
+    eq('  ... with a line for each wait and one completed model call line', [withMessage(capture, 'waiting for in-flight budget').map((r) => [r.role, r.waitMs]), withMessage(capture, 'model call').map((r) => r.outcome)], [[['generate', 7000], ['generate', 2000]], ['completed']]);
+  }
+
+  for (const [label, retryAfter, inFlightWaitMs, expectedWaits] of [
+    ['still full once the bound is used up', '8', 20_000, [8000, 8000]],
+    ['asked to wait past the bound', '30', 20_000, []],
+    ['a call that may not wait', '1', undefined, []],
+  ] as const) {
+    const { client, waits } = answeringClient(() => inFlight(retryAfter));
+    const capture = captureLogs();
+    const { err } = await outcomeOf(client, { priceClass: 'short', inFlightWaitMs }).finally(() => capture.stop());
+    eq(`${label}: it fails after waiting`, waits, expectedWaits);
+    check(`${label}: as a full in-flight budget, neither out of credit nor upstream`, err instanceof OpenRouterInFlightBudgetError && isInFlightBudgetError(err) && !isCreditExhaustedError(err) && !isUpstreamModelFailure(err), String(err));
+    eq(`${label}: the model call line names its own kind`, withMessage(capture, 'model call').map((r) => [r.errorKind, r.status]), [['in_flight_budget', 402]]);
+  }
+
+  // The real wait ends with the request.
+  let requests = 0;
+  const gone = new AbortController();
+  const client = new OpenRouterClient(async () => { requests++; setTimeout(() => gone.abort(), 5); return inFlight('30'); });
+  const startedAt = Date.now();
+  const { err } = await outcomeOf(client, { inFlightWaitMs: 60_000, signal: gone.signal });
+  eq('a person who leaves ends the wait, and nothing more is sent', [requests, modelFailureOf(err, gone.signal).errorKind, Date.now() - startedAt < 5000], [1, 'cancelled', true]);
+  eq('a time limit that runs out while waiting is not a provider that timed out', modelFailureOf(new OpenRouterInFlightBudgetError('full', 1000), AbortSignal.abort(new DOMException('late', 'TimeoutError'))), { errorKind: 'in_flight_budget', status: 402, upstream: false });
+}
+
+/** Which refusals mean the operator can't pay. */
+async function testSpentLimits(): Promise<void> {
+  section('OpenRouter wrapper — a spent key limit or budget (403) is out of credit like a 402');
+  for (const [name, errorKind] of [['credits', 'credit'], ['tooDear', 'credit'], ['spentKeyLimit', 'credit'], ['spentBudget', 'credit'], ['blocked', 'client']] as const) {
+    const { status } = REFUSED[name];
+    const http = await outcomeOf(answeringClient(() => refusedResponse(REFUSED[name]), {}).client, { inFlightWaitMs: 60_000 });
+    eq(`${name} (${status})`, [modelFailureOf(http.err), isCreditExhaustedError(http.err)], [{ errorKind, status, upstream: false }, errorKind === 'credit']);
+    const frame = await outcomeOf(answeringClient(() => sseResponse(`data: ${REFUSED[name].body}\n\n`), {}).client, {});
+    eq(`${name} as an error frame reads the same`, modelFailureOf(frame.err), modelFailureOf(http.err));
+  }
 }
 
 /** The frames a real answer cut off at `max_tokens: 5` arrived in on 2026-12-28 (`Count from one to

@@ -27,6 +27,7 @@ import { burnedIdFloor } from '../../../src/host/storage-engine/schema';
 import type { AppliedSchema } from '../../../src/host/storage-engine/schema';
 import {
   isCreditExhaustedError,
+  isInFlightBudgetError,
   isOutputLimitError,
   isUpstreamModelFailure,
   type ModelCallLabel,
@@ -259,12 +260,15 @@ export const UNVERIFIED_RUN_REASON = 'We couldn’t verify this app ran safely. 
 export const GENERIC_INTERNAL_ERROR_REASON = 'Something went wrong while I was making this app. Please try again.';
 /** Design D13, in the shell's glossary (system.md §8). */
 export const EXPIRED_REASON = 'This took too long to make. Please try again.';
-/** A provider `402` (design D6b). Same sentence as the `budget_exhausted` admission refusal hint, so
+/** The operator's provider credit is exhausted (design D6b). Same sentence as the `budget_exhausted` admission refusal hint, so
  *  a device sees one wording whether the budget ran out before admission or mid-run. */
 export const CREDIT_EXHAUSTED_REASON = 'Whim has used up its budget for making apps for now. Try again later.';
 /** A plan, draft or repair cut off at its token limit (cost-guardrails D3). Making the same thing
  *  again would very likely end the same way, so it asks for something smaller. */
 export const OUTPUT_LIMIT_REASON = 'This turned out too big to make in one go. Try asking for something simpler.';
+/** A turn the provider account's in-flight budget kept back for longer than it could wait: enough of
+ *  Whim is running already. The capacity refusal's own hint, which asks to try again shortly. */
+export const PROVIDER_BUSY_REASON = REFUSAL_HINTS.server_busy_capacity;
 /** A turn that failed upstream twice (#66, design D6). The `provider_unavailable` refusal hint
  *  itself, imported so a run's terminal and a refused request can never drift apart: no vendor or
  *  model name, and it says the failure is not the user's doing. */
@@ -283,9 +287,12 @@ function isResendFailure(err: unknown): boolean {
   return typeof err === 'object' && err !== null && resendFailures.has(err);
 }
 
-/** What a run that ends on a thrown error tells the user and records, a provider outage aside. */
-function thrownEnding(err: unknown): { reason: string; code: TerminalFailureCode } {
+/** What a run that ends on a thrown error tells the user and records. `cause` tells the device not to
+ *  advise rewording: it is set when the provider, not the request, stopped the run. */
+function thrownEnding(err: unknown): { reason: string; code: TerminalFailureCode; cause?: 'provider_unavailable' } {
   if (isCreditExhaustedError(err)) return { reason: CREDIT_EXHAUSTED_REASON, code: 'credit_exhausted' };
+  if (isInFlightBudgetError(err)) return { reason: PROVIDER_BUSY_REASON, code: 'provider_busy', cause: 'provider_unavailable' };
+  if (isResendFailure(err)) return { reason: PROVIDER_UNAVAILABLE_REASON, code: 'provider_unavailable', cause: 'provider_unavailable' };
   if (isOutputLimitError(err)) return { reason: OUTPUT_LIMIT_REASON, code: 'output_limit' };
   return { reason: GENERIC_INTERNAL_ERROR_REASON, code: 'internal_error' };
 }
@@ -785,15 +792,15 @@ export class GenerationMachine {
   }
 
   /** A stage or model call threw. Stops quietly when the run was already aborted or expired;
-   *  otherwise ends in one failure. A provider `402` gets its own reason and no repair, since a
-   *  repair spends more of a budget that is already gone (design D6b). An answer cut off at its token
+   *  otherwise ends in one failure. Exhausted provider credit gets its own reason and no repair, since
+   *  a repair spends more of a budget that is already gone (design D6b). A full in-flight budget is
+   *  not that: it leaves the credit cache alone and asks the user to try again shortly. An answer cut off at its token
    *  limit gets its own reason too, and its partial text goes no further. A model turn that is still
    *  failing upstream after its resend ends as `provider_unavailable`, with the structured `cause`
-   *  so a device does not advise rewording (#66, design D6/D11); no other ending sets `cause`. */
+   *  so a device does not advise rewording (#66, design D6/D11). */
   private async *endOnThrow(err: unknown, signal: AbortSignal, state: RunState): AsyncGenerator<GenerationEvent, void> {
     const creditExhausted = isCreditExhaustedError(err);
-    const providerUnavailable = !creditExhausted && isResendFailure(err);
-    const { reason, code } = thrownEnding(err);
+    const { reason, code, cause } = thrownEnding(err);
     // Authoritative even when an abort or the deadline got there first: the next admission must
     // re-query the credit rather than trust the cached value.
     if (creditExhausted) invalidateCreditCache();
@@ -806,21 +813,8 @@ export class GenerationMachine {
       },
       creditExhausted ? 'provider credit exhausted' : 'run failed',
     );
-    if (providerUnavailable) {
-      yield* this.emitCompletion(state, signal, {
-        terminal: {
-          type: 'failure',
-          reason: PROVIDER_UNAVAILABLE_REASON,
-          attempts: state.candidatesProduced,
-          diagnostics: state.diagnostics,
-          cause: 'provider_unavailable',
-        },
-        code: 'provider_unavailable',
-      });
-      return;
-    }
     yield* this.emitCompletion(state, signal, {
-      terminal: { type: 'failure', reason, attempts: state.candidatesProduced, diagnostics: state.diagnostics },
+      terminal: { type: 'failure', reason, attempts: state.candidatesProduced, diagnostics: state.diagnostics, ...(cause ? { cause } : {}) },
       code,
     });
   }
@@ -867,7 +861,8 @@ export class GenerationMachine {
    *  A plan, generate or repair turn that fails upstream (`isUpstreamModelFailure`: 5xx, 429,
    *  network or stream error) is sent once more with the same messages (beta-1 D10), and so is a plan
    *  cut off at its token limit: a plan runs to a few hundred tokens, so one that long lost its
-   *  way, where a cut-off draft or repair is more likely just too big. When the failed
+   *  way, where a cut-off draft or repair is more likely just too big. The second call has no price
+   *  cap, so a cap can't be why both failed. When the failed
    *  attempt had already streamed `token` events (never a plan turn), `restart` goes first, so the
    *  device voids them. Any other
    *  failure and a failure after the run was stopped are thrown to `endOnThrow` exactly as before; so is
@@ -884,7 +879,7 @@ export class GenerationMachine {
   ): AsyncGenerator<GenerationEvent, { text: string; aborted: boolean }> {
     const retries = label === 'plan' || label === 'generate' || label === 'repair' ? MODEL_TURN_RETRIES : 0;
     for (let resends = 0; ; resends++) {
-      const turn = yield* this.streamModelTurn(messages, roleSetting, label, signal, trace, state, emitTokens);
+      const turn = yield* this.streamModelTurn(messages, roleSetting, label, resends > 0, signal, trace, state, emitTokens);
       if (turn.ok) return { text: turn.text, aborted: turn.aborted };
       const resendable = isUpstreamModelFailure(turn.error) || (label === 'plan' && isOutputLimitError(turn.error));
       if (resends >= retries || signal?.aborted || !resendable) {
@@ -902,13 +897,14 @@ export class GenerationMachine {
     messages: ModelMessage[],
     roleSetting: RoleSetting,
     label: ModelCallLabel,
+    afterFailure: boolean,
     signal: AbortSignal | undefined,
     trace: RunTrace | undefined,
     state: RunState,
     emitTokens: boolean,
   ): AsyncGenerator<GenerationEvent, TurnAttempt> {
     const stream = this.deps.model.stream(
-      { model: roleSetting.model, messages, reasoning: roleSetting.reasoning, role: label, logger: state.modelLog },
+      { model: roleSetting.model, messages, reasoning: roleSetting.reasoning, role: label, afterFailure, logger: state.modelLog },
       signal,
     );
     const usageResult = settle(stream.usage);

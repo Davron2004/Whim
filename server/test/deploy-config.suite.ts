@@ -16,11 +16,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns } from 'node:child_process';
 import { APP_VERSION_HEADER, BUILD_HEADER, CONSENT_HEADER, PLATFORM_HEADER, PROTOCOL_HEADER, PROTOCOL_LEVEL } from '@whim/contract';
-import { check, eq, section } from './harness';
+import { caught, check, eq, section } from './harness';
 import { captureLogs } from './log-capture';
 import { runWebSiteTests } from './web-site.suite';
 import { runLoadTestTests } from './loadtest.suite';
-import { PROTOCOL_HEADERS, TIMED_OUT, creditsResponse, healthyCredits, machinePipeline, within } from './route-doubles';
+import { PROTOCOL_HEADERS, REFUSED, TIMED_OUT, creditsResponse, healthyCredits, machinePipeline, refusedResponse, within } from './route-doubles';
 import { ScriptedModelClient } from './scripted-model';
 import { readSseResponse } from './sse-reader';
 import { createApp } from '../src/app';
@@ -3504,6 +3504,14 @@ async function creditAlertSourceLines(): Promise<Record<string, unknown>[]> {
       throw new Error(`setup: the safety check's 402 answered ${checkRes === TIMED_OUT ? 'nothing' : checkRes.status}`);
     }
 
+    // Two calls straight to the client: a spent key limit (403) must reach the alert, and a full
+    // in-flight budget, which is a 402 too, must not.
+    for (const refusal of [REFUSED.spentKeyLimit, REFUSED.inFlight]) {
+      const { deltas, usage } = new OpenRouterClient(async () => refusedResponse(refusal)).stream({ model: 'vendor/x', messages: [{ role: 'user', content: 'hi' }] });
+      usage.catch(() => undefined);
+      await caught(async () => { await deltas[Symbol.asyncIterator]().next(); });
+    }
+
     const genRes = await post(genApp, '/v1/generate', { prompt: 'a tip splitter' });
     if (genRes === TIMED_OUT) throw new Error('setup: /v1/generate did not answer in time');
     const drained = await within(readSseResponse(genRes));
@@ -3702,9 +3710,9 @@ async function alertFilterTests(): Promise<void> {
   eq("the credit-exhausted alert has exactly one condition (a log-matching alert policy allows only one)", creditConditions.length, 1);
   const creditFilter = creditConditions[0]?.conditionMatchedLog?.filter ?? '';
   eq(
-    "its single condition matches both budget_exhausted refusals (below the floor, and a 402 on the safety check), any model call answered 402 and the mid-generation 402, and nothing else",
-    creditMatching(creditFilter).map((line) => (line.msg === 'request' ? line.error : line.msg)).sort((a, b) => String(a).localeCompare(String(b))),
-    ['budget_exhausted', 'budget_exhausted', 'model call', 'provider credit exhausted'],
+    "its single condition matches both budget_exhausted refusals (below the floor, and a 402 on the safety check), any model call that found the credit gone (402, or a spent key limit's 403) and the mid-generation 402, and nothing else, a full in-flight budget's 402 included",
+    creditMatching(creditFilter).map((line) => ({ request: line.error, 'model call': `model call ${String(line.status)}` })[String(line.msg)] ?? line.msg).sort((a, b) => String(a).localeCompare(String(b))),
+    ['budget_exhausted', 'budget_exhausted', 'model call 402', 'model call 403', 'provider credit exhausted'],
   );
   await creditLowAlertTests();
   const breakerLines = await providerBreakerAlertSourceLines();

@@ -31,6 +31,7 @@ import {
   EXPIRED_REASON,
   OUTPUT_LIMIT_REASON,
   CREDIT_EXHAUSTED_REASON,
+  PROVIDER_BUSY_REASON,
   type BuildOutcome,
   type BuildResult,
   type BuildStage,
@@ -44,10 +45,10 @@ import {
 } from '../src/generation/machine';
 import { defaultModelRoster, modelRosterFromEnv, openRouterModelClient, type ModelClient, type ModelDelta, type ModelRoster, type ModelStream } from '../src/generation/model';
 import type { PromptInputs } from '../src/generation/prompts/inputs';
-import { OpenRouterClient, OpenRouterCreditError, OpenRouterNetworkError, OpenRouterOutputLimitError, OpenRouterRateLimitError, type FetchFn } from '../src/openrouter';
+import { OpenRouterClient, OpenRouterCreditError, OpenRouterInFlightBudgetError, OpenRouterNetworkError, OpenRouterOutputLimitError, OpenRouterRateLimitError, type FetchFn } from '../src/openrouter';
 import { createModelSummariser, type SummariseResult, type Summariser } from '../src/generation/summarise';
 import { checkCredit, invalidateCreditCache, type CreditCheckOptions } from '../src/admission/credit';
-import { budgetExhaustedRefusal } from '../src/admission/refusals';
+import { budgetExhaustedRefusal, serverBusyRefusal } from '../src/admission/refusals';
 import { createRunStage } from '../src/generation/stages/run';
 import { createCheckStage } from '../src/generation/stages/check';
 import { fakeReport, sequencedRunCandidate, stubRunCandidate } from './run-stage-fixtures';
@@ -1993,6 +1994,27 @@ async function testCreditExhaustedMidGenerate(): Promise<void> {
   invalidateCreditCache();
 }
 
+/** The provider's temporary 402, once the call has waited as long as it may. */
+async function testInFlightBudgetIsNotExhaustedCredit(): Promise<void> {
+  section('machine — a full in-flight budget asks to try again shortly, and is not exhausted credit');
+  invalidateCreditCache();
+  const { options, lookups } = creditOptions([10, 10]);
+  await checkCredit(options);
+  const model = new ScriptedModelClient(ROSTER, [planTurn([VALID_PLAN_JSON]), { role: 'engineer', deltas: [], error: new OpenRouterInFlightBudgetError('full', 8000) }]);
+  const trace: RunTrace = { generationIds: [] };
+  const capture = captureLogs();
+  const events = await collect(new GenerationMachine(baseDeps({ model })).run(NEW_APP_REQUEST, undefined, trace)).finally(() => capture.stop());
+  assertCompletedEnvelope('in-flight budget', events);
+  const failure = lastFailure(events);
+  eq('in-flight budget: the person is asked to try again in a few minutes, not to reword', [failure?.reason, failure?.cause, trace.failureCode], [PROVIDER_BUSY_REASON, 'provider_unavailable', 'provider_busy']);
+  eq('in-flight budget: the reason is the capacity refusal\'s hint', PROVIDER_BUSY_REASON, serverBusyRefusal().body.hint);
+  eq('in-flight budget: the turn is not bought again', model.requests.length, 2);
+  eq('in-flight budget: nothing is logged as exhausted credit', withMessage(capture, 'provider credit exhausted').length, 0);
+  await checkCredit(options);
+  eq('in-flight budget: the cached credit reading still stands', lookups(), 1);
+  invalidateCreditCache();
+}
+
 async function testCreditExhaustedDuringRepair(): Promise<void> {
   section('machine — provider credit: a 402 on the repair call ends the run without another repair');
 
@@ -2620,6 +2642,7 @@ export async function runMachineTests(): Promise<void> {
   await testDeadlineAbortsTheSyntheticRun();
   await testClientAbortRightAfterTheDeadline();
   await testCreditExhaustedMidGenerate();
+  await testInFlightBudgetIsNotExhaustedCredit();
   await testCreditExhaustedDuringRepair();
   await testCreditExhaustedInvalidatesTheCreditCache();
   await testTheProviderClientsHttp402IsRecognised();
