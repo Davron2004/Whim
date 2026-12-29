@@ -18,7 +18,7 @@ import { ModelContentPolicy, cachedPolicy } from '../src/policy';
 import { CLASSIFIER_SYSTEM_MARKER } from '../src/policy/policy';
 import { InMemoryUsageStore } from '../src/usage-store';
 import { check, eq, section } from './harness';
-import { captureLogs } from './log-capture';
+import { captureLogs, withMessage } from './log-capture';
 import { PROTOCOL_HEADERS, REFUSED, answerResponse, creditsResponse, machinePipeline, refusedResponse } from './route-doubles';
 import { readSseResponse } from './sse-reader';
 
@@ -96,6 +96,20 @@ async function refusalOf(res: Response): Promise<[number, string | undefined, st
 const allow = (): Response => answerResponse('{"verdict":"allow"}');
 const reply = (): Response => answerResponse('{"questions":[],"rewrittenPrompt":"A habit tracker","plan":[{"label":"What it is","text":"A habit tracker"}]}');
 
+/** A low account refuses however much limit the key has: the configured floor reaches every route. */
+async function testBalanceFloorAtTheRoutes(): Promise<void> {
+  section('Cost guards: under $1 in the account every route refuses, with $40 left on the key');
+  for (const route of ROUTES) {
+    const low = rig(allow, { balanceUsd: 0.9 });
+    eq(`${route}: $0.90 in the account refuses as out of budget`, await refusalOf(await low.post(route)), [503, 'budget_exhausted', REFUSAL_HINTS.budget_exhausted]);
+    eq(`${route}: ... before any model call or daily unit`, [low.sent.length, await low.ledger()], [0, []]);
+  }
+  const alert = rig((call) => (call.kind === 'policy' ? allow() : reply()), { balanceUsd: 4 });
+  const capture = captureLogs();
+  const res = await alert.post('clarify').finally(() => capture.stop());
+  eq('$4 in the account admits, and logs the low-balance line at the configured $5', [res.status, withMessage(capture, 'account balance low').map((r) => r.alertBelowUsd)], [200, [5]]);
+}
+
 /** The temporary 402, on each call a person can be waiting for. */
 async function testInFlightBudgetAtTheRoutes(): Promise<void> {
   section('Cost guards: a full in-flight budget is waited out, or asks to try again shortly');
@@ -172,6 +186,7 @@ async function testBusyCheapProviders(): Promise<void> {
 }
 
 export async function runCostGuardsTests(): Promise<void> {
+  await testBalanceFloorAtTheRoutes();
   await testInFlightBudgetAtTheRoutes();
   await testSpentKeyLimitAtTheRoutes();
   await testBusyCheapProviders();
