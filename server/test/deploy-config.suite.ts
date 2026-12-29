@@ -20,7 +20,7 @@ import { check, eq, section } from './harness';
 import { captureLogs } from './log-capture';
 import { runWebSiteTests } from './web-site.suite';
 import { runLoadTestTests } from './loadtest.suite';
-import { PROTOCOL_HEADERS, TIMED_OUT, healthyCredits, machinePipeline, within } from './route-doubles';
+import { PROTOCOL_HEADERS, TIMED_OUT, creditsResponse, healthyCredits, machinePipeline, within } from './route-doubles';
 import { ScriptedModelClient } from './scripted-model';
 import { readSseResponse } from './sse-reader';
 import { createApp } from '../src/app';
@@ -31,12 +31,12 @@ import { createStubPipeline } from '../src/pipeline';
 import { InMemoryUsageStore } from '../src/usage-store';
 import { InMemoryWaitlistStore } from '../src/waitlist/store';
 import { TRAP_FIELD } from '../src/routes/beta-signup';
-import { invalidateCreditCache, type CreditTransport } from '../src/admission/credit';
+import { BALANCE_LOW_MESSAGE, BALANCE_UNREADABLE_MESSAGE, BALANCE_UNREADABLE_MS, checkCredit, invalidateCreditCache, type CreditTransport } from '../src/admission/credit';
 import { createProviderBreaker, PROVIDER_BREAKER_OPEN_MESSAGE } from '../src/admission/provider-breaker';
 import { modelFailureOf } from '../src/model-failure';
-import { OpenRouterNetworkError } from '../src/openrouter';
-import { cachedPolicy, PolicyUnavailableError, type ContentPolicy, type PolicyCheckResult } from '../src/policy';
-import { defaultModelRoster } from '../src/generation/model';
+import { OpenRouterClient, OpenRouterNetworkError } from '../src/openrouter';
+import { cachedPolicy, ModelContentPolicy, PolicyUnavailableError, type ContentPolicy, type PolicyCheckResult } from '../src/policy';
+import { defaultModelRoster, openRouterModelClient } from '../src/generation/model';
 import type { Clock } from '../src/generation/machine';
 import * as releaseConfig from '../../src/host/launcher/release-config';
 import { MANIFESTS, keepLimit, latestVersion } from '../../contract/src/disclosure-manifest';
@@ -2345,6 +2345,21 @@ function cloudRunStoreTests(): void {
   });
 }
 
+/** Every limit, credit amount and price cap an operator can raise for a launch day, each away from its
+ *  default. */
+const LAUNCH_DAY_VALUES = {
+  WHIM_LIMIT_GENERATIONS_PER_DEVICE_DAY: '20',
+  WHIM_LIMIT_GENERATIONS_PER_DAY: '1000',
+  WHIM_LIMIT_CLARIFY_PER_DEVICE_DAY: '61',
+  WHIM_LIMIT_REWRITE_PER_DEVICE_DAY: '62',
+  WHIM_LIMIT_UNARY_PER_DAY: '5000',
+  WHIM_MIN_CREDIT_USD: '0.25',
+  WHIM_MIN_BALANCE_USD: '2',
+  WHIM_LOW_BALANCE_ALERT_USD: '25',
+  WHIM_MAX_PRICE_SHORT: '0.2/0.6',
+  WHIM_MAX_PRICE_CODE: 'off',
+};
+
 function cloudRunDeploySmokeTests(): void {
   section('Deploy scripts: cloudrun/deploy.sh ends every mode with the Cloud Run smoke');
   const monitoringNone = NOTHING_PROVISIONED.filter(isMonitoringRule);
@@ -2356,7 +2371,7 @@ function cloudRunDeploySmokeTests(): void {
   const siteRollback = `gcloud --project anycognition-whim run deploy whim-site --region us-east4 --image ${PREVIOUS_SITE_IMAGE}`;
 
   withSandbox((sandbox) => {
-    writeOperatorFile(sandbox, { WHIM_ALERT_EMAIL: PROVISION_VALUES.WHIM_ALERT_EMAIL, WHIM_POLICY_ATTEMPT_TIMEOUT_MS: '6000', WHIM_LIMIT_POLICY_CHECKS_PER_DEVICE_DAY: '12', WHIM_LIMIT_POLICY_CHECKS_PER_DAY: '300', WHIM_PROVIDER_BREAKER_FAILURES: '0', WHIM_PROVIDER_BREAKER_WINDOW_MS: '90000', WHIM_PROVIDER_BREAKER_COOLDOWN_MS: '30000' });
+    writeOperatorFile(sandbox, { WHIM_ALERT_EMAIL: PROVISION_VALUES.WHIM_ALERT_EMAIL, WHIM_POLICY_ATTEMPT_TIMEOUT_MS: '6000', WHIM_LIMIT_POLICY_CHECKS_PER_DEVICE_DAY: '13', WHIM_LIMIT_POLICY_CHECKS_PER_DAY: '300', ...LAUNCH_DAY_VALUES, WHIM_PROVIDER_BREAKER_FAILURES: '0', WHIM_PROVIDER_BREAKER_WINDOW_MS: '90000', WHIM_PROVIDER_BREAKER_COOLDOWN_MS: '30000' });
     const head = headOf(sandbox);
     writeCloudRunRules(sandbox, head, { gcloudAfter: [...monitoringNone, ...serverImage] });
     const run = runScript(sandbox, 'cloudrun/deploy.sh', []);
@@ -2371,8 +2386,19 @@ function cloudRunDeploySmokeTests(): void {
     eq(
       "  ... and the operator's content-policy attempt timeout and policy-check limits forwarded, as the server reads them",
       [served.policyAttemptTimeoutMs, served.limitPolicyChecksPerDeviceDay, served.limitPolicyChecksPerDay],
-      [6000, 12, 300],
+      [6000, 13, 300],
     );
+    eq("  ... the operator's daily limits, credit amounts and price caps, so a launch day is a deploy and no code edit", {
+      generations: [served.limitGenerationsPerDeviceDay, served.limitGenerationsPerDay],
+      unary: [served.limitClarifyPerDeviceDay, served.limitRewritePerDeviceDay, served.limitUnaryPerDay],
+      credit: [served.minCreditUsd, served.minBalanceUsd, served.lowBalanceAlertUsd],
+      prices: [served.maxPriceShort, served.maxPriceCode],
+    }, {
+      generations: [20, 1000],
+      unary: [61, 62, 5000],
+      credit: [0.25, 2, 25],
+      prices: [{ prompt: 0.2, completion: 0.6 }, undefined],
+    });
     eq(
       "  ... and the operator's provider breaker settings, WHIM_PROVIDER_BREAKER_FAILURES=0 reaching Cloud Run as the breaker-off lever",
       [served.providerBreakerFailures, served.providerBreakerWindowMs, served.providerBreakerCooldownMs],
@@ -3463,6 +3489,19 @@ async function creditAlertSourceLines(): Promise<Record<string, unknown>[]> {
     const model = new ScriptedModelClient(roster, [{ role: 'plan', deltas: [], error: new FakeProviderCreditError('insufficient credit') }]);
     const clock: Clock = { now: () => Date.now() };
     const genApp = createApp({ pipeline: machinePipeline(model, clock, roster), usageStore: new InMemoryUsageStore(), config: loadServerConfig({}) });
+    // The provider answers every call 402: the safety check is the first to hear it (#321).
+    const emptyAccount = openRouterModelClient(new OpenRouterClient(async () => new Response('{"error":{"code":402,"message":"Insufficient credits"}}', { status: 402 })));
+    const checkApp = createApp({
+      pipeline: createStubPipeline(0),
+      usageStore: new InMemoryUsageStore(),
+      config: loadServerConfig({}),
+      policy: cachedPolicy(new ModelContentPolicy({ modelClient: emptyAccount, rewriteModelId: roster.rewrite.model, categories: 'test category', timeoutMs: 5000 })),
+    });
+    const checkRes = await post(checkApp, '/v1/generate', { prompt: 'a tip splitter' });
+    if (checkRes === TIMED_OUT || checkRes.status !== 503) {
+      throw new Error(`setup: the safety check's 402 answered ${checkRes === TIMED_OUT ? 'nothing' : checkRes.status}`);
+    }
+
     const genRes = await post(genApp, '/v1/generate', { prompt: 'a tip splitter' });
     if (genRes === TIMED_OUT) throw new Error('setup: /v1/generate did not answer in time');
     const drained = await within(readSseResponse(genRes));
@@ -3614,7 +3653,7 @@ function filterTargetProblems({ where, filter, kind }: MonitoringFilter): string
 function monitoringTargetTests(files: ReadonlyMap<string, string>): void {
   section("Deploy artifacts: the alerts watch the Cloud Run service's logs (#138)");
   const monitoring = [...files.keys()].filter((rel) => rel.startsWith('deploy/monitoring/'));
-  check('deploy/monitoring holds the log metric and the log-matching policies', ['metric-whim-terminal-failures.json', 'policy-report.json', 'policy-device-error.json', 'policy-credit-exhausted.json', 'policy-provider-breaker-open.json', 'policy-terminal-failures.json'].every((name) => monitoring.includes(`deploy/monitoring/${name}`)), monitoring.join(', '));
+  check('deploy/monitoring holds the log metric and the log-matching policies', ['metric-whim-terminal-failures.json', 'policy-report.json', 'policy-device-error.json', 'policy-credit-exhausted.json', 'policy-credit-low.json', 'policy-provider-breaker-open.json', 'policy-terminal-failures.json'].every((name) => monitoring.includes(`deploy/monitoring/${name}`)), monitoring.join(', '));
   checkClean('no monitoring file mentions log_id("docker") or gce_instance, and every log filter watches the Cloud Run service', monitoringTargetProblems(files));
   const deviceError = files.get('deploy/monitoring/policy-device-error.json') ?? '';
   const escapedSelector = CLOUD_RUN_SERVER_SELECTOR.replaceAll('"', '\\"');
@@ -3661,10 +3700,11 @@ async function alertFilterTests(): Promise<void> {
   eq("the credit-exhausted alert has exactly one condition (a log-matching alert policy allows only one)", creditConditions.length, 1);
   const creditFilter = creditConditions[0]?.conditionMatchedLog?.filter ?? '';
   eq(
-    "its single condition matches the budget_exhausted refusal and the mid-generation provider 402, and nothing else",
-    creditMatching(creditFilter).map((line) => (line.msg === 'provider credit exhausted' ? line.msg : line.error)).sort((a, b) => String(a).localeCompare(String(b))),
-    ['budget_exhausted', 'provider credit exhausted'].sort((a, b) => a.localeCompare(b)),
+    "its single condition matches both budget_exhausted refusals (below the floor, and a 402 on the safety check), any model call answered 402 and the mid-generation 402, and nothing else",
+    creditMatching(creditFilter).map((line) => (line.msg === 'request' ? line.error : line.msg)).sort((a, b) => String(a).localeCompare(String(b))),
+    ['budget_exhausted', 'budget_exhausted', 'model call', 'provider credit exhausted'],
   );
+  await creditLowAlertTests();
   const breakerLines = await providerBreakerAlertSourceLines();
   const breakerMatching = (filter: string): Array<Record<string, unknown>> => breakerLines.filter((line) => filterMatches(filter, line));
   const breakerConditions = policyFile('policy-provider-breaker-open.json').conditions;
@@ -3693,6 +3733,39 @@ async function alertFilterTests(): Promise<void> {
     creditMatching(weakerFilter).some((line) => line.error === 'policy_unavailable'),
     JSON.stringify(creditMatching(weakerFilter).map((line) => line.error)),
   );
+}
+
+/** The "credit running low" alert against the lines the real credit check writes: a low balance, then
+ *  one unreadable for its whole limit. */
+async function creditLowAlertTests(): Promise<void> {
+  const capture = captureLogs();
+  let now = 0;
+  let credits: CreditTransport['lookupCredits'] = async () => creditsResponse(3);
+  const transport: CreditTransport = {
+    lookupKey: async () => ({ status: 200, bodyText: JSON.stringify({ data: { limit_remaining: null } }) }),
+    lookupCredits: () => credits(),
+  };
+  const checkOnce = (): Promise<unknown> => checkCredit({ transport, clock: () => now, ttlMs: 1, floorUsd: 0.5, balanceFloorUsd: 1, balanceAlertUsd: 5 });
+  try {
+    invalidateCreditCache();
+    await checkOnce();
+    credits = healthyCredits;
+    now += 1;
+    await checkOnce();
+    credits = () => Promise.reject(new Error('timeout'));
+    now += 1;
+    await checkOnce();
+    now += BALANCE_UNREADABLE_MS;
+    await checkOnce();
+  } finally {
+    capture.stop();
+    invalidateCreditCache();
+  }
+  const policy = policyFile('policy-credit-low.json');
+  const filter = policy.conditions[0]?.conditionMatchedLog?.filter ?? '';
+  eq('the credit-low alert matches the low balance and the unreadable one, and no healthy or first-failure check', capture.records.filter((line) => filterMatches(filter, line)).map((line) => line.msg), [BALANCE_LOW_MESSAGE, BALANCE_UNREADABLE_MESSAGE]);
+  eq('  ... at most one email a day', policy.alertStrategy?.notificationRateLimit?.period, '86400s');
+  check('  ... and docs/deploy.md names it', readRepoFile('docs/deploy.md').includes(policy.displayName));
 }
 
 function provisionMonitoringTests(): void {

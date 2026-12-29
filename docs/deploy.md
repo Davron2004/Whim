@@ -385,11 +385,13 @@ The OWNER creates the production key in OpenRouter with a provider-side credit l
 as a new version of Secret Manager secret `whim-openrouter-api-key`. No script here creates, rotates
 or reads that key into OpenRouter — `provision.sh` only creates the secret container, empty.
 
-**Recommended starting limit: $50** (design.md D6). The global daily generation ceiling, not this
-limit, is what shapes day-to-day spend; the limit is a coarse backstop against the ceiling being
-misconfigured or bypassed. $50 covers roughly two worst-case days, enough to catch a bad deploy
-before it costs real money. Raise it in the OpenRouter dashboard once `whim-admin usage` (below)
-shows real cost per generation instead of the placeholder table in D6 — a week-1 recalibration.
+The key's limit is the backstop behind the server's own daily limits ("Daily limits and a launch
+day" below), so set it a little above what they allow in a day and have it **reset daily**: a limit
+that never resets only bounds the total. The server reads what is left of it and refuses new work
+under `WHIM_MIN_CREDIT_USD`. It also reads the account's balance with the same key
+(`GET /api/v1/credits`), because a key can have limit left on an account that is empty: under
+`WHIM_MIN_BALANCE_USD` it refuses new work, and under `WHIM_LOW_BALANCE_ALERT_USD` it emails you.
+Keep OpenRouter's auto top-up off, or the balance bounds nothing.
 
 Before the secret has an enabled version, `deploy/deploy.sh` (without `--site-only`) exits non-zero
 naming the secret and this section, and builds, uploads or restarts nothing.
@@ -406,6 +408,7 @@ naming the secret and this section, and builds, uploads or restarts nothing.
 | `WHIM_CLARIFY_REASONING`, `WHIM_REWRITE_REASONING`, `WHIM_SUMMARY_REASONING`, `WHIM_PLAN_REASONING`, `WHIM_ENGINEER_REASONING`, `WHIM_REPAIR_REASONING` | no | per-role reasoning setting: `off`, `on`, `low`, `medium`, `high` or `default` |
 | `WHIM_PROVIDER_SORT` | no | OpenRouter provider order: `price`, `throughput` or `latency` |
 | `WHIM_PROVIDER_QUANTIZATIONS` | no | the quantizations OpenRouter may route to, comma-separated from `int4`, `int8`, `fp4`, `fp6`, `fp8`, `fp16`, `bf16`, `fp32`, `unknown`; unset sends no preference. Set it only after a flowbench comparison |
+| `WHIM_MAX_PRICE_SHORT`, `WHIM_MAX_PRICE_CODE` | no | the most a provider may charge, as `<input>/<output>` in USD per million tokens, for the short calls (unset is `0.10/0.30`) and for writing and repairing code (unset is `0.30/1.00`); `off` sends no cap. See "Price caps" |
 | `WHIM_QUEUE_MAX` | no | how many generations may wait in line for a slot; unset is `50`. `0` turns the line off: a generation that finds every slot busy is refused `server_busy` at once, as before the line (see "Rolling back and rotating the key") |
 | `WHIM_QUEUE_MAX_WAIT_MS` | no | how long a generation may wait in line before its stream ends in a `failure` saying Whim is busy; unset is `180000` |
 | `WHIM_PROVIDER_BREAKER_FAILURES` | no | consecutive upstream model failures (a 5xx, a rate limit, a network error or a timeout) that open the provider breaker; unset is `4`. `0` turns the breaker off, the lever if it ever opens wrongly (see Operating → Alerts) |
@@ -414,7 +417,8 @@ naming the secret and this section, and builds, uploads or restarts nothing.
 | `WHIM_USAGE_IDLE_DAYS` | no | days a phone ID's lifetime usage totals are kept after its last request; unset is `365`, and the server refuses a value above the usage-records maximum the disclosure manifest publishes |
 | `WHIM_BETA_LIMIT_PER_CLIENT_HOUR`, `WHIM_BETA_LIMIT_PER_DAY` | no | the `/beta` signup limits: signups one client address may make per hour (unset is `10`) and signups the whole list takes per day (unset is `2000`). See Operating → Beta waitlist |
 | `WHIM_POLICY_ATTEMPT_TIMEOUT_MS` | no | the bound on one content-policy classifier call; unset is `4500`, allowed `500` up to `WHIM_POLICY_TIMEOUT_MS` (`10000`, the whole check's unchanged deadline). A call that ends without a verdict (its own timeout, a provider error, unreadable output) gets one more attempt when at least 1 s of the deadline is left; a verdict or an auth error is never retried, and no verdict still fails closed (`503 policy_unavailable`). The `content policy check` log line carries `attempts` |
-| `WHIM_LIMIT_POLICY_CHECKS_PER_DEVICE_DAY`, `WHIM_LIMIT_POLICY_CHECKS_PER_DAY` | no | classifier checks for generations that wait in line, per device (unset is `30`) and for everyone (unset is `800`) per UTC day; past either, `429 daily_limit` before any classifier call. See Operating → Tuning limits |
+| `WHIM_LIMIT_GENERATIONS_PER_DEVICE_DAY`, `WHIM_LIMIT_GENERATIONS_PER_DAY`, `WHIM_LIMIT_CLARIFY_PER_DEVICE_DAY`, `WHIM_LIMIT_REWRITE_PER_DEVICE_DAY`, `WHIM_LIMIT_UNARY_PER_DAY`, `WHIM_LIMIT_POLICY_CHECKS_PER_DEVICE_DAY`, `WHIM_LIMIT_POLICY_CHECKS_PER_DAY` | no | the daily limits; defaults and how to raise them in "Daily limits and a launch day" |
+| `WHIM_MIN_CREDIT_USD`, `WHIM_MIN_BALANCE_USD`, `WHIM_LOW_BALANCE_ALERT_USD` | no | what the OpenRouter key's own limit (unset is `0.5`) and the account (unset is `1`) may fall to before new work is refused as out of budget, and the account balance that sends the "credit running low" email (unset is `5`) |
 | `WHIM_WAITLIST_FINGERPRINT_SECRET` | no | the Secret Manager secret `deploy/cloudrun/deploy.sh` mounts as `WHIM_WAITLIST_FINGERPRINT_KEY`; unset is `whim-waitlist-fingerprint-key` (Cloud Run → Firestore stores) |
 | `WHIM_APP_STORE_URL`, `WHIM_PLAY_STORE_URL` | no | the app-link fallback page's store-links block, dropped when both are unset |
 | `WHIM_ALERT_EMAIL` | for `provision.sh` and a plain `deploy/cloudrun/deploy.sh` | where every alert and the budget email go (Operating → Alerts) |
@@ -457,6 +461,41 @@ asks OpenRouter to route by it. Unset (default) sends no provider preference.
 listed quantizations (`provider.quantizations`). Entries are trimmed and empty ones dropped; a name
 outside the list above fails server boot, naming the variable. Unset or empty leaves the `provider`
 object exactly as it was without it.
+
+### Price caps
+
+OpenRouter counts dearer "priority" endpoints as ordinary providers of an open model, and
+`WHIM_PROVIDER_SORT=throughput` prefers them, so without a cap the same model costs anything from
+$0.10 to $3.65 per million output tokens. Two caps go out as `provider.max_price`:
+
+- `WHIM_MAX_PRICE_SHORT` (`0.10/0.30`) for the safety check, clarify, rewrite, internal plan,
+  summary and breaker probe. They are short, so a slower provider costs a fraction of a second.
+- `WHIM_MAX_PRICE_CODE` (`0.30/1.00`) for the draft and repairs. It leaves the fast endpoints up to
+  $1.00 and drops the $2.30 to $3.65 ones. A lower cap would save more, but a draft is ~20,000
+  tokens long and the cheap providers take about 100 s over it instead of about 27 s.
+
+**A cap never fails a request.** When no provider fits (OpenRouter answers `404`, or `503`), the
+server sends the call once more without the cap and with `sort: price`, so it goes to the cheapest
+provider there is, and logs `price cap dropped` (`role`, `model`, `priceClass`, `status`). Nothing
+emails about it. To see whether it happens:
+
+```sh
+gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="whim-server" AND jsonPayload.msg="price cap dropped"' --limit 20 --freshness 7d
+```
+
+A steady trickle means prices moved or a model changed: the caps were set for
+`deepseek/deepseek-v4.1-flash-1214`, so look at its providers' prices again and reset both when you
+change a model.
+
+### Output limits
+
+Every model call states a `max_tokens` (`CALL_LIMITS` in `server/src/generation/model.ts`, thinking
+included): draft 64,000, repair 24,000, internal plan 8,000, rewrite 2,000, clarify 1,000, summary
+400, safety check 48. An answer that runs into it is a failed call (`errorKind: "output_limit"` on
+its `model call` line), never a short answer: a draft or repair ends the run with "This turned out
+too big to make in one go. Try asking for something simpler." and the ledger code `output_limit`;
+a plan and a rewrite are asked for once more first; a summary is left out. The repair limit assumes
+`WHIM_REPAIR_REASONING=off`: raise it before you turn thinking on for repairs.
 
 ## First deploy
 
@@ -581,7 +620,8 @@ string the deploy scripts use, from `deploy/lib.sh`).
   | Whim: API down | `https://<WHIM_API_HOST>/health` (checked every 5 min from 3 regions) failed its last two checks in at least two regions | while it lasts | `deploy/cloudrun/smoke.sh --no-live` from a laptop: it names the failing layer |
   | Whim: new report | a user sent a report; the email names its id and reason only | at most 1 per 5 min | `node server/admin.mjs reports show <id>` (then `reports list` for any the rate limit folded in) |
   | Whim: generation failures | more than 5 `terminal failure` lines in an hour (log metric `whim-terminal-failures`) | while it lasts | `node server/admin.mjs usage --days 1` for counts by reason, then the "Terminal failures" query above. A provider outage ends runs as `provider_unavailable` terminals, so it can fire this alert too, next to "AI provider unavailable" |
-  | Whim: credit exhausted | a `budget_exhausted` refusal (`jsonPayload.msg="request" jsonPayload.error="budget_exhausted"`), or a mid-generation provider `402` (`jsonPayload.scope="run" jsonPayload.msg="provider credit exhausted"`) | at most 1 per hour | check the OpenRouter credit balance at https://openrouter.ai/credits and top it up |
+  | Whim: credit exhausted | a `budget_exhausted` refusal (`jsonPayload.msg="request" jsonPayload.error="budget_exhausted"`), or a provider `402` on any model call (`jsonPayload.msg="model call" jsonPayload.errorKind="credit"`, and `jsonPayload.scope="run" jsonPayload.msg="provider credit exhausted"` mid-generation) | at most 1 per hour | check the account at https://openrouter.ai/settings/credits and the production key's own limit, then top up or raise it |
+  | Whim: credit running low | the OpenRouter account is under `WHIM_LOW_BALANCE_ALERT_USD` (`jsonPayload.scope="credit" jsonPayload.msg="account balance low"`), or its balance could not be read for 15 minutes (`jsonPayload.msg="account balance unreadable"`) | at most 1 per day | low: top up at https://openrouter.ai/settings/credits. Unreadable: read `lookupFailed` on the line; `http_status` with a new key usually means the key can't read `/api/v1/credits` |
   | Whim: AI provider unavailable | the provider breaker opened: `jsonPayload.msg="provider breaker open"`, after 4 consecutive upstream model failures (a 5xx, a rate limit, a network error or a timeout) within 3 minutes | at most 1 per hour | read `errorKind` and `status` on that line, check https://status.openrouter.ai; the first admission after the cooldown probes the provider: a completed probe closes the breaker itself, a probe that fails upstream re-opens it and logs the line again (`reopened: true`), and a probe that fails with a `401`, `402` or `400` closes it so the credit check can answer. Only engineer-model calls count (plan or repair under a `WHIM_PLAN_MODEL`/`WHIM_REPAIR_MODEL` override do not); a refusal by the open breaker has `jsonPayload.refusedBy="breaker"` on its `request` line, a mid-call `provider_unavailable` does not |
   | Whim: device error | a phone sent a diagnostic at `ERROR` or above | at most 1 per hour | the "Device errors" query above, plus `severity>=ERROR` |
   | Whim: purge job failed | the Cloud Run Job `whim-purge` logged at `ERROR` or above | at most 1 per hour | `gcloud run jobs executions list --job whim-purge --region us-east4 --limit 5` (section "Firestore stores") |
@@ -594,6 +634,12 @@ string the deploy scripts use, from `deploy/lib.sh`).
   off), `WHIM_PROVIDER_BREAKER_WINDOW_MS` (`180000`, how close together the failures must fall) and
   `WHIM_PROVIDER_BREAKER_COOLDOWN_MS` (`60000`, how long it refuses before the next admission
   probes the provider). The breaker's state is in memory, so a restart closes it.
+
+  The credit readings behind the two credit alerts are cached for a minute (`WHIM_CREDIT_CACHE_TTL_MS`)
+  and dropped at once on any `402`. **A reading that fails admits the request**, so OpenRouter's
+  account endpoints going down doesn't take Whim down: the request logs `operator credit lookup failed open`,
+  the next one tries again, and until it works the other reading, the daily limits and OpenRouter's
+  own `402` are what bound spending.
 
   "While it lasts" means one email when the condition starts and one when it clears. The budget
   (created by `provision.sh`) also emails the billing account's admins.
@@ -723,21 +769,40 @@ string the deploy scripts use, from `deploy/lib.sh`).
      FAILED <prefix>: <reason>` line each): stop there. The apply never rewrites a migrated row, so
      a rerun after the fix is safe. No data rollback is needed: every write keeps the old `updatesOptOut` field as
      `!updatesOptIn`, so the previous revision exports only consented rows as updates OK.
-- **Tuning limits** — apart from the two beta signup limits above and the two policy-check limits
-  below, a capacity profile (below) is the only deploy-time lever, and it never carries a limit (no key
-  containing `_LIMIT_`, so not the beta signup limits either), a retention period or `NODE_ENV` by
-  construction. Changing a daily/global limit (design.md D6's table) means editing its default in
-  `server/src/config.ts` and deploying that commit — a code change, not a runtime flag, so it goes through the same review as anything else.
-  Two global daily ceilings, not the per-device limits, are what actually bound a day's spend — a
-  client can mint a fresh device id per request: `WHIM_LIMIT_GENERATIONS_PER_DAY` (400) for
-  `/v1/generate`, and `WHIM_LIMIT_UNARY_PER_DAY` (2000) for `/v1/clarify` and `/v1/rewrite`
-  together — one ceiling counted across both, not one each. Past either, that route answers
-  `429 server_busy` with `Retry-After` set to the next UTC midnight. The anonymous stream probe has
-  its own tiny pool, `WHIM_LIMIT_PROBE_CONCURRENCY` (2), so probe traffic can never crowd the paid
-  routes; like the other limits it is a default in `server/src/config.ts`, not a profile setting.
+- **Daily limits and a launch day** — every daily limit is an operator value, so changing one is a
+  config deploy and no code edit. Unset keeps the default:
+
+  | Per UTC day | Per phone | Everyone together |
+  | --- | --- | --- |
+  | builds and changes (`/v1/generate`) | `WHIM_LIMIT_GENERATIONS_PER_DEVICE_DAY`, 10 | `WHIM_LIMIT_GENERATIONS_PER_DAY`, 100 |
+  | clarify | `WHIM_LIMIT_CLARIFY_PER_DEVICE_DAY`, 30 | `WHIM_LIMIT_UNARY_PER_DAY`, 500, shared with rewrite |
+  | rewrite | `WHIM_LIMIT_REWRITE_PER_DEVICE_DAY`, 30 | the same 500 |
+  | safety checks for builds in line | `WHIM_LIMIT_POLICY_CHECKS_PER_DEVICE_DAY`, 12 | `WHIM_LIMIT_POLICY_CHECKS_PER_DAY`, 150 |
+
+  The "everyone" column is what bounds a day's spend. Past it a route answers `429 server_busy` with
+  `Retry-After` set to the next UTC midnight. A new app cost about $0.024 on average before the price caps (measured
+  2026-12-22), so 100 builds are about $2.50 a day.
+
+  For a launch day, add these to `~/.config/whim/deploy.env` (1,000 builds, about $25):
+
+  ```sh
+  WHIM_LIMIT_GENERATIONS_PER_DAY=1000
+  WHIM_LIMIT_UNARY_PER_DAY=5000
+  WHIM_LIMIT_POLICY_CHECKS_PER_DAY=1500
+  ```
+
+  Then raise the production key's own limit and the account balance to cover it (section "OpenRouter
+  key"), and run `deploy/cloudrun/deploy.sh --tag <the commit /health reports>`: it restarts the
+  server on the same image with the new values, dropping the builds in flight. Take the lines out
+  and run it again afterwards.
+
+  A capacity profile (below) never carries a limit (no key containing `_LIMIT_`), a retention period
+  or `NODE_ENV` by construction. The anonymous stream probe has its own tiny pool,
+  `WHIM_LIMIT_PROBE_CONCURRENCY` (2), so probe traffic can never crowd the paid routes; it is a
+  default in `server/src/config.ts`, not an operator value.
   A generation that finds every slot busy is checked by the content policy before it takes a place
   in line. That check first admits a `policy-check` ledger row (id `<request id>:policy-check`)
-  against `WHIM_LIMIT_POLICY_CHECKS_PER_DEVICE_DAY` (30) and `WHIM_LIMIT_POLICY_CHECKS_PER_DAY` (800),
+  against `WHIM_LIMIT_POLICY_CHECKS_PER_DEVICE_DAY` and `WHIM_LIMIT_POLICY_CHECKS_PER_DAY`,
   so leaving and rejoining the line can't call the classifier without bound (#120). The row carries
   the check's tokens and cost and is never refunded. A refusal in line also settles a `generate`
   row `refused` / `content_policy` with cost 0 and spends its unit, as on a free slot; `usage`
