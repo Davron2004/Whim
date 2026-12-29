@@ -49,7 +49,7 @@ When the credit lookup itself fails — a transport error, a non-2xx response, o
 - **THEN** the request is admitted, a warning is logged, and no `budget_exhausted` refusal occurs for that request
 
 ### Requirement: Admission limits are environment-configurable with public-beta defaults
-Every admission limit SHALL be read once at startup from the environment through one typed configuration module, SHALL default to the public-beta value below when unset, and SHALL fail startup with an error naming the variable when set to anything other than a positive integer, except `WHIM_MIN_CREDIT_USD`, `WHIM_MIN_BALANCE_USD` and `WHIM_LOW_BALANCE_ALERT_USD`, which SHALL be non-negative decimal USD amounts, and `WHIM_PROVIDER_BREAKER_FAILURES`, which SHALL be a non-negative integer where `0` disables the provider breaker.
+Every admission limit SHALL be read once at startup from the environment through one typed configuration module, SHALL default to the public-beta value below when unset, and SHALL fail startup with an error naming the variable when set to anything other than a positive integer, except `WHIM_MIN_CREDIT_USD`, `WHIM_MIN_BALANCE_USD` and `WHIM_LOW_BALANCE_ALERT_USD`, which SHALL be non-negative decimal USD amounts (a blank value is not one, so it can't turn a guard off), and `WHIM_PROVIDER_BREAKER_FAILURES`, which SHALL be a non-negative integer where `0` disables the provider breaker.
 
 | Variable | Default |
 |---|---|
@@ -90,6 +90,10 @@ The time source used for UTC-day arithmetic SHALL be injectable, so tests can cr
 #### Scenario: A bad value fails startup by name
 - **WHEN** `WHIM_LIMIT_GENERATIONS_PER_DAY` is set to `lots`
 - **THEN** configuration loading throws an error naming `WHIM_LIMIT_GENERATIONS_PER_DAY`, and no server starts
+
+#### Scenario: A blank credit amount fails startup
+- **WHEN** `WHIM_MIN_BALANCE_USD` is set to a space
+- **THEN** configuration loading throws an error naming `WHIM_MIN_BALANCE_USD`, instead of loading a floor of 0
 
 #### Scenario: Zero disables the breaker, a negative count fails
 - **WHEN** `WHIM_PROVIDER_BREAKER_FAILURES` is `0`, and separately `-1`

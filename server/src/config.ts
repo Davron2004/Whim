@@ -232,7 +232,7 @@ function readNonNegativeDecimal(env: NodeJS.ProcessEnv, name: string, fallback: 
   const raw = env[name];
   if (raw === undefined) return fallback;
   const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) {
+  if (raw.trim() === '' || !Number.isFinite(n) || n < 0) {
     throw new ServerConfigError(name, `${name} must be a non-negative decimal USD amount, got ${JSON.stringify(raw)}.`);
   }
   return n;

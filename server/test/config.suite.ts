@@ -121,8 +121,9 @@ function runMoneyAmountTests(): void {
   ] as const) {
     eq(`${key} accepts a non-negative decimal, not just an integer`, loadServerConfig(baseEnv({ [key]: '0.25' }))[field], 0.25);
     eq(`${key} accepts zero`, loadServerConfig(baseEnv({ [key]: '0' }))[field], 0);
-    for (const raw of ['not-a-number', '-1']) {
-      check(`${key}=${raw} fails startup naming the variable`, throwsNaming(() => loadServerConfig(baseEnv({ [key]: raw })), key));
+    // A blank would load as 0 and turn the guard off without a word.
+    for (const raw of ['not-a-number', '-1', '', ' ', '\t']) {
+      check(`${key}=${JSON.stringify(raw)} fails startup naming the variable`, throwsNaming(() => loadServerConfig(baseEnv({ [key]: raw })), key));
     }
   }
 }
