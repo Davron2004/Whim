@@ -3,12 +3,13 @@
  * lines; `prompt-flow` "The Making page shows honest progress without internals").
  *
  * The 128 pt ember with its ambient light behind the header, following this run's stream; "Making
- * <name>" (or "Changing <name>"); the person's words; one line (the place in line, the stall, or the
- * time line); the four steps with the elapsed time on the current one and, after a repair, the
- * "Fixing a problem" row the marker moves down to; and Stop, until delivery starts. Nothing here shows a token's text, a
- * diagnostic, the transport or an output counter: the page reads only the run's own page state and
- * signals, through `making-progress.ts`. Leaving is the sheet's close (and Android back, which the
- * sheet delivers as its close); neither stops the run, so the page registers nothing with the sheet.
+ * <name>" ("Making your app" while it has no real name) or "Changing <name>"; the person's words;
+ * one line (the place in line, the stall, or the time line); the four steps with the elapsed time on
+ * the current one and, after a repair, the "Fixing a problem" row the marker moves down to; and Stop,
+ * until delivery starts. Nothing here shows a token's text, a diagnostic, the transport or an output
+ * counter: the page reads only the run's own page state and signals, through `making-progress.ts`.
+ * Leaving is the sheet's close (and Android back, which the sheet delivers as its close); neither
+ * stops the run, so the page registers nothing with the sheet.
  *
  * M9 (system.md §4.4): reached from Make it, the ember travels from the button to this page's 128
  * on `morph` (`TravelLayer`) as the plan fades out under the page, and everything here but the ember
@@ -44,8 +45,8 @@ const STEP_MARK = { ring: 20, dot: 8, border: 1.5 } as const;
 const AMBIENT = { overhang: 60, height: 340, lift: 110 } as const;
 
 export interface MakingPageProps {
-  /** What is being made: the attempt's name, or the app being changed. */
-  name: string;
+  /** The app's real name; null while it has none (a new app is named when it is delivered). */
+  name: string | null;
   changing: boolean;
   /** The person's words, quoted under the headline. */
   words: string;

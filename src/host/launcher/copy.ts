@@ -1054,9 +1054,10 @@ export function quotedWords(text: string): string {
   return `“${text.trim().replace(/\s+/g, ' ')}”`;
 }
 
-/** The Making page's headline: "Making Pour timer", or "Changing Water Counter". */
-export function makingTitle(name: string, changing: boolean): string {
-  return changing ? `Changing ${name}` : `Making ${name}`;
+/** The Making page's headline: "Making Pour timer", or "Changing Water Counter". `name` is null
+ *  while the app has no real name: "Making your app". */
+export function makingTitle(name: string | null, changing: boolean): string {
+  return `${changing ? 'Changing' : 'Making'} ${name ?? 'your app'}`;
 }
 
 /** The row a `repair` adds under the check: "Fixing a problem · try 2 of 3". */

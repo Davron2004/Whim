@@ -79,7 +79,6 @@ import MakingPage from './MakingPage';
 import ReadyPage from './ReadyPage';
 import FailurePage, { announceFailure, type FailureAnnouncement } from './FailurePage';
 import { failureCauseOf, failureKindOf } from './failure-kind';
-import { attemptName } from './grid-composition';
 import ConsentScreen from './ConsentScreen';
 import AgeScreen from './AgeScreen';
 import AppLinkMissingScreen from './AppLinkMissingScreen';
@@ -129,7 +128,6 @@ import {
   withProblem,
   withQuestions,
   withStreamEvent,
-  workingTitleFromPrompt,
 } from './prompt-flow';
 import type { DescribeScreen, FlowLimit, FlowNotice, FlowQuestion, FlowScreen, MakingScreen, PlanProblem, PlanScreen, RunSignals } from './prompt-flow';
 import { fallbackNotice, terminalFallbackOf } from './wire-fallback';
@@ -3698,7 +3696,7 @@ function LauncherShell({
     if (from.kind === 'making') {
       return (
         <MakingPage
-          name={from.editing?.name ?? attemptName({ prompt: from.text, workingTitle: workingTitleFromPrompt(from.text) })}
+          name={from.editing?.name ?? null}
           changing={from.editing != null}
           words={from.text}
           stage={from.stage}

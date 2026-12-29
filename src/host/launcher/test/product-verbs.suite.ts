@@ -81,7 +81,7 @@ function composedLines(): Readonly<Record<string, readonly string[]>> {
     tileOlderLine: [tileOlderLine(2)],
     serverProbeLabel: (['verified', 'unverified', 'unreachable'] as const).map(serverProbeLabel),
     addedFieldsLine: [addedFieldsLine(['notes (text)'])],
-    makingTitle: [makingTitle('Water Counter', true), makingTitle('Water Counter', false)],
+    makingTitle: [makingTitle('Water Counter', true), makingTitle('Water Counter', false), makingTitle(null, false)],
     makingRepairLine: [makingRepairLine(2, 3)],
     makingQueueLine: [makingQueueLine(3)],
     makingStallLine: [makingStallLine(40)],
