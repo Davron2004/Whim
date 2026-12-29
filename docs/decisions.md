@@ -2038,8 +2038,9 @@ $0.0235 on average (12 real runs, 2026-12-22), about 90% of it in the one code-w
 - **Two price caps.** `0.10/0.30` USD per million tokens in and out for the short calls, `0.30/1.00` for code and repairs. Throughput
   routing (#69) had been buying the same model for up to $3.65. Under the caps, with `data_collection: 'deny'`, five short calls took
   0.3 to 1.1 s and a safety check cost $0.00002 instead of $0.0002; two drafts ran on Modal's fast endpoint at 550 to 650 tokens a second
-  and passed the static checks (2026-12-28). When no provider under the cap answers, whatever the reason,
-  the call is sent again uncapped and cheapest first, and the breaker's probe has no cap, so a cap never fails a request or opens the breaker.
+  and passed the static checks (2026-12-28). When the providers under the cap refuse or fail before any text
+  arrives, the call is sent again uncapped and cheapest first, and the breaker's probe has no cap, so a cap never opens the breaker. One gap is
+  left open: a capped provider that goes silent until the time limit still fails that request.
   ***The low cap on code rejected for now:*** it would save about 60%, but a draft would take about 100 s instead of 27 s.
 - **No repair after an unchanged file.** One benchmark build bought three repairs of the same length to within a token, almost certainly the same file. The rule for test-budget overruns (#176) is unchanged.
 - **The pages service runs at most one instance.**

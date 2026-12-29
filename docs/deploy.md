@@ -476,11 +476,14 @@ $0.10 to $3.65 per million output tokens. Two caps go out as `provider.max_price
   $1.00 and drops the $2.30 to $3.65 ones. A lower cap would save more, but a draft is ~20,000
   tokens long and the cheap providers take about 100 s over it instead of about 27 s.
 
-**A cap never fails a request.** When no provider fits (OpenRouter answers `404`, or `503`), or those
+**A refusal under a cap doesn't fail the request.** When no provider fits (OpenRouter answers `404`, or `503`), or those
 that fit are busy or failing (`429`, `5xx`), the server sends the call once more without the cap and
 with `sort: price`, so it goes to the cheapest provider there is, and logs `price cap dropped`
 (`role`, `model`, `priceClass`, `errorKind`, `status`). A second attempt at a failed call and the
-breaker's probe have no cap at all. Nothing emails about it. To see whether it happens:
+breaker's probe have no cap at all. The one gap is silence: a provider that accepts a capped call and
+then sends nothing until the time limit (60 s for questions and plans) fails that request, with no
+uncapped try. Such a timeout doesn't count towards the breaker. Nothing emails about a dropped cap.
+To see whether it happens:
 
 ```sh
 gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="whim-server" AND jsonPayload.msg="price cap dropped"' --limit 20 --freshness 7d
@@ -650,8 +653,9 @@ string the deploy scripts use, from `deploy/lib.sh`).
   seconds with `limit_source: openrouter_in_flight_budget`. The server waits and tries again
   (`waiting for in-flight budget`, with `waitMs`), and a call that still doesn't fit fails with
   `errorKind: "in_flight_budget"`: the person is asked to try again shortly (`server_busy`,
-  `policy_unavailable`, or a run ending as `provider_busy`), and nobody is emailed. Seeing it often
-  means it is time to top up.
+  `policy_unavailable`, or a run ending as `provider_busy`). The credit alert stays quiet, but each
+  `provider_busy` run counts as a failed build, so more than five in an hour send the
+  generation-failures email. Seeing it often means it is time to top up.
 
   "While it lasts" means one email when the condition starts and one when it clears. The budget
   (created by `provision.sh`) also emails the billing account's admins.
