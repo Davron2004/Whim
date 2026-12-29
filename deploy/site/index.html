@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!--INCLUDE:head.html-->
+<title>Whim: a tracker with exactly the fields you need</title>
+<meta name="description" content="Type what you want to keep track of and Whim makes the app, on your iPhone or Android phone, in a minute or two. What you log stays on your phone. Free during the beta.">
+<link rel="canonical" href="https://whim.anycognition.ca/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Whim">
+<meta property="og:title" content="A tracker with exactly the fields you need">
+<meta property="og:description" content="Type what you want to keep track of and Whim makes the app, on your phone, in a minute or two. What you log stays on your phone.">
+<meta property="og:url" content="https://whim.anycognition.ca/">
+<meta property="og:image" content="https://whim.anycognition.ca/assets/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Whim: a tracker with exactly the fields you need.">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+<!--INCLUDE:base.css-->
+main > section { padding-top: 72px; }
+.lead { font-size: 1.1875rem; line-height: 1.45; text-wrap: pretty; }
+.words { font-weight: 500; }
+
+/* A real screen: the whole one in the hero, its upper part elsewhere. */
+.screen { overflow: hidden; border: 1px solid var(--separator); border-radius: 32px; background: var(--surface); box-shadow: var(--shadow); }
+.screen img { width: 100%; }
+.part { border-radius: 20px; }
+
+.hero { padding-top: 24px; display: grid; gap: 40px 72px; }
+.hero h1 { font-size: 2.5rem; line-height: 1.08; letter-spacing: -.02em; max-width: 11em; }
+.hero .lead { margin-top: 16px; max-width: 28em; }
+.hero .ways { margin-top: 28px; }
+.hero > div > .small { margin-top: 16px; max-width: 29em; }
+.hero figure { display: grid; width: 100%; max-width: 300px; margin-inline: auto; }
+/* The typed words lie over the empty foot of the screen, and grow down past it at large text sizes. */
+.hero figure > * { grid-area: 1 / 1; align-self: start; min-width: 0; }
+.hero figcaption .words + .small { margin-top: 8px; }
+.hero figcaption {
+  position: relative; display: grid; gap: 4px; margin: 163% -24px 0; padding: 16px 20px; border-radius: 20px;
+  background: var(--raised); box-shadow: var(--shadow); line-height: 1.35;
+}
+
+.stories > .wrap > p { margin-top: 8px; }
+.story { display: grid; gap: 28px 72px; padding-block: 40px; border-top: 1px solid var(--separator); }
+.stories .story:first-of-type { margin-top: 32px; }
+.story .words { font-size: 1.5rem; line-height: 1.3; letter-spacing: -.01em; }
+.story h3 { margin-top: 20px; }
+.story h3 + p { margin-top: 4px; max-width: 30em; }
+.story .screen { width: 100%; max-width: 360px; }
+
+.steps { display: grid; gap: 48px; margin-top: 32px; padding: 0; list-style: none; counter-reset: step; }
+.steps li { counter-increment: step; }
+.steps h3::before { content: counter(step) ". "; font-variant-numeric: tabular-nums; }
+.steps p { margin-top: 4px; }
+.steps .screen { margin-top: 20px; max-width: 320px; }
+
+.pairs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px 48px; margin-top: 28px; }
+.pairs a[href^="mailto:"] { overflow-wrap: anywhere; }
+.pairs dt, .pairs h3 { font-weight: 600; }
+.pairs dd, .pairs p { margin-top: 4px; color: var(--text-2); }
+.keep { display: grid; gap: 40px 72px; }
+.change { display: grid; gap: 20px; width: 100%; max-width: 360px; }
+.change .screen { margin-top: 8px; }
+
+.cant { margin-top: 72px; padding-block: 56px; background: var(--fill); }
+main > .cant { padding-top: 56px; }
+.cant .pairs dd { color: var(--text); }
+
+.last h2 { font-size: 2.125rem; line-height: 1.12; letter-spacing: -.016em; }
+.last .ways { margin-top: 24px; }
+.last .lead { margin-top: 12px; }
+.scan { display: none; }
+
+@media (prefers-color-scheme: dark) { .cant { background: var(--surface); } }
+@media (min-width: 768px) {
+  main > section { padding-top: 104px; }
+  .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 290px); align-items: center; padding-top: 32px; }
+  .hero h1 { font-size: 2.75rem; }
+  .hero figure { max-width: none; }
+  .hero figcaption { margin-left: -32px; margin-right: -24px; }
+  .story { grid-template-columns: minmax(0, 1fr) minmax(0, 340px); align-items: center; padding-block: 56px; }
+  .story .words { font-size: 1.75rem; }
+  .steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; }
+  .steps li { display: grid; grid-template-rows: subgrid; grid-row: span 3; gap: 0; }
+  .pairs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .keep { grid-template-columns: minmax(0, 1fr) minmax(0, 340px); align-items: center; }
+  .keep .pairs { grid-template-columns: minmax(0, 1fr); }
+  .cant { margin-top: 104px; padding-block: 72px; }
+  main > .cant { padding-top: 72px; }
+}
+@media (min-width: 1024px) {
+  .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 320px); padding-top: 24px; }
+  .hero h1 { font-size: 3.75rem; line-height: 1.04; letter-spacing: -.025em; }
+  .hero .lead { font-size: 1.3125rem; }
+  .hero figcaption { margin-left: -112px; margin-right: 56px; }
+  .story { grid-template-columns: minmax(0, 1fr) minmax(0, 400px); }
+  .story .words { font-size: 2.125rem; line-height: 1.24; }
+  .steps { gap: 48px; }
+  .story .screen, .change, .steps .screen { max-width: none; }
+  .keep { grid-template-columns: minmax(0, 1fr) minmax(0, 400px); }
+  h2 { font-size: 2.125rem; line-height: 1.15; letter-spacing: -.016em; }
+}
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  .last { display: flex; align-items: center; justify-content: space-between; gap: 48px; }
+  .scan { display: flex; align-items: center; gap: 16px; }
+  .scan img { width: 112px; height: 112px; border-radius: 14px; }
+  .scan p { max-width: 9em; }
+}
+</style>
+</head>
+<body>
+<!--INCLUDE:header.html-->
+<main id="main">
+  <section class="wrap hero">
+    <div>
+      <h1>A tracker with exactly the fields you need</h1>
+      <p class="lead">Type what you want to keep track of. Whim makes the app, and it's on your phone in a minute or two. What you log stays on your phone.</p>
+      <!--INCLUDE:get.html-->
+      <p class="muted small">Free during the beta. No account, no ads. iPhone with iOS 15.1 or later, or Android 7 or later.</p>
+    </div>
+    <figure>
+      <div class="screen">
+        <picture>
+          <source srcset="/assets/home/coffee-dark.webp" media="(prefers-color-scheme: dark)">
+          <img src="/assets/home/coffee.webp" width="640" height="1425" fetchpriority="high" alt="An app called Coffee Counter. Cups today: 4. It says: Restraining order. 4 cups. The coffee is drinking you now. The kettle has blocked your number.">
+        </picture>
+      </div>
+      <figcaption>
+        <span class="muted small">What was typed</span>
+        <span class="words">“Count my coffees. After the third one, gently judge me”</span>
+        <span class="muted small">And a bit later</span>
+        <span class="words">“Make it judge me harder”</span>
+      </figcaption>
+    </figure>
+  </section>
+
+  <section class="stories" aria-labelledby="stories-title">
+    <div class="wrap">
+      <h2 id="stories-title">Apps for exactly one person</h2>
+      <p class="muted">What was typed, and the app that came back. The screens are real; the entries in them are examples.</p>
+      <article class="story">
+        <div>
+          <p class="words">“Keep score for our Friday card nights. Me, Dad, Aziza and Timur. Whoever loses does the dishes, so keep a dishes count too”</p>
+          <h3>Friday Card Night</h3>
+          <p class="muted">Points for tonight, and a running count of who did the dishes.</p>
+        </div>
+        <div class="screen"><img src="/assets/home/cards.webp" width="800" height="1352" loading="lazy" alt="Friday Card Night. Aziza leads with 14 points; Me 11, Dad 8, Timur 5. Under a Finish night button: last night Dad did the dishes."></div>
+      </article>
+      <article class="story">
+        <div>
+          <p class="words">“I want to read 24 books in 2027. Show me if I'm ahead or behind”</p>
+          <h3>Reading Goal</h3>
+          <p class="muted">Log a book when you finish it and see where you should be by today.</p>
+        </div>
+        <div class="screen"><img src="/assets/home/reading.webp" width="800" height="975" loading="lazy" alt="Reading Goal: 5 of 24 books, ahead by 1. Books finished 5, due by today 4."></div>
+      </article>
+      <article class="story">
+        <div>
+          <p class="words">“Which plant did I water and when. I have a ficus, a monstera and a cactus called Steve”</p>
+          <h3>Plant Watering</h3>
+          <p class="muted">Each plant shows when it last had a drink. Steve is fine.</p>
+        </div>
+        <div class="screen part"><img src="/assets/home/steve.webp" width="800" height="293" loading="lazy" alt="Steve. Cactus, a rare sip is plenty. Last watered 21 days ago. A Water Steve button."></div>
+      </article>
+    </div>
+  </section>
+
+  <section class="wrap" id="how" aria-labelledby="how-title">
+    <h2 id="how-title">How it works</h2>
+    <ol class="steps">
+      <li>
+        <h3>Say what you need</h3>
+        <p class="muted">The way you'd tell a friend. Names and odd details help.</p>
+        <div class="screen"><img src="/assets/home/how-say.webp" width="800" height="967" loading="lazy" alt="Whim asks: What should it do? The card night sentence is typed in."></div>
+      </li>
+      <li>
+        <h3>Check the plan</h3>
+        <p class="muted">Answer up to three quick questions, then read what you'll get in plain words. Change any line.</p>
+        <div class="screen"><img src="/assets/home/how-plan.webp" width="800" height="967" loading="lazy" alt="Here's the plan. A question, Which card games do you play on Friday nights?, with answers to pick."></div>
+      </li>
+      <li>
+        <h3>Open it</h3>
+        <p class="muted">It joins your other apps. Most take a minute or two, some a bit longer, and you can leave while it works.</p>
+        <div class="screen"><img src="/assets/home/how-open.webp" width="800" height="967" loading="lazy" alt="Your apps: Plant Watering, Reading Pace 2027, Coffee Counter and Friday Card Night, beside three examples."></div>
+      </li>
+    </ol>
+  </section>
+
+  <section class="wrap keep" aria-labelledby="keep-title">
+    <div>
+      <h2 id="keep-title">Made to be kept</h2>
+      <dl class="pairs">
+        <div><dt>Change it by asking</dt><dd>Say what should be different. The app changes, and what you logged stays: still five cups.</dd></div>
+        <div><dt>Go back when you want</dt><dd>Every version is kept. If you liked the gentler one better, use that.</dd></div>
+        <div><dt>Open it anywhere</dt><dd>Your apps open and work without a connection. Only making or changing one needs it.</dd></div>
+        <div><dt>Your entries stay with you</dt><dd>What you save inside your apps isn't sent to us.</dd></div>
+      </dl>
+    </div>
+    <div class="change">
+      <figure>
+        <figcaption class="muted small">Before</figcaption>
+        <div class="screen part"><img src="/assets/home/change-before.webp" width="800" height="515" loading="lazy" alt="Cups today: 5. Vibrating. Five cups. You are roughly 60% coffee by volume now. A glass of water would be a plot twist."></div>
+      </figure>
+      <figure>
+        <figcaption class="muted small">After “Make it judge me harder”</figcaption>
+        <div class="screen part"><img src="/assets/home/change-after.webp" width="800" height="515" loading="lazy" alt="Cups today: 5. Marinating. 5 cups. You're not drinking it anymore, you're marinating in it. Water exists."></div>
+      </figure>
+    </div>
+  </section>
+
+  <section class="cant" aria-labelledby="cant-title">
+    <div class="wrap">
+      <h2 id="cant-title">What it can't do</h2>
+      <dl class="pairs">
+        <div><dt>Remind you</dt><dd>Apps work while they're open. They can't send notifications or ring later.</dd></div>
+        <div><dt>Go online</dt><dd>No weather, prices, maps or anything else that has to be looked up.</dd></div>
+        <div><dt>See your photos</dt><dd>Apps can't use the camera or your photo library.</dd></div>
+        <div><dt>Share what's inside</dt><dd>An app and its entries live on one phone. Other people can't see or add to them.</dd></div>
+        <div><dt>Back up on Android</dt><dd>Lose the phone and you lose your entries. On iPhone, your own phone backup can include them.</dd></div>
+        <div><dt>Be right every time</dt><dd>It's a beta, and apps can get things wrong. Don't rely on one for medical, legal, money or safety decisions.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="wrap" id="questions" aria-labelledby="questions-title">
+    <h2 id="questions-title">Questions</h2>
+    <div class="pairs">
+      <div>
+        <h3>What does Whim cost?</h3>
+        <p>Nothing during the beta, and there's nothing to buy inside it. There's a daily limit on making and changing apps, because each one costs us money. We can't promise it stays free after the beta.</p>
+      </div>
+      <div>
+        <h3>Which phones does it run on?</h3>
+        <p>iPhones with iOS 15.1 or later, and phones with Android 7 or later. There's no computer or web version.</p>
+      </div>
+      <div>
+        <h3>What gets sent, and to whom?</h3>
+        <p>When you make an app, your description and answers go to our server and to the AI companies that write it. When you change one, so do its code and the names of its fields. Our server also gets an ID Whim makes for your phone and, unless you turn them off, technical error details. What you save inside your apps isn't sent. The <a href="/privacy">privacy policy</a> has the full list.</p>
+      </div>
+      <div>
+        <h3>Are my entries backed up?</h3>
+        <p>Whim doesn't back them up. On iPhone, your own phone backup can include them. On Android nothing does, so if you lose the phone, you lose the entries.</p>
+      </div>
+      <div>
+        <h3>Why not use Notes or a spreadsheet?</h3>
+        <p>If a note works for you, keep the note. Whim is for when you scroll to find an old entry, or pinch at tiny cells. You get a field for each thing, a button to log it, and a list you can read.</p>
+      </div>
+      <div>
+        <h3>Do I need to know how to code?</h3>
+        <p>No. You describe the app, answer questions and read a plan, all in plain words. You never see code.</p>
+      </div>
+      <div>
+        <h3>What if the app comes out wrong?</h3>
+        <p>Say what's off and Whim changes it. You can go back to any earlier version, or delete it and describe it another way.</p>
+      </div>
+      <div>
+        <h3>Who makes Whim?</h3>
+        <p>AnyCognition Inc., in Ottawa, Canada. The <a href="https://github.com/Davron2004/Whim">code is public on GitHub</a>, and a person answers at <a href="mailto:{{WHIM_SUPPORT_EMAIL}}">{{WHIM_SUPPORT_EMAIL}}</a>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" aria-labelledby="last-title">
+    <div class="last">
+      <div>
+        <h2 id="last-title">What are you keeping in Notes?</h2>
+        <p class="lead">Type it into Whim and see what comes back.</p>
+        <!--INCLUDE:get.html-->
+      </div>
+      <div class="scan">
+        <img src="/assets/beta-qr.svg" width="112" height="112" loading="lazy" alt="QR code for whim.anycognition.ca/beta">
+        <p class="muted small">On a computer? Scan this with your phone.</p>
+      </div>
+    </div>
+  </section>
+</main>
+<!--INCLUDE:footer.html-->
+</body>
+</html>

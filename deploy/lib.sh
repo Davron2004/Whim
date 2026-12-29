@@ -579,7 +579,18 @@ whim_smoke_page() {
   fi
 }
 
-# The /beta page loads its self-hosted fonts, so its CSP must allow font-src 'self'.
+# One published file served as it is: status 200, no redirect, a content type starting with $2.
+whim_smoke_file() {
+  local path="$1" type="$2" url="https://$WHIM_WEB_HOST$1"
+  whim_smoke_probe "$url"
+  if [[ "$PROBE_STATUS" = 200 ]] && [[ -z "$PROBE_LOCATION" ]] && [[ "$PROBE_TYPE" == "$type"* ]]; then
+    whim_smoke_pass "pages $path -> 200 $PROBE_TYPE, no redirect"
+  else
+    whim_smoke_flunk "pages $url answered $PROBE_STATUS ($PROBE_TYPE)${PROBE_LOCATION:+ redirecting to $PROBE_LOCATION}, expected 200 $type without a redirect"
+  fi
+}
+
+# /beta stands for the pages' headers: its CSP must be the pages CSP, which ends in font-src 'self'.
 whim_smoke_beta_page() {
   local url="https://$WHIM_WEB_HOST/beta"
   whim_smoke_probe "$url"
@@ -591,6 +602,7 @@ whim_smoke_beta_page() {
 }
 
 whim_smoke_pages() {
+  whim_smoke_page / 200
   whim_smoke_page /privacy 200
   whim_smoke_page /privacy/v1 200
   whim_smoke_page /terms 200
@@ -601,6 +613,10 @@ whim_smoke_pages() {
   whim_smoke_beta_page
   whim_smoke_page /beta/thanks 200
   whim_smoke_page /beta/retry 200
+  whim_smoke_file /robots.txt text/plain
+  whim_smoke_file /sitemap.xml text/xml
+  whim_smoke_file /favicon.ico image/
+  whim_smoke_file /assets/share.png image/png
   whim_smoke_page /nope 404
 }
 
