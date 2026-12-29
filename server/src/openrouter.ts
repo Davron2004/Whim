@@ -11,7 +11,7 @@
  * settles — completed, failed, or aborted — with no message content.
  */
 import { Usage } from '@whim/contract';
-import type { ModelCallLabel, ModelDelta, ReasoningSetting } from './generation/model';
+import type { ModelCallLabel, ModelDelta, PriceClass, ReasoningSetting } from './generation/model';
 import { log, type ServerLogger } from './logger';
 import { modelFailureOf } from './model-failure';
 export { Usage };
@@ -24,11 +24,19 @@ export type ProviderSort = 'price' | 'throughput' | 'latency';
 /** One of OpenRouter's `provider.quantizations` names (`WHIM_PROVIDER_QUANTIZATIONS`, beta-1 D12). */
 export type ProviderQuantization = 'int4' | 'int8' | 'fp4' | 'fp6' | 'fp8' | 'fp16' | 'bf16' | 'fp32' | 'unknown';
 
-/** The operator's provider routing preferences, global rather than per role. An absent field sends
- *  nothing for it, so with neither set the `provider` object is exactly `{ data_collection: 'deny' }`. */
+/** The most a provider may charge, in USD per million tokens (OpenRouter's `provider.max_price`). */
+export interface MaxPrice {
+  readonly prompt: number;
+  readonly completion: number;
+}
+
+/** The operator's provider routing preferences. An absent field sends nothing for it, so with none
+ *  set the `provider` object is exactly `{ data_collection: 'deny' }`. `sort` and `quantizations`
+ *  are global; `maxPrice` is per `PriceClass` (`WHIM_MAX_PRICE_SHORT`, `WHIM_MAX_PRICE_CODE`). */
 export interface ProviderRouting {
   readonly sort?: ProviderSort;
   readonly quantizations?: readonly ProviderQuantization[];
+  readonly maxPrice?: Readonly<Partial<Record<PriceClass, MaxPrice>>>;
 }
 
 // ─── Typed error classes ─────────────────────────────────────────────────────
@@ -80,6 +88,16 @@ export class OpenRouterNetworkError extends Error {
   }
 }
 
+/** The answer ran into the call's `max_tokens` and was cut off (`finish_reason: 'length'`), on a call
+ *  whose caller can't use a partial answer. Not the provider's fault, so not an upstream failure. */
+export class OpenRouterOutputLimitError extends Error {
+  readonly kind = 'output_limit' as const;
+  constructor(message: string) {
+    super(message);
+    this.name = 'OpenRouterOutputLimitError';
+  }
+}
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export interface OpenRouterMessage {
@@ -91,8 +109,13 @@ export interface OpenRouterOptions {
   /** Model id — appears verbatim in the outgoing request body. */
   model: string;
   messages: OpenRouterMessage[];
-  /** Max tokens to generate. */
+  /** Max tokens to generate, reasoning included. */
   maxTokens?: number;
+  /** Which of `ProviderRouting.maxPrice`'s caps the call runs under; absent, it has none. */
+  priceClass?: PriceClass;
+  /** Whether an answer cut off at the token limit ends as an `OpenRouterOutputLimitError` once its
+   *  last frame is in. Absent, a cut-off answer completes like any other. */
+  failOnCutOff?: boolean;
   /** Temperature (0–1). */
   temperature?: number;
   /** The wire mapping (design D1): `off`→`{enabled:false}`, `on`→`{enabled:true}`,
@@ -153,6 +176,7 @@ interface ParsedSseFrame {
   tokenDetails?: TokenDetails;
   content?: string;
   reasoning?: string;
+  cutOff: boolean;
   error?: SseErrorPayload;
 }
 
@@ -176,7 +200,19 @@ function reasoningField(setting: ReasoningSetting | undefined): Record<string, u
   }
 }
 
+/** The statuses OpenRouter answers a request with when no provider meets its routing preferences:
+ *  `404` ("No endpoints found that satisfy the max price for this request", measured 2026-12-28)
+ *  and the documented `503` ("no available model provider that meets your routing requirements"). */
+const NO_PROVIDER_STATUSES: ReadonlySet<number> = new Set([404, 503]);
+
+/** The same routing with no price cap, cheapest provider first: how a call is sent again when no
+ *  provider fits the cap, so it pays as little over the cap as it can. */
+function withoutPriceCap(routing: ProviderRouting): ProviderRouting {
+  return { ...routing, sort: 'price', maxPrice: undefined };
+}
+
 function requestBody(options: OpenRouterOptions, routing: ProviderRouting): string {
+  const maxPrice = options.priceClass === undefined ? undefined : routing.maxPrice?.[options.priceClass];
   return JSON.stringify({
     model: options.model,
     messages: options.messages,
@@ -191,6 +227,7 @@ function requestBody(options: OpenRouterOptions, routing: ProviderRouting): stri
       data_collection: 'deny',
       ...(routing.sort ? { sort: routing.sort } : {}),
       ...(routing.quantizations ? { quantizations: routing.quantizations } : {}),
+      ...(maxPrice ? { max_price: maxPrice } : {}),
     },
     stream_options: { include_usage: true },
   });
@@ -200,14 +237,16 @@ type TypedOpenRouterError =
   | OpenRouterAuthError
   | OpenRouterCreditError
   | OpenRouterRateLimitError
-  | OpenRouterNetworkError;
+  | OpenRouterNetworkError
+  | OpenRouterOutputLimitError;
 
 function isTypedOpenRouterError(err: unknown): err is TypedOpenRouterError {
   return (
     err instanceof OpenRouterAuthError ||
     err instanceof OpenRouterCreditError ||
     err instanceof OpenRouterRateLimitError ||
-    err instanceof OpenRouterNetworkError
+    err instanceof OpenRouterNetworkError ||
+    err instanceof OpenRouterOutputLimitError
   );
 }
 
@@ -270,10 +309,13 @@ function providerFrom(parsed: Record<string, unknown>): string | undefined {
   return typeof parsed.provider === 'string' ? parsed.provider : undefined;
 }
 
-function deltaOf(parsed: Record<string, unknown>): Record<string, unknown> | undefined {
+function choiceOf(parsed: Record<string, unknown>): Record<string, unknown> | undefined {
   const choices = parsed.choices;
-  if (!Array.isArray(choices) || choices.length === 0) return undefined;
-  const delta = (choices[0] as Record<string, unknown>).delta;
+  return Array.isArray(choices) && choices.length > 0 ? (choices[0] as Record<string, unknown>) : undefined;
+}
+
+function deltaOf(parsed: Record<string, unknown>): Record<string, unknown> | undefined {
+  const delta = choiceOf(parsed)?.delta;
   return delta && typeof delta === 'object' ? (delta as Record<string, unknown>) : undefined;
 }
 
@@ -327,6 +369,7 @@ function parseSseLine(line: string): ParsedSseFrame | null {
       tokenDetails: tokenDetailsFrom(parsed),
       content: contentFrom(parsed),
       reasoning: reasoningFrom(parsed),
+      cutOff: choiceOf(parsed)?.finish_reason === 'length',
       error: errorFrom(parsed),
     };
   // eslint-disable-next-line no-restricted-syntax -- intentional: a malformed SSE data line is just not a usable frame — returns null
@@ -363,8 +406,13 @@ export class OpenRouterClient {
    *   OpenRouterCreditError   on HTTP 402
    *   OpenRouterRateLimitError on HTTP 429
    *   OpenRouterNetworkError  on fetch throw or other transport failures
+   *   OpenRouterOutputLimitError when the answer was cut off and `failOnCutOff` is set
    * A failure the provider delivers mid-stream (`data: {"error":{"code":...}}`) raises the SAME
    * typed error its HTTP status would, so a credit exhaustion is never mistaken for a short reply.
+   *
+   * A call under a price cap (`ProviderRouting.maxPrice` for its `priceClass`) that no provider fits
+   * is sent once more without the cap, cheapest provider first: a cap never fails a call. That logs
+   * one `price cap dropped` warning, and the call still has one `model call` line.
    *
    * Whenever the stream settles — completed, failed, or aborted — logs exactly one `model call`
    * info line (design D4): `role`/`model`, `provider` and token-detail fields when present,
@@ -382,6 +430,7 @@ export class OpenRouterClient {
     let capturedProvider: string | undefined;
     let capturedTokenDetails: TokenDetails | undefined;
     let capturedGenerationId: string | undefined;
+    let cutOff = false;
 
     let resolveUsage!: (usage: Usage) => void;
     let rejectUsage!: (err: unknown) => void;
@@ -433,18 +482,39 @@ export class OpenRouterClient {
       );
     }
 
+    const send = (withRouting: ProviderRouting): Promise<Response> =>
+      fetchFn('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: requestBody(options, withRouting),
+        signal: options.signal,
+      });
+
+    /** Sends the call under its price cap, and once more without one when no provider fits it. */
+    async function sendWithinCap(): Promise<Response> {
+      const response = await send(routing);
+      const capped = options.priceClass !== undefined && routing.maxPrice?.[options.priceClass] !== undefined;
+      if (!capped || !NO_PROVIDER_STATUSES.has(response.status)) return response;
+      callLog.warn(
+        {
+          ...(options.role !== undefined ? { role: options.role } : {}),
+          model: options.model,
+          priceClass: options.priceClass,
+          status: response.status,
+        },
+        'price cap dropped',
+      );
+      await response.body?.cancel();
+      return send(withoutPriceCap(routing));
+    }
+
     async function* makeDeltas(): AsyncIterable<ModelDelta> {
       let response: Response;
       try {
-        response = await fetchFn('https://openrouter.ai/api/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: requestBody(options, routing),
-          signal: options.signal,
-        });
+        response = await sendWithinCap();
       } catch (err) {
         const netErr = new OpenRouterNetworkError('fetch failed', err);
         captureId(undefined);
@@ -487,6 +557,7 @@ export class OpenRouterClient {
         if (frame?.provider) capturedProvider = frame.provider;
         if (frame?.usage) capturedUsage = frame.usage;
         if (frame?.tokenDetails) capturedTokenDetails = frame.tokenDetails;
+        if (frame?.cutOff) cutOff = true;
         // A mid-stream failure frame ends the stream as a failure rather than as a short, complete
         // reply: dropping it would hand the caller a truncated candidate and hide a `402` from
         // `isCreditExhaustedError`. The catch below preserves this typed error as-is.
@@ -512,6 +583,11 @@ export class OpenRouterClient {
 
         // Flush the trailing buffer (a final frame with no terminating newline)
         yield* emitFrame(buffer);
+
+        // Only now: the usage frame follows the one that carries the finish reason.
+        if (cutOff && options.failOnCutOff) {
+          throw new OpenRouterOutputLimitError(`OpenRouter: the answer was cut off at max_tokens (${options.maxTokens ?? 'unset'})`);
+        }
 
         captureId(undefined);
         const finalUsage = capturedUsage ?? ZERO_USAGE;

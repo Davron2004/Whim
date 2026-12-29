@@ -27,6 +27,7 @@ import { burnedIdFloor } from '../../../src/host/storage-engine/schema';
 import type { AppliedSchema } from '../../../src/host/storage-engine/schema';
 import {
   isCreditExhaustedError,
+  isOutputLimitError,
   isUpstreamModelFailure,
   type ModelCallLabel,
   type ModelClient,
@@ -261,6 +262,9 @@ export const EXPIRED_REASON = 'This took too long to make. Please try again.';
 /** A provider `402` (design D6b). Same sentence as the `budget_exhausted` admission refusal hint, so
  *  a device sees one wording whether the budget ran out before admission or mid-run. */
 export const CREDIT_EXHAUSTED_REASON = 'Whim has used up its budget for making apps for now. Try again later.';
+/** A plan, draft or repair cut off at its token limit (cost-guardrails D3). Making the same thing
+ *  again would very likely end the same way, so it asks for something smaller. */
+export const OUTPUT_LIMIT_REASON = 'This turned out too big to make in one go. Try asking for something simpler.';
 /** A turn that failed upstream twice (#66, design D6). The `provider_unavailable` refusal hint
  *  itself, imported so a run's terminal and a refused request can never drift apart: no vendor or
  *  model name, and it says the failure is not the user's doing. */
@@ -277,6 +281,13 @@ function markResendFailure(err: unknown): void {
 
 function isResendFailure(err: unknown): boolean {
   return typeof err === 'object' && err !== null && resendFailures.has(err);
+}
+
+/** What a run that ends on a thrown error tells the user and records, a provider outage aside. */
+function thrownEnding(err: unknown): { reason: string; code: TerminalFailureCode } {
+  if (isCreditExhaustedError(err)) return { reason: CREDIT_EXHAUSTED_REASON, code: 'credit_exhausted' };
+  if (isOutputLimitError(err)) return { reason: OUTPUT_LIMIT_REASON, code: 'output_limit' };
+  return { reason: GENERIC_INTERNAL_ERROR_REASON, code: 'internal_error' };
 }
 
 function sumUsage(a: Usage, b: Usage): Usage {
@@ -362,6 +373,12 @@ function logModelCallFailure(state: RunState, which: 'usage' | 'id', error: unkn
     },
     'model call failed',
   );
+}
+
+function logRepairTrigger(state: RunState, { diagnostics, warningsOnly }: { diagnostics: readonly Diagnostic[]; warningsOnly: boolean }): void {
+  const kindCounts: Record<string, number> = {};
+  for (const d of diagnostics) kindCounts[d.kind] = (kindCounts[d.kind] ?? 0) + 1;
+  state.log.info({ kindCounts, warningsOnly }, 'repair triggered');
 }
 
 function errorClassOf(error: unknown): string {
@@ -674,6 +691,11 @@ function failureTerminalFor(
   }
 }
 
+/** Whether a repair returned the file it was given, blank space at either end aside. */
+function isSameFile(repaired: string, before: string): boolean {
+  return repaired.trim() === before.trim();
+}
+
 /** Whether the delivered source is byte-identical to the source the request started from
  *  (beta-1 D13). A request without `app.source` gives nothing to compare with. */
 function sourceChangeOf(request: GenerateRequest, record: WireAppRecord): SourceChange {
@@ -764,12 +786,14 @@ export class GenerationMachine {
 
   /** A stage or model call threw. Stops quietly when the run was already aborted or expired;
    *  otherwise ends in one failure. A provider `402` gets its own reason and no repair, since a
-   *  repair spends more of a budget that is already gone (design D6b). A model turn that is still
+   *  repair spends more of a budget that is already gone (design D6b). An answer cut off at its token
+   *  limit gets its own reason too, and its partial text goes no further. A model turn that is still
    *  failing upstream after its resend ends as `provider_unavailable`, with the structured `cause`
    *  so a device does not advise rewording (#66, design D6/D11); no other ending sets `cause`. */
   private async *endOnThrow(err: unknown, signal: AbortSignal, state: RunState): AsyncGenerator<GenerationEvent, void> {
     const creditExhausted = isCreditExhaustedError(err);
     const providerUnavailable = !creditExhausted && isResendFailure(err);
+    const { reason, code } = thrownEnding(err);
     // Authoritative even when an abort or the deadline got there first: the next admission must
     // re-query the credit rather than trust the cached value.
     if (creditExhausted) invalidateCreditCache();
@@ -796,13 +820,8 @@ export class GenerationMachine {
       return;
     }
     yield* this.emitCompletion(state, signal, {
-      terminal: {
-        type: 'failure',
-        reason: creditExhausted ? CREDIT_EXHAUSTED_REASON : GENERIC_INTERNAL_ERROR_REASON,
-        attempts: state.candidatesProduced,
-        diagnostics: state.diagnostics,
-      },
-      code: creditExhausted ? 'credit_exhausted' : 'internal_error',
+      terminal: { type: 'failure', reason, attempts: state.candidatesProduced, diagnostics: state.diagnostics },
+      code,
     });
   }
 
@@ -846,7 +865,9 @@ export class GenerationMachine {
    *  the plan turn just as much as during generate/repair — it is the silent one otherwise.
    *
    *  A plan, generate or repair turn that fails upstream (`isUpstreamModelFailure`: 5xx, 429,
-   *  network or stream error) is sent once more with the same messages (beta-1 D10). When the failed
+   *  network or stream error) is sent once more with the same messages (beta-1 D10), and so is a plan
+   *  cut off at its token limit: a plan runs to a few hundred tokens, so one that long lost its
+   *  way, where a cut-off draft or repair is more likely just too big. When the failed
    *  attempt had already streamed `token` events (never a plan turn), `restart` goes first, so the
    *  device voids them. Any other
    *  failure and a failure after the run was stopped are thrown to `endOnThrow` exactly as before; so is
@@ -865,7 +886,8 @@ export class GenerationMachine {
     for (let resends = 0; ; resends++) {
       const turn = yield* this.streamModelTurn(messages, roleSetting, label, signal, trace, state, emitTokens);
       if (turn.ok) return { text: turn.text, aborted: turn.aborted };
-      if (resends >= retries || signal?.aborted || !isUpstreamModelFailure(turn.error)) {
+      const resendable = isUpstreamModelFailure(turn.error) || (label === 'plan' && isOutputLimitError(turn.error));
+      if (resends >= retries || signal?.aborted || !resendable) {
         if (resends > 0 && !signal?.aborted && isUpstreamModelFailure(turn.error)) markResendFailure(turn.error);
         throw turn.error;
       }
@@ -1053,7 +1075,12 @@ export class GenerationMachine {
   }
 
   /** `CHECK` → `(BUILD →) RUN`, with the `REPAIR` loop (design D4/D6/D7). Runs until the machine
-   *  reaches a terminal outcome (delivered, failed, or an abort — no terminal event on abort). */
+   *  reaches a terminal outcome (delivered, failed, or an abort — no terminal event on abort).
+   *
+   *  A repair of errors that hands back the file it was given ends the repairs (cost-guardrails D5):
+   *  the same prompt would buy the same file again. That file is still judged once more, which costs
+   *  no model call, so an error a second run clears still delivers. An unchanged answer to a
+   *  warnings-only repair needs no such rule: the candidate is already past its one warning repair. */
   private async *runRepairLoop(
     request: GenerateRequest,
     plan: Plan,
@@ -1088,9 +1115,7 @@ export class GenerationMachine {
         return;
       }
 
-      const kindCounts: Record<string, number> = {};
-      for (const d of outcome.diagnostics) kindCounts[d.kind] = (kindCounts[d.kind] ?? 0) + 1;
-      state.log.info({ kindCounts, warningsOnly: outcome.warningsOnly }, 'repair triggered');
+      logRepairTrigger(state, outcome);
 
       repairsUsed += 1;
       if (outcome.warningsOnly) warningRepairsUsed += 1;
@@ -1108,6 +1133,10 @@ export class GenerationMachine {
         state,
       );
       if (repaired === undefined) return;
+      if (!outcome.warningsOnly && isSameFile(repaired, source)) {
+        state.log.info({ attempt: roundAttempt }, 'repair returned the same file');
+        repairsUsed = this.bounds.repairAttempts;
+      }
       source = repaired;
     }
   }

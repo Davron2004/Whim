@@ -17,7 +17,7 @@
  * `server/config-check.mjs` runs this same parse for `deploy/deploy.sh`.
  */
 import { MANIFESTS, keepLimit, latestVersion, type CategoryId } from '../../contract/src/disclosure-manifest';
-import type { ProviderQuantization, ProviderRouting, ProviderSort } from './openrouter';
+import type { MaxPrice, ProviderQuantization, ProviderRouting, ProviderSort } from './openrouter';
 
 export interface ServerConfig {
   readonly nodeEnv: string;
@@ -49,6 +49,11 @@ export interface ServerConfig {
   /** `WHIM_PROVIDER_QUANTIZATIONS` (beta-1 D12) — the quantizations OpenRouter may route to; unset
    *  means no `provider.quantizations` on any request. */
   readonly providerQuantizations: readonly ProviderQuantization[] | undefined;
+  /** `WHIM_MAX_PRICE_SHORT` and `WHIM_MAX_PRICE_CODE` (cost-guardrails D4) — the most a provider may
+   *  charge for the short calls (safety check, clarify, rewrite, internal plan, summary), and for
+   *  writing and repairing code. `undefined` (the value `off`) sends no cap. */
+  readonly maxPriceShort: MaxPrice | undefined;
+  readonly maxPriceCode: MaxPrice | undefined;
   readonly limitGenerationsPerDeviceDay: number;
   readonly limitGenerationsPerDay: number;
   readonly maxConcurrentGenerations: number;
@@ -360,9 +365,35 @@ function readProviderQuantizations(env: NodeJS.ProcessEnv, name: string): readon
   return Object.freeze(entries as ProviderQuantization[]);
 }
 
-/** The provider routing the composition root hands the OpenRouter client (design D3, beta-1 D12). */
-export function providerRouting(config: Pick<ServerConfig, 'providerSort' | 'providerQuantizations'>): ProviderRouting {
-  return { sort: config.providerSort, quantizations: config.providerQuantizations };
+/** `<input>/<output>`, each a plain decimal in USD per million tokens. */
+const MAX_PRICE = /^(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/;
+
+/** A provider price cap (cost-guardrails D4): `<input>/<output>` USD per million tokens, or `off` for
+ *  none. Unset or empty means the fallback, so a cap is only ever dropped on purpose. A zero would
+ *  fit no provider and so mean no cap, which `off` says plainly, so it fails configuration loading. */
+function readMaxPrice(env: NodeJS.ProcessEnv, name: string, fallback: string): MaxPrice | undefined {
+  const raw = env[name] || fallback;
+  if (raw === 'off') return undefined;
+  const [, prompt, completion] = MAX_PRICE.exec(raw) ?? [];
+  if (!Number(prompt) || !Number(completion)) {
+    throw new ServerConfigError(
+      name,
+      `${name} must be "<input>/<output>" in USD per million tokens, such as ${fallback}, or "off", got ${JSON.stringify(raw)}.`,
+    );
+  }
+  return Object.freeze({ prompt: Number(prompt), completion: Number(completion) });
+}
+
+/** The provider routing the composition root hands the OpenRouter client (design D3, beta-1 D12,
+ *  cost-guardrails D4). */
+export function providerRouting(
+  config: Pick<ServerConfig, 'providerSort' | 'providerQuantizations' | 'maxPriceShort' | 'maxPriceCode'>,
+): ProviderRouting {
+  return {
+    sort: config.providerSort,
+    quantizations: config.providerQuantizations,
+    maxPrice: { short: config.maxPriceShort, code: config.maxPriceCode },
+  };
 }
 
 export function loadServerConfig(env: NodeJS.ProcessEnv, opts?: { now?: () => number }): ServerConfig {
@@ -393,6 +424,8 @@ export function loadServerConfig(env: NodeJS.ProcessEnv, opts?: { now?: () => nu
     engineerModel,
     providerSort: readProviderSort(env, 'WHIM_PROVIDER_SORT'),
     providerQuantizations: readProviderQuantizations(env, 'WHIM_PROVIDER_QUANTIZATIONS'),
+    maxPriceShort: readMaxPrice(env, 'WHIM_MAX_PRICE_SHORT', '0.10/0.30'),
+    maxPriceCode: readMaxPrice(env, 'WHIM_MAX_PRICE_CODE', '0.30/1.00'),
     limitGenerationsPerDeviceDay: readPositiveInt(env, 'WHIM_LIMIT_GENERATIONS_PER_DEVICE_DAY', 15),
     limitGenerationsPerDay: readPositiveInt(env, 'WHIM_LIMIT_GENERATIONS_PER_DAY', 400),
     maxConcurrentGenerations: readPositiveInt(env, 'WHIM_MAX_CONCURRENT_GENERATIONS', 3),

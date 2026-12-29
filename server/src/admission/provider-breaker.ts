@@ -216,7 +216,7 @@ export function withProviderBreaker(inner: ModelClient, breaker: ProviderBreaker
 
 const PROBE_PROMPT = 'Reply with one word: ok.';
 
-/** The probe: one output token from the engineer model, reasoning off, through the inner client
+/** The probe: one output token (`CALL_LIMITS.probe`) from the engineer model, reasoning off, through the inner client
  *  the decorator does not wrap, so the probe's own outcome is not counted twice. It has its own
  *  `model call` line and writes no ledger row. */
 export function createModelProbe(client: ModelClient, roster: ModelRoster): ProviderProbe {
@@ -225,7 +225,6 @@ export function createModelProbe(client: ModelClient, roster: ModelRoster): Prov
       {
         model: roster.engineer.model,
         messages: [{ role: 'user', content: PROBE_PROMPT }],
-        maxTokens: 1,
         reasoning: 'off',
         role: 'probe',
       },

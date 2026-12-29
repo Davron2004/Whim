@@ -491,18 +491,17 @@ async function testProbe(): Promise<void> {
 }
 
 async function testModelProbe(): Promise<void> {
-  section('The probe call: one token from the engineer model, reasoning off');
+  section('The probe call: one short message to the engineer model, reasoning off');
 
   const ok = new ScriptedModelClient(ROSTER, [{ role: 'engineer', deltas: ['o'], usage: { promptTokens: 5, completionTokens: 1, totalTokens: 6 } }]);
   const signal = new AbortController().signal;
   await createModelProbe(ok, ROSTER)(signal);
   const sent = ok.requests[0]?.request;
-  eq('the request names the engineer model, one token, reasoning off, role probe', {
+  eq('the request names the engineer model, reasoning off, role probe', {
     model: sent?.model,
-    maxTokens: sent?.maxTokens,
     reasoning: sent?.reasoning,
     role: sent?.role,
-  }, { model: ROSTER.engineer.model, maxTokens: 1, reasoning: 'off', role: 'probe' });
+  }, { model: ROSTER.engineer.model, reasoning: 'off', role: 'probe' });
   eq('it is one short user message', sent?.messages.map((m) => m.role), ['user']);
 
   const failing = new ScriptedModelClient(ROSTER, [{ role: 'engineer', deltas: [], error: upstream503() }]);

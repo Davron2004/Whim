@@ -29,6 +29,7 @@ import {
   GENERIC_INTERNAL_ERROR_REASON,
   PROVIDER_UNAVAILABLE_REASON,
   EXPIRED_REASON,
+  OUTPUT_LIMIT_REASON,
   CREDIT_EXHAUSTED_REASON,
   type BuildOutcome,
   type BuildResult,
@@ -43,7 +44,7 @@ import {
 } from '../src/generation/machine';
 import { defaultModelRoster, modelRosterFromEnv, openRouterModelClient, type ModelClient, type ModelDelta, type ModelRoster, type ModelStream } from '../src/generation/model';
 import type { PromptInputs } from '../src/generation/prompts/inputs';
-import { OpenRouterClient, OpenRouterCreditError, OpenRouterNetworkError, OpenRouterRateLimitError, type FetchFn } from '../src/openrouter';
+import { OpenRouterClient, OpenRouterCreditError, OpenRouterNetworkError, OpenRouterOutputLimitError, OpenRouterRateLimitError, type FetchFn } from '../src/openrouter';
 import { createModelSummariser, type SummariseResult, type Summariser } from '../src/generation/summarise';
 import { checkCredit, invalidateCreditCache, type CreditCheckOptions } from '../src/admission/credit';
 import { budgetExhaustedRefusal } from '../src/admission/refusals';
@@ -532,6 +533,61 @@ async function testRepairCapExhaustion(): Promise<void> {
     eq('repair-cap exhaustion: accumulated diagnostics cover all 4 rounds', terminal.diagnostics.length, 6);
     check('repair-cap exhaustion: reason is generic product prose, not a diagnostic kind', !terminal.reason.includes('raw_timer'));
   }
+}
+
+/** cost-guardrails D5: a repair that hands back the file it was given would only be bought again. */
+async function testSameFileEndsTheRepairs(): Promise<void> {
+  section('machine — a repair that returns the same file ends the repairs');
+  const failing = { diagnostics: [ERROR_DIAG], manifest: MANIFEST };
+  const clean = { diagnostics: [], manifest: MANIFEST };
+
+  // No third repair is scripted, so buying one would throw.
+  const checked: string[] = [];
+  const model = new ScriptedModelClient(ROSTER, [
+    planTurn([VALID_PLAN_JSON]), engineerTurn(['candidate-1']), repairTurn(['candidate-2']), repairTurn(['```ts\ncandidate-2\n\n```']),
+  ]);
+  const trace: RunTrace = { generationIds: [] };
+  const events = await collect(new GenerationMachine(deliveringDeps(model, checked, [failing])).run(NEW_APP_REQUEST, undefined, trace));
+  assertCompletedEnvelope('same file', events);
+  eq('same file: the run stops after the repair that changed nothing', model.requests.map((r) => r.role), ['plan', 'engineer', 'repair', 'repair']);
+  eq('same file: it is judged once more, then the run ends as repair_exhausted', [checked.length, trace.failureCode, lastFailure(events)?.reason], [3, 'repair_exhausted', REPAIR_EXHAUSTED_REASON]);
+
+  // An error a second look clears (a slow run, say) still delivers.
+  const cleared = new ScriptedModelClient(ROSTER, [planTurn([VALID_PLAN_JSON]), engineerTurn(['candidate-1']), repairTurn(['candidate-1'])]);
+  const clearedEvents = await collect(new GenerationMachine(deliveringDeps(cleared, [], [failing, clean])).run(NEW_APP_REQUEST));
+  eq('same file, clean the second time: the app is delivered', clearedEvents.at(-1)?.type, 'result');
+
+  // A warnings-only repair that changes nothing must not cost the app its error repairs.
+  const warned = new ScriptedModelClient(ROSTER, [planTurn([VALID_PLAN_JSON]), engineerTurn(['candidate-1']), repairTurn(['candidate-1']), repairTurn(['candidate-2'])]);
+  const warnedEvents = await collect(new GenerationMachine(deliveringDeps(warned, [], [{ diagnostics: [WARNING_DIAG], manifest: MANIFEST }, failing, clean])).run(NEW_APP_REQUEST));
+  eq('same file after a warnings-only repair: an error found next is still repaired', [warned.requests.length, warnedEvents.at(-1)?.type], [4, 'result']);
+}
+
+/** cost-guardrails D3: an answer cut off at its token limit. The partial text is one the check stage
+ *  would pass, so only the error stops it. */
+async function testCutOffTurns(): Promise<void> {
+  section('machine — an answer cut off at its token limit is a clear failure, never an app');
+  const cutOff = (role: 'plan' | 'engineer' | 'repair', text: string): ScriptedTurn => ({ role, deltas: [text], error: new OpenRouterOutputLimitError('cut off') });
+  const failing = { diagnostics: [ERROR_DIAG], manifest: MANIFEST };
+  const cases: { label: string; turns: ScriptedTurn[]; checks: number; attempts: number }[] = [
+    { label: 'draft', turns: [planTurn([VALID_PLAN_JSON]), cutOff('engineer', 'export default ')], checks: 0, attempts: 0 },
+    { label: 'repair', turns: [planTurn([VALID_PLAN_JSON]), engineerTurn(['candidate-1']), cutOff('repair', 'export default ')], checks: 1, attempts: 1 },
+    { label: 'plan, twice', turns: [cutOff('plan', VALID_PLAN_JSON), cutOff('plan', VALID_PLAN_JSON)], checks: 0, attempts: 0 },
+  ];
+  for (const { label, turns, checks, attempts } of cases) {
+    const checked: string[] = [];
+    const model = new ScriptedModelClient(ROSTER, turns);
+    const trace: RunTrace = { generationIds: [] };
+    const events = await collect(new GenerationMachine(deliveringDeps(model, checked, [failing])).run(NEW_APP_REQUEST, undefined, trace));
+    assertCompletedEnvelope(`cut-off ${label}`, events);
+    const failure = lastFailure(events);
+    eq(`cut-off ${label}: the failure says it was too big, and the ledger code is output_limit`, [failure?.reason, failure?.attempts, trace.failureCode], [OUTPUT_LIMIT_REASON, attempts, 'output_limit']);
+    eq(`cut-off ${label}: the partial text reaches no check, and no call follows`, [checked.length, model.requests.length], [checks, turns.length]);
+  }
+
+  const replanned = new ScriptedModelClient(ROSTER, [cutOff('plan', '{'), planTurn([VALID_PLAN_JSON]), engineerTurn(['candidate-1'])]);
+  const events = await collect(new GenerationMachine(deliveringDeps(replanned, [])).run(NEW_APP_REQUEST));
+  eq('a plan cut off once is asked for again, and the app is delivered', events.at(-1)?.type, 'result');
 }
 
 async function testPlanReaskThenFailure(): Promise<void> {
@@ -2530,6 +2586,8 @@ export async function runMachineTests(): Promise<void> {
   await testRepairThenSuccess();
   await testRepairRoleSettings();
   await testRepairCapExhaustion();
+  await testSameFileEndsTheRepairs();
+  await testCutOffTurns();
   await testPlanReaskThenFailure();
   await testPlanFailureLogsTheCodeNotTheSentence();
   await testWarningsOnlyOneRepairThenDeliver();

@@ -19,6 +19,7 @@ export type ModelErrorKind =
   | 'auth'
   | 'credit'
   | 'client'
+  | 'output_limit'
   | 'cancelled'
   | 'other';
 
@@ -60,5 +61,6 @@ export function modelFailureOf(err: unknown, signal?: AbortSignal): ModelFailure
   if (kind === 'auth' || code === 401) return failure('auth', code);
   if (kind === 'credit' || code === 402) return failure('credit', code);
   if (code !== undefined && code >= 400 && code < 500) return failure('client', code);
+  if (kind === 'output_limit') return failure('output_limit');
   return failure('other', code);
 }

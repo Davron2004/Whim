@@ -104,8 +104,6 @@ export interface ContentPolicy {
   check(input: string, route: PolicyRoute, signal?: AbortSignal, logger?: ServerLogger): Promise<PolicyCheckResult>;
 }
 
-const MAX_TOKENS = 48;
-
 /** Present in every classifier call's system message and no other model call's — a test can pick
  *  the classifier's own calls out of a roster's requests by this, without relying on an internal
  *  token-budget constant that happens to be unique today. */
@@ -240,7 +238,6 @@ export class ModelContentPolicy implements ContentPolicy {
         { role: 'system', content: classifierSystemMessage(this.opts.categories) },
         { role: 'user', content: classifierUserMessage(input) },
       ],
-      maxTokens: MAX_TOKENS,
       reasoning: 'off',
       role: 'policy',
       logger,
