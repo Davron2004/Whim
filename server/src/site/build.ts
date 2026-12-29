@@ -136,6 +136,7 @@ export type BuildSiteResult =
  *  entry: it predates the identity file, and the legal-pages deploy check describes the current
  *  manifest, which it never did. */
 export const DEPLOY_VALUE_PAGES = [
+  'index.html',
   'support.html',
   'app-link.html',
   'not-found.html',

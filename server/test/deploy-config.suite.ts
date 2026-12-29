@@ -18,6 +18,7 @@ import { spawnSync, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncRetur
 import { APP_VERSION_HEADER, BUILD_HEADER, CONSENT_HEADER, PLATFORM_HEADER, PROTOCOL_HEADER, PROTOCOL_LEVEL } from '@whim/contract';
 import { caught, check, eq, section } from './harness';
 import { captureLogs } from './log-capture';
+import { ROOT_FILES } from '../src/site/build';
 import { runWebSiteTests } from './web-site.suite';
 import { runLoadTestTests } from './loadtest.suite';
 import { PROTOCOL_HEADERS, REFUSED, TIMED_OUT, creditsResponse, healthyCredits, machinePipeline, refusedResponse, within } from './route-doubles';
@@ -816,9 +817,12 @@ const PAGES_FORBIDDEN = ['reverse_proxy', 'templates', 'encode', 'log', 'respond
 const PAGES_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'";
 const PAGES_REFERRER_POLICY = 'strict-origin-when-cross-origin';
 const ASSOCIATION_ROUTES = ['/.well-known/apple-app-site-association', '/.well-known/assetlinks.json'];
-/** Served straight from the published files, never rewritten (the pages' self-hosted fonts). */
+/** Published at the root under their own names, never rewritten. */
+const ROOT_FILE_ROUTES = ROOT_FILES.map((file) => `/${file}`);
+/** Served straight from the published files, never rewritten (the pages' pictures and icons). */
 const ASSET_ROUTES = ['/assets/*'];
 const PAGE_ROUTES: ReadonlyArray<readonly [string, string]> = [
+  ['/', 'index.html'],
   ['/privacy', 'privacy.html'],
   ['/privacy/v1', 'privacy-v1.html'],
   ['/terms', 'terms.html'],
@@ -848,13 +852,14 @@ function apiSiteProblems(site: readonly CaddyNode[], maxBodyBytes: number): stri
   return problems;
 }
 
-/** Each asset route serves the published files under its prefix as they are: no rewrite, no header. */
+/** Each root-file and asset route serves the published files as they are: no rewrite, no header. */
 function assetRouteProblems(handles: ReadonlyMap<string, CaddyNode>, siteFiles: readonly string[]): string[] {
   const problems: string[] = [];
-  for (const route of ASSET_ROUTES) {
+  for (const route of [...ROOT_FILE_ROUTES, ...ASSET_ROUTES]) {
     const lines = childLines(handles.get(route));
     if (!lines.includes('file_server') || lines.some((line) => line.startsWith('rewrite') || line.startsWith('header'))) problems.push(`${route} is not served straight from the published files`);
-    if (!siteFiles.some((file) => file.startsWith(`${route.slice(1, -2)}/`))) problems.push(`${route} serves nothing the site publishes`);
+    const published = route.endsWith('/*') ? siteFiles.some((file) => file.startsWith(route.slice(1, -1))) : siteFiles.includes(route.slice(1));
+    if (!published) problems.push(`${route} serves nothing the site publishes`);
   }
   return problems;
 }
@@ -862,7 +867,7 @@ function assetRouteProblems(handles: ReadonlyMap<string, CaddyNode>, siteFiles: 
 function pagesRouteProblems(site: readonly CaddyNode[], siteFiles: readonly string[]): string[] {
   const problems: string[] = [];
   const handles = new Map(site.filter((node) => directiveOf(node) === 'handle').map((node) => [node.tokens.slice(1).join(' '), node]));
-  const expected = [...ASSOCIATION_ROUTES, ...PAGE_ROUTES.slice(0, -2).map(([route]) => route), ...ASSET_ROUTES, ...PAGE_ROUTES.slice(-2).map(([route]) => route)];
+  const expected = [...ASSOCIATION_ROUTES, ...PAGE_ROUTES.slice(0, -2).map(([route]) => route), ...ROOT_FILE_ROUTES, ...ASSET_ROUTES, ...PAGE_ROUTES.slice(-2).map(([route]) => route)];
   if (!sameList([...handles.keys()], expected)) {
     problems.push(`the pages routes are [${[...handles.keys()].map((route) => route || '(catch-all)').join(', ')}], not the D21 route table`);
   }
@@ -882,7 +887,9 @@ function pagesRouteProblems(site: readonly CaddyNode[], siteFiles: readonly stri
   return problems;
 }
 
-function pagesSiteProblems(site: readonly CaddyNode[], siteFiles: readonly string[]): string[] {
+/** The pages site, as either Caddyfile holds it: the published files under `root`, the D21 route table
+ *  and headers, and nothing that proxies, templates or logs. */
+function pagesSiteProblems(site: readonly CaddyNode[], siteFiles: readonly string[], root: string): string[] {
   const problems: string[] = [];
   for (const node of walkCaddy(site)) {
     if (PAGES_FORBIDDEN.includes(directiveOf(node))) problems.push(`the pages site uses ${directiveOf(node)} (line ${node.line})`);
@@ -893,7 +900,7 @@ function pagesSiteProblems(site: readonly CaddyNode[], siteFiles: readonly strin
   for (const node of site) {
     if (!['root', 'header', 'handle'].includes(directiveOf(node))) problems.push(`the pages site has a top-level ${directiveOf(node)} (line ${node.line})`);
   }
-  if (!site.some((node) => lineOf(node) === 'root * /srv/site/current')) problems.push('the pages site root is not /srv/site/current');
+  if (!site.some((node) => lineOf(node) === `root * ${root}`)) problems.push(`the pages site root is not ${root}`);
   return [...problems, ...pagesHeaderProblems(site), ...pagesRouteProblems(site, siteFiles)];
 }
 
@@ -908,8 +915,9 @@ function pagesHeaderProblems(site: readonly CaddyNode[]): string[] {
   return problems;
 }
 
-/** deploy/cloudrun/Caddyfile: its one site is the pages host, sending the same headers. */
-function cloudRunCaddyfileProblems(text: string): string[] {
+/** deploy/cloudrun/Caddyfile, the one production runs: its one site is the pages host, with the same
+ *  route table and headers as deploy/Caddyfile's, over the files site.Dockerfile copies in. */
+function cloudRunCaddyfileProblems(text: string, siteFiles: readonly string[]): string[] {
   let nodes: CaddyNode[];
   try {
     nodes = parseCaddyfile(text);
@@ -918,7 +926,7 @@ function cloudRunCaddyfileProblems(text: string): string[] {
   }
   const sites = nodes.filter((node) => node !== globalOptionsOf(nodes));
   if (sites.length !== 1) return [`the Cloud Run Caddyfile has ${sites.length} sites, not the pages site alone`];
-  return pagesHeaderProblems(sites[0]!.children);
+  return pagesSiteProblems(sites[0]!.children, siteFiles, '/srv/site');
 }
 
 /** The address-less first block: Caddy's global options. */
@@ -1011,7 +1019,7 @@ function caddyfileProblems(text: string, maxBodyBytes: number, siteFiles: readon
   return [
     ...(addresses.join(', ') === '{$WHIM_API_HOST}, {$WHIM_WEB_HOST}' ? [] : [`the Caddyfile's sites are ${addresses.join(', ')}`]),
     ...apiSiteProblems(api?.children ?? [], maxBodyBytes),
-    ...pagesSiteProblems(pages?.children ?? [], siteFiles),
+    ...pagesSiteProblems(pages?.children ?? [], siteFiles, '/srv/site/current'),
   ];
 }
 
@@ -1412,6 +1420,7 @@ const DNS_READY: readonly StubRule[] = [
 ];
 const HTML = 'text/html; charset=utf-8';
 const PAGES_UP: readonly StubRule[] = [
+  [`*https://${WEB_HOST}/`, 0, `200|${HTML}|`, '<html>'],
   [`*https://${WEB_HOST}/privacy`, 0, `200|${HTML}|`, '<html>'],
   [`*https://${WEB_HOST}/privacy/v1`, 0, `200|${HTML}|`, '<html>'],
   [`*https://${WEB_HOST}/terms`, 0, `200|${HTML}|`, '<html>'],
@@ -1422,6 +1431,10 @@ const PAGES_UP: readonly StubRule[] = [
   [`*https://${WEB_HOST}/beta`, 0, `200|${HTML}||${PAGES_CSP}`, '<html>'],
   [`*https://${WEB_HOST}/beta/thanks`, 0, `200|${HTML}|`, '<html>'],
   [`*https://${WEB_HOST}/beta/retry`, 0, `200|${HTML}|`, '<html>'],
+  [`*https://${WEB_HOST}/robots.txt`, 0, '200|text/plain; charset=utf-8|', 'User-agent: *'],
+  [`*https://${WEB_HOST}/sitemap.xml`, 0, '200|text/xml; charset=utf-8|', '<urlset>'],
+  [`*https://${WEB_HOST}/favicon.ico`, 0, '200|image/vnd.microsoft.icon|', 'icon'],
+  [`*https://${WEB_HOST}/assets/share.png`, 0, '200|image/png|', 'png'],
   [`*https://${WEB_HOST}/nope`, 0, `404|${HTML}|`, '<html>'],
   [`*https://${WEB_HOST}/.well-known/*`, 0, '404|application/json|', ''],
 ];
@@ -2781,6 +2794,11 @@ async function smokeBetaTests(): Promise<void> {
   const missingRoute = smokeWith([[`*https://${API_HOST}/beta/signup`, 0, '404|text/plain|', ''], ...API_UP, ...PAGES_UP]);
   check('smoke fails against a server without the signup route', missingRoute.run.status === 1 && missingRoute.run.stderr.includes(`https://${API_HOST}/beta/signup with the trap field filled answered 404`), missingRoute.run.stderr);
 
+  const noHome = smokeWith([[`*https://${WEB_HOST}/`, 0, `404|${HTML}|`, '<html>'], ...API_UP, ...PAGES_UP]);
+  check('smoke fails when the homepage is not served, naming it', noHome.run.status === 1 && noHome.run.stderr.includes(`https://${WEB_HOST}/ answered 404`) && noHome.run.stderr.includes('1 smoke check(s) failed'), noHome.run.stderr);
+  const htmlSitemap = smokeWith([[`*https://${WEB_HOST}/sitemap.xml`, 0, `404|${HTML}|`, '<html>'], ...API_UP, ...PAGES_UP]);
+  check('smoke fails when /sitemap.xml falls through to the not-found page', htmlSitemap.run.status === 1 && htmlSitemap.run.stderr.includes(`https://${WEB_HOST}/sitemap.xml answered 404`), htmlSitemap.run.stderr);
+
   const pagesOnly = smokeWith(PAGES_UP, ['--pages-only']);
   eq('smoke --pages-only passes, checking the beta pages', [pagesOnly.run.status, ['/beta', '/beta/thanks', '/beta/retry'].every((page) => pagesOnly.curls.some((line) => line.endsWith(`https://${WEB_HOST}${page}`)))], [0, true]);
   check('  ... and makes no request to the API host', pagesOnly.curls.every((line) => !line.includes(API_HOST)), pagesOnly.curls.join(' / '));
@@ -4098,6 +4116,7 @@ function caddyTests(files: ReadonlyMap<string, string>, maxBodyBytes: number, si
   red('dropping flush_interval -1 fails', plant(caddyfile, '\t\tflush_interval -1\n', ''), 'flush_interval -1');
   red('dropping font-src \'self\' fails', plant(caddyfile, "; font-src 'self'\"", '"'), 'Content-Security-Policy');
   red('allowing a remote font origin fails', plant(caddyfile, "; font-src 'self'\"", "; font-src 'self' https://fonts.gstatic.com\""), 'Content-Security-Policy');
+  red('dropping the / route fails', plant(caddyfile, '\thandle / {\n', '\thandle /home {\n'), 'not the D21 route table');
   red('dropping the /beta/thanks route fails', plant(caddyfile, '\thandle /beta/thanks {\n\t\trewrite * /beta-thanks.html\n', '\thandle /beta/thanks-page {\n\t\trewrite * /beta-thanks.html\n'), 'not the D21 route table');
   red('rewriting /assets/* to a page fails', plant(caddyfile, '\thandle /assets/* {\n', '\thandle /assets/* {\n\t\trewrite * /beta.html\n'), '/assets/* is not served straight');
   const referrer = `\t\tReferrer-Policy ${PAGES_REFERRER_POLICY}\n`;
@@ -4105,9 +4124,20 @@ function caddyTests(files: ReadonlyMap<string, string>, maxBodyBytes: number, si
   red('a no-referrer pages policy (signup posts would carry Origin: null) fails', plant(caddyfile, referrer, '\t\tReferrer-Policy no-referrer\n'), `Referrer-Policy ${PAGES_REFERRER_POLICY}`);
 
   const cloudRunCaddyfile = files.get('deploy/cloudrun/Caddyfile') ?? '';
-  checkClean('the Cloud Run pages Caddyfile sends the pages CSP, nosniff and Referrer-Policy strict-origin-when-cross-origin', cloudRunCaddyfileProblems(cloudRunCaddyfile));
-  checkCaught('  red: dropping the Cloud Run Referrer-Policy fails', cloudRunCaddyfileProblems(plant(cloudRunCaddyfile, referrer, '')), `Referrer-Policy ${PAGES_REFERRER_POLICY}`);
-  checkCaught('  red: a same-origin Cloud Run policy (signup posts would carry Origin: null) fails', cloudRunCaddyfileProblems(plant(cloudRunCaddyfile, referrer, '\t\tReferrer-Policy same-origin\n')), `Referrer-Policy ${PAGES_REFERRER_POLICY}`);
+  checkClean('the Cloud Run pages Caddyfile, the one production runs, serves exactly the D21 route table from /srv/site with the pages CSP, nosniff and Referrer-Policy', cloudRunCaddyfileProblems(cloudRunCaddyfile, siteFiles));
+  const cloudRed = (name: string, text: string, needle: string): void => checkCaught(`  red: ${name}`, cloudRunCaddyfileProblems(text, siteFiles), needle);
+  cloudRed('dropping the Cloud Run Referrer-Policy fails', plant(cloudRunCaddyfile, referrer, ''), `Referrer-Policy ${PAGES_REFERRER_POLICY}`);
+  cloudRed('a same-origin Cloud Run policy (signup posts would carry Origin: null) fails', plant(cloudRunCaddyfile, referrer, '\t\tReferrer-Policy same-origin\n'), `Referrer-Policy ${PAGES_REFERRER_POLICY}`);
+  const pageHandle = (route: string, file: string): string => `\thandle ${route} {\n\t\trewrite * /${file}\n\t\tfile_server {\n\t\t\tdisable_canonical_uris\n\t\t}\n\t}\n`;
+  for (const [route, file] of [['/', 'index.html'], ['/beta/thanks', 'beta-thanks.html']] as const) {
+    cloudRed(`dropping the Cloud Run ${route} route fails`, plant(cloudRunCaddyfile, pageHandle(route, file), ''), 'not the D21 route table');
+  }
+  cloudRed('a Cloud Run / that serves another page fails', plant(cloudRunCaddyfile, 'rewrite * /index.html', 'rewrite * /beta.html'), '/ does not rewrite to /index.html');
+  cloudRed('rewriting the Cloud Run /robots.txt to a page fails', plant(cloudRunCaddyfile, '\thandle /robots.txt {\n', '\thandle /robots.txt {\n\t\trewrite * /not-found.html\n'), '/robots.txt is not served straight');
+  cloudRed('a Cloud Run catch-all that answers 200 fails', plant(cloudRunCaddyfile, '\t\t\tstatus 404\n', ''), 'does not answer 404');
+  cloudRed('a Cloud Run file_server that can redirect fails', plant(cloudRunCaddyfile, '\t\trewrite * /index.html\n\t\tfile_server {\n\t\t\tdisable_canonical_uris\n\t\t}\n', '\t\trewrite * /index.html\n\t\tfile_server\n'), 'it lacks disable_canonical_uris');
+  cloudRed('a Cloud Run root the image does not fill fails', plant(cloudRunCaddyfile, 'root * /srv/site\n', 'root * /srv/site/current\n'), 'root is not /srv/site');
+  cloudRed('a page the build does not publish fails', plant(cloudRunCaddyfile, 'rewrite * /support.html', 'rewrite * /help.html'), '/support does not rewrite to /support.html');
 
   checkClean("Caddy's default logger deletes the request headers and the client's address from a real reverse-proxy line", caddyLogProblems(caddyfile, CADDY_PROXY_ABORT_LINE));
   const logRed = (name: string, text: string, needle: string): void => checkCaught(`  red: ${name}`, caddyLogProblems(text, CADDY_PROXY_ABORT_LINE), needle);

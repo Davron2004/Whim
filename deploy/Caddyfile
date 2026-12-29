@@ -31,7 +31,7 @@
 
 # The pages host: the published static site and nothing else. Routes rewrite internally to flat
 # files, so no answer is a redirect (Apple and Android refuse an association file behind one).
-# /assets/* serves the pages' self-hosted fonts as published; font-src 'self' lets only those load.
+# /robots.txt, /sitemap.xml, /favicon.ico and /assets/* are served as published.
 # The /beta form posts to the API site's /beta/signup, which answers with a redirect back here.
 # Referrer-Policy keeps that post's Origin the pages origin, which the signup route requires: under
 # no-referrer or same-origin a browser sends Origin: null.
@@ -51,6 +51,12 @@
 	}
 	handle /.well-known/assetlinks.json {
 		header Content-Type application/json
+		file_server {
+			disable_canonical_uris
+		}
+	}
+	handle / {
+		rewrite * /index.html
 		file_server {
 			disable_canonical_uris
 		}
@@ -105,6 +111,21 @@
 	}
 	handle /beta/retry {
 		rewrite * /beta-retry.html
+		file_server {
+			disable_canonical_uris
+		}
+	}
+	handle /robots.txt {
+		file_server {
+			disable_canonical_uris
+		}
+	}
+	handle /sitemap.xml {
+		file_server {
+			disable_canonical_uris
+		}
+	}
+	handle /favicon.ico {
 		file_server {
 			disable_canonical_uris
 		}

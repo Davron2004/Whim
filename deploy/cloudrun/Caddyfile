@@ -40,6 +40,12 @@
 			disable_canonical_uris
 		}
 	}
+	handle / {
+		rewrite * /index.html
+		file_server {
+			disable_canonical_uris
+		}
+	}
 	handle /privacy {
 		rewrite * /privacy.html
 		file_server {
@@ -90,6 +96,21 @@
 	}
 	handle /beta/retry {
 		rewrite * /beta-retry.html
+		file_server {
+			disable_canonical_uris
+		}
+	}
+	handle /robots.txt {
+		file_server {
+			disable_canonical_uris
+		}
+	}
+	handle /sitemap.xml {
+		file_server {
+			disable_canonical_uris
+		}
+	}
+	handle /favicon.ico {
 		file_server {
 			disable_canonical_uris
 		}
