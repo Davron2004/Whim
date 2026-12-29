@@ -28,6 +28,7 @@ import { check, eq, caught, section } from './harness';
 import { captureLogs } from './log-capture';
 import { OpenRouterClient } from '../src/openrouter';
 import type { FetchFn } from '../src/openrouter';
+import { loadServerConfig } from '../src/config';
 import { defaultModelRoster, isOutputLimitError, openRouterModelClient, type ModelCallLabel, type ModelDelta, type ModelRoster } from '../src/generation/model';
 import { ScriptedModelClient } from './scripted-model';
 import type { CapturedRequest } from './scripted-model';
@@ -142,9 +143,9 @@ async function testModelClientAdapter(): Promise<void> {
     const code = { prompt: 0.3, completion: 1 };
     const expected: Record<ModelCallLabel, { max_tokens: number; max_price: typeof short | undefined }> = {
       policy: { max_tokens: 48, max_price: short },
-      clarify: { max_tokens: 1000, max_price: short },
-      rewrite: { max_tokens: 2000, max_price: short },
-      summary: { max_tokens: 400, max_price: short },
+      clarify: { max_tokens: 2000, max_price: short },
+      rewrite: { max_tokens: 2003, max_price: short },
+      summary: { max_tokens: 800, max_price: short },
       plan: { max_tokens: 8000, max_price: short },
       probe: { max_tokens: 1, max_price: undefined },
       generate: { max_tokens: 64_000, max_price: code },
@@ -157,6 +158,24 @@ async function testModelClientAdapter(): Promise<void> {
       const body = JSON.parse((captured?.init?.body as string) ?? '{}') as { max_tokens?: number; provider?: { max_price?: unknown } };
       eq(`adapter: a ${role} call sends its max_tokens and price cap`, { max_tokens: body.max_tokens, max_price: body.provider?.max_price }, expected[role]);
     }
+  }
+
+  // A rewrite repeats the request twice, so its limit grows with it: the longest allowed prompt must
+  // fit in the language that takes the most tokens (Amharic, 0.744 a byte, measured 2026-12-28).
+  {
+    const { maxPromptBytes } = loadServerConfig({});
+    const rewriteLimit = async (user: string): Promise<number> => {
+      let captured: { url: string; init?: RequestInit } | undefined;
+      const openRouter = new OpenRouterClient(makeSseFetch(SUCCESS_FRAMES, (call) => { captured = call; }));
+      const messages = [{ role: 'system' as const, content: 'S'.repeat(9000) }, { role: 'user' as const, content: user }];
+      await drain(openRouterModelClient(openRouter).stream({ model: 'x/y', messages, reasoning: 'off', role: 'rewrite' }).deltas);
+      return (JSON.parse(captured?.init?.body as string) as { max_tokens: number }).max_tokens;
+    };
+    const longest = 'በ'.repeat(Math.floor(maxPromptBytes / 3));
+    const limit = await rewriteLimit(longest);
+    check('adapter: the longest allowed Amharic prompt can be rewritten, prompt and plan', limit >= 2 * 0.744 * maxPromptBytes, String(limit));
+    eq('adapter: the same bytes of Russian get the same room', await rewriteLimit('п'.repeat(maxPromptBytes / 2)), 2000 + 1.5 * maxPromptBytes);
+    eq('adapter: the limit has a ceiling whatever is sent beside the prompt', await rewriteLimit('a'.repeat(65_536)), 32_000);
   }
 
   // A cut-off answer fails every call but the two that can use one.

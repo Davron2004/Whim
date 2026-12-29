@@ -493,8 +493,9 @@ change a model.
 ### Output limits
 
 Every model call states a `max_tokens` (`CALL_LIMITS` in `server/src/generation/model.ts`, thinking
-included): draft 64,000, repair 24,000, internal plan 8,000, rewrite 2,000, clarify 1,000, summary
-400, safety check 48. An answer that runs into it is a failed call (`errorKind: "output_limit"` on its `model call` line), never a short
+included): draft 64,000, repair 24,000, internal plan 8,000, rewrite 2,000 plus 1.5 for every byte
+of the request (at most 32,000), clarify 2,000, summary 800, safety check 48. An answer that runs
+into it is a failed call (`errorKind: "output_limit"` on its `model call` line), never a short
 answer: a draft or repair ends the run with "This turned out
 too big to make in one go. Try asking for something simpler." and the ledger code `output_limit`;
 a plan and a rewrite are asked for once more first; a summary is left out. The repair limit assumes

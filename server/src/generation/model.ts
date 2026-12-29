@@ -40,8 +40,9 @@ export type PriceClass = 'short' | 'code';
 
 /** What one kind of model call may cost at most (cost-guardrails D3, D4). */
 export interface CallLimits {
-  /** `max_tokens` on the wire: visible text and reasoning together. */
-  readonly maxTokens: number;
+  /** `max_tokens` on the wire: visible text and reasoning together. A function of the user message's
+   *  UTF-8 bytes for a call that restates what the user wrote. */
+  readonly maxTokens: number | ((inputBytes: number) => number);
   /** `'none'`: no price cap. */
   readonly priceClass: PriceClass | 'none';
   /** The longest the call may wait, in all, for the provider account's in-flight budget to clear
@@ -54,6 +55,13 @@ export interface CallLimits {
   readonly acceptsCutOff: boolean;
 }
 
+/** A rewrite states the request twice, as the rewritten prompt and as plan rows. The most tokens per
+ *  byte measured in any language was 0.75, for Amharic (Russian 0.16, English 0.24, Khmer 0.46;
+ *  DeepSeek-V3's published tokenizer, 2026-12-28), so a `WHIM_MAX_PROMPT_BYTES` prompt gets 26,576.
+ *  Sized per request because OpenRouter holds the whole `max_tokens` against the in-flight budget.
+ *  The ceiling is for answers sent beside the prompt, which only the body cap bounds. */
+const rewriteMaxTokens = (inputBytes: number): number => Math.min(32_000, 2000 + Math.ceil(2 * 0.75 * inputBytes));
+
 /** Every kind of call's limits. An exhaustive record, so a new `ModelCallLabel` can't be added
  *  without deciding them. The longest code answer measured by 2026-12-28 was 43.8k tokens; `repair`
  *  assumes reasoning off (`WHIM_REPAIR_REASONING=off`), where 7.4k was the longest. The policy check
@@ -61,9 +69,9 @@ export interface CallLimits {
  *  answers at all, so a cap must not narrow who may. */
 export const CALL_LIMITS: Readonly<Record<ModelCallLabel, CallLimits>> = {
   policy: { maxTokens: 48, priceClass: 'short', inFlightWaitMs: 0, acceptsCutOff: true },
-  clarify: { maxTokens: 1000, priceClass: 'short', inFlightWaitMs: 20_000, acceptsCutOff: false },
-  rewrite: { maxTokens: 2000, priceClass: 'short', inFlightWaitMs: 20_000, acceptsCutOff: false },
-  summary: { maxTokens: 400, priceClass: 'short', inFlightWaitMs: 3000, acceptsCutOff: false },
+  clarify: { maxTokens: 2000, priceClass: 'short', inFlightWaitMs: 20_000, acceptsCutOff: false },
+  rewrite: { maxTokens: rewriteMaxTokens, priceClass: 'short', inFlightWaitMs: 20_000, acceptsCutOff: false },
+  summary: { maxTokens: 800, priceClass: 'short', inFlightWaitMs: 3000, acceptsCutOff: false },
   plan: { maxTokens: 8000, priceClass: 'short', inFlightWaitMs: 60_000, acceptsCutOff: false },
   generate: { maxTokens: 64_000, priceClass: 'code', inFlightWaitMs: 60_000, acceptsCutOff: false },
   repair: { maxTokens: 24_000, priceClass: 'code', inFlightWaitMs: 60_000, acceptsCutOff: false },
@@ -303,10 +311,11 @@ export function openRouterModelClient(client: OpenRouterClient): ModelClient {
   return {
     stream(req: ModelRequest, signal?: AbortSignal): ModelStream {
       const { maxTokens, priceClass, inFlightWaitMs, acceptsCutOff } = CALL_LIMITS[req.role];
+      const inputBytes = req.messages.reduce((sum, m) => sum + (m.role === 'user' ? Buffer.byteLength(m.content, 'utf8') : 0), 0);
       return client.stream({
         model: req.model,
         messages: req.messages,
-        maxTokens,
+        maxTokens: typeof maxTokens === 'number' ? maxTokens : maxTokens(inputBytes),
         priceClass: priceClass === 'none' ? undefined : priceClass,
         afterFailure: req.afterFailure,
         inFlightWaitMs,

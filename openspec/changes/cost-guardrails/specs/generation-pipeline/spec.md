@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Every model call has an output limit, and a cut-off answer is a failed call
-Every model call SHALL state a `max_tokens` decided by its kind in one exhaustive table: 64000 for writing code, 24000 for a repair, 8000 for the internal plan, 2000 for a rewrite, 1000 for clarify, 400 for the summary, 48 for the safety check and 1 for the breaker probe.
+Every model call SHALL state a `max_tokens` decided by its kind in one exhaustive table: 64000 for writing code, 24000 for a repair, 8000 for the internal plan, 2000 for clarify, 800 for the summary, 48 for the safety check and 1 for the breaker probe. A rewrite, which states the request twice, SHALL have 2000 plus 1.5 tokens for every UTF-8 byte of the user message, up to 32000, so the longest allowed prompt fits in any script.
 
 A call whose answer the provider reports as cut off at that limit (`finish_reason: 'length'`) SHALL fail with `errorKind: 'output_limit'` instead of completing, except the safety check, which judges its text as it always does, and the probe. It is not an upstream failure. The partial text SHALL never be checked, built, shaped into an answer or delivered:
 - a cut-off draft or repair ends the run in one `failure` saying the app was too big to make in one go, with the ledger code `output_limit` and no resend;
@@ -16,6 +16,10 @@ A call whose answer the provider reports as cut off at that limit (`finish_reaso
 #### Scenario: A runaway plan gets a second try
 - **WHEN** the plan is cut off once and whole the second time
 - **THEN** the run goes on to write the code
+
+#### Scenario: The longest prompt can be rewritten in a token-heavy script
+- **WHEN** a rewrite is asked for a 16384-byte prompt in Amharic (about 0.75 tokens a byte)
+- **THEN** its `max_tokens` is at least twice the prompt's own tokens
 
 #### Scenario: A new kind of call must decide its limit
 - **WHEN** a new model-call label is added without an entry in the table
