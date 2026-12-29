@@ -28,7 +28,7 @@ import { check, eq, caught, section } from './harness';
 import { captureLogs } from './log-capture';
 import { OpenRouterClient } from '../src/openrouter';
 import type { FetchFn } from '../src/openrouter';
-import { defaultModelRoster, openRouterModelClient, type ModelDelta, type ModelRoster } from '../src/generation/model';
+import { defaultModelRoster, isOutputLimitError, openRouterModelClient, type ModelCallLabel, type ModelDelta, type ModelRoster } from '../src/generation/model';
 import { ScriptedModelClient } from './scripted-model';
 import type { CapturedRequest } from './scripted-model';
 import { loadSdkReference, loadFewShotExamples, loadPromptInputs, loadContentPolicyDocument, PromptInputError } from '../src/generation/prompts/inputs';
@@ -100,7 +100,7 @@ async function testModelClientAdapter(): Promise<void> {
   // A full ModelRequest through the adapter: every field `openRouterModelClient` claims to map
   // (design D3's "thin pass-through") must actually reach the outgoing body, and the abort signal
   // must reach the transport by identity — not just the one field (model id) a narrower test would
-  // catch a dropped `maxTokens` or `reasoning` from missing entirely.
+  // catch a dropped `reasoning` from missing entirely.
   {
     const controller = new AbortController();
     let captured: { url: string; init?: RequestInit } | undefined;
@@ -110,7 +110,6 @@ async function testModelClientAdapter(): Promise<void> {
       {
         model: 'test-vendor/engineer-model',
         messages: [{ role: 'user', content: 'hi' }],
-        maxTokens: 4096,
         reasoning: 'on',
         role: 'generate',
       },
@@ -121,7 +120,6 @@ async function testModelClientAdapter(): Promise<void> {
     check('adapter: request captured', captured !== undefined);
     const body = JSON.parse((captured?.init?.body as string) ?? '{}') as Record<string, unknown>;
     eq('adapter: model id passthrough is verbatim', body.model, 'test-vendor/engineer-model');
-    eq('adapter: maxTokens reaches the wire as max_tokens', body.max_tokens, 4096);
     eq('adapter: reasoning:\'on\' reaches the wire as {enabled:true}', body.reasoning, { enabled: true });
     check('adapter: abort signal forwarded by identity', captured?.init?.signal === controller.signal);
     check('adapter: the role label never reaches the wire body', !('role' in body));
@@ -136,7 +134,41 @@ async function testModelClientAdapter(): Promise<void> {
     await drain(deltas);
     const body = JSON.parse((captured?.init?.body as string) ?? '{}') as Record<string, unknown>;
     check('adapter: reasoning:\'default\' never asks the provider for it', !('reasoning' in body));
-    check('adapter: maxTokens unset is never sent', !('max_tokens' in body));
+  }
+
+  // Every kind of call states its output cap and runs under its class's price cap (cost-guardrails D3, D4).
+  {
+    const short = { prompt: 0.1, completion: 0.3 };
+    const code = { prompt: 0.3, completion: 1 };
+    const expected: Record<ModelCallLabel, { max_tokens: number; max_price: typeof short }> = {
+      policy: { max_tokens: 48, max_price: short },
+      clarify: { max_tokens: 1000, max_price: short },
+      rewrite: { max_tokens: 2000, max_price: short },
+      summary: { max_tokens: 400, max_price: short },
+      plan: { max_tokens: 8000, max_price: short },
+      probe: { max_tokens: 1, max_price: short },
+      generate: { max_tokens: 64_000, max_price: code },
+      repair: { max_tokens: 24_000, max_price: code },
+    };
+    for (const role of Object.keys(expected) as ModelCallLabel[]) {
+      let captured: { url: string; init?: RequestInit } | undefined;
+      const openRouter = new OpenRouterClient(makeSseFetch(SUCCESS_FRAMES, (call) => { captured = call; }), { maxPrice: { short, code } });
+      await drain(openRouterModelClient(openRouter).stream({ model: 'x/y', messages: [{ role: 'user', content: 'hi' }], reasoning: 'off', role }).deltas);
+      const body = JSON.parse((captured?.init?.body as string) ?? '{}') as { max_tokens?: number; provider?: { max_price?: unknown } };
+      eq(`adapter: a ${role} call sends its max_tokens and price cap`, { max_tokens: body.max_tokens, max_price: body.provider?.max_price }, expected[role]);
+    }
+  }
+
+  // A cut-off answer fails every call but the two that can use one.
+  {
+    const cutOff = ['data: {"id":"g","choices":[{"index":0,"delta":{"content":"half"},"finish_reason":"length"}]}\n\n'];
+    const failed: string[] = [];
+    for (const role of ['policy', 'clarify', 'rewrite', 'summary', 'plan', 'generate', 'repair', 'probe'] as const) {
+      const { deltas, usage } = openRouterModelClient(new OpenRouterClient(makeSseFetch(cutOff))).stream({ model: 'x/y', messages: [{ role: 'user', content: 'hi' }], reasoning: 'off', role });
+      usage.catch(() => undefined);
+      if (isOutputLimitError(await caught(async () => { await drain(deltas); }))) failed.push(role);
+    }
+    eq('adapter: an answer cut off at the limit fails the call, except the classifier and the probe', failed, ['clarify', 'rewrite', 'summary', 'plan', 'generate', 'repair']);
   }
 }
 

@@ -33,7 +33,7 @@ import { defaultModelRoster, type ModelClient, type ModelDelta, type ModelRoster
 import { ResolveTracker, type GenerationStats, type UsageAndCostTransport } from '../src/usage/resolve';
 import { ScriptedModelClient, type ScriptedTurn } from './scripted-model';
 import { REFUSAL_HINTS } from '../src/admission/refusals';
-import { OpenRouterAuthError, OpenRouterCreditError, OpenRouterNetworkError, OpenRouterRateLimitError } from '../src/openrouter';
+import { OpenRouterAuthError, OpenRouterCreditError, OpenRouterNetworkError, OpenRouterOutputLimitError, OpenRouterRateLimitError } from '../src/openrouter';
 import { PROTOCOL_HEADERS, healthyCredits } from './route-doubles';
 import { ApiError, ServiceRefusalCode, type Usage } from '@whim/contract';
 
@@ -1062,6 +1062,33 @@ async function testClassifierCreditExhaustionIsBudgetExhausted(): Promise<void> 
   invalidateCreditCache();
 }
 
+/** cost-guardrails D3: a reply cut off at its token limit is never shaped into an answer. */
+async function testCutOffRepliesAreNeverAnswers(): Promise<void> {
+  section('Clarify and rewrite: a reply cut off at its token limit is not an answer');
+  const cutOff = (role: 'clarify' | 'rewrite', text: string): ScriptedTurn => ({ role, deltas: [text], error: new OpenRouterOutputLimitError('cut off') });
+  // Each partial text would pass for a whole answer: valid JSON, and prose the rewrite takes as is.
+  const questions = '{"questions":[]}';
+  const plan = '{"rewrittenPrompt":"A counter","plan":[{"label":"Count","text":"Show the count"}]}';
+  const cases: ReadonlyArray<{ name: string; route: 'clarify' | 'rewrite'; turns: ScriptedTurn[]; status: number; calls: number }> = [
+    { name: 'clarify, cut off', route: 'clarify', turns: [cutOff('clarify', questions)], status: 502, calls: 1 },
+    { name: 'rewrite, cut off twice', route: 'rewrite', turns: [cutOff('rewrite', 'A counter that'), cutOff('rewrite', plan)], status: 502, calls: 2 },
+    { name: 'rewrite, cut off then whole', route: 'rewrite', turns: [cutOff('rewrite', 'A counter that'), { role: 'rewrite', deltas: [plan] }], status: 200, calls: 2 },
+    { name: 'rewrite, prose then cut off', route: 'rewrite', turns: [{ role: 'rewrite', deltas: ['A counter'] }, cutOff('rewrite', plan)], status: 200, calls: 2 },
+  ];
+  for (const { name, route, turns, status, calls } of cases) {
+    invalidateCreditCache();
+    const model = new ScriptedModelClient(ROSTER, turns);
+    const usageStore = new InMemoryUsageStore();
+    const { app } = testApp({ model, usageStore });
+    const res = await post(app, `/v1/${route}`, { prompt: 'a counter' }, DEVICE_HEADER);
+    eq(`${name}: status and model calls`, [res.status, model.requests.length], [status, calls]);
+    const body = (await res.json()) as { error?: string; rewrittenPrompt?: string };
+    eq(`${name}: the answer`, status === 502 ? body.error : body.rewrittenPrompt, status === 502 ? 'model_failure' : 'A counter');
+    const ledger = (await usageStore.deviceRecords(DEVICE_ID)).ledger;
+    eq(`${name}: the ledger row`, ledger.map((row) => [row.outcome, row.failureReason]), [status === 502 ? ['error', 'model_failure'] : ['ok', null]]);
+  }
+}
+
 async function testFailedClassifierUsageStillResolvesById(): Promise<void> {
   section('Classifier IDs survive a stream failure before usage');
 
@@ -1615,6 +1642,7 @@ export async function runRoutesUnaryTests(): Promise<void> {
   await testMalformedClassifierVerdictKeepsAccounting();
   await testUpstreamClassifierFailureIsPolicyUnavailable();
   await testClassifierCreditExhaustionIsBudgetExhausted();
+  await testCutOffRepliesAreNeverAnswers();
   await testFailedClassifierUsageStillResolvesById();
   await testClassifierCreditedOnceOnUnaryEndings();
   await testBudgetExhaustedMidCall();

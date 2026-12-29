@@ -34,18 +34,48 @@ export type ReasoningSetting = 'off' | 'on' | 'low' | 'medium' | 'high' | 'defau
  *  provider breaker's `probe` resolves from `engineer`. */
 export type ModelCallLabel = 'policy' | 'clarify' | 'rewrite' | 'summary' | 'plan' | 'generate' | 'repair' | 'probe';
 
+/** Which of the operator's two provider price caps a call runs under (cost-guardrails D4,
+ *  `WHIM_MAX_PRICE_SHORT` / `WHIM_MAX_PRICE_CODE`). */
+export type PriceClass = 'short' | 'code';
+
+/** What one kind of model call may cost at most (cost-guardrails D3, D4). */
+export interface CallLimits {
+  /** `max_tokens` on the wire: visible text and reasoning together. */
+  readonly maxTokens: number;
+  readonly priceClass: PriceClass;
+  /** Whether an answer that ran into `maxTokens` is still the answer. `false` fails the call with an
+   *  output-limit error (`isOutputLimitError`), so a caller can't mistake a cut-off answer for a
+   *  whole one. The classifier judges its text either way (a cut verdict doesn't parse, and is
+   *  retried), and the probe asks for a single token on purpose. */
+  readonly acceptsCutOff: boolean;
+}
+
+/** Every kind of call's limits. An exhaustive record, so a new `ModelCallLabel` can't be added
+ *  without deciding them. The longest code answer measured by 2026-12-28 was 43.8k tokens; `repair`
+ *  assumes reasoning off (`WHIM_REPAIR_REASONING=off`), where 7.4k was the longest. */
+export const CALL_LIMITS: Readonly<Record<ModelCallLabel, CallLimits>> = {
+  policy: { maxTokens: 48, priceClass: 'short', acceptsCutOff: true },
+  clarify: { maxTokens: 1000, priceClass: 'short', acceptsCutOff: false },
+  rewrite: { maxTokens: 2000, priceClass: 'short', acceptsCutOff: false },
+  summary: { maxTokens: 400, priceClass: 'short', acceptsCutOff: false },
+  plan: { maxTokens: 8000, priceClass: 'short', acceptsCutOff: false },
+  generate: { maxTokens: 64_000, priceClass: 'code', acceptsCutOff: false },
+  repair: { maxTokens: 24_000, priceClass: 'code', acceptsCutOff: false },
+  probe: { maxTokens: 1, priceClass: 'short', acceptsCutOff: true },
+};
+
 export interface ModelRequest {
   /** The resolved model id for this turn — the caller picks it via a `ModelRoster`; a
    *  `ModelClient`/adapter NEVER resolves a role to an id itself. */
   model: string;
   messages: ModelMessage[];
-  maxTokens?: number;
   temperature?: number;
   /** REQUIRED (design D1): the type checker rejects a call site that forgets to decide. A roster
    *  role's own setting (`RoleSetting.reasoning`) is the usual source; the content-policy classifier
    *  is the one call site that always states `'off'` directly, never through the roster. */
   reasoning: ReasoningSetting;
-  /** Required so every call is attributable (design D4) — see `ModelCallLabel`'s doc comment. */
+  /** Required so every call is attributable (design D4) — see `ModelCallLabel`'s doc comment. It
+   *  also decides the call's `CALL_LIMITS`, which the adapter applies. */
   role: ModelCallLabel;
   /** The request-bound logger (spec request-envelope "One request id follows a /v1 request
    *  everywhere") — when present, the adapter's `model call` line uses THIS instead of its own
@@ -83,6 +113,12 @@ export interface ModelClient {
  *  error whose `status` is `402`, as `OpenRouterCreditError` does. */
 export function isCreditExhaustedError(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { status?: unknown }).status === 402;
+}
+
+/** True when a model call failed because its answer ran into `CALL_LIMITS`' `maxTokens` and was cut
+ *  off. Structural, like `isCreditExhaustedError`: an adapter signals it with `kind: 'output_limit'`. */
+export function isOutputLimitError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { kind?: unknown }).kind === 'output_limit';
 }
 
 /** True when a model call failed upstream, at the provider or on the way to it, rather than on the
@@ -238,16 +274,19 @@ export function defaultModelRoster(rewriteModel: string, engineerModel: string):
 /**
  * Adapt an `OpenRouterClient` to `ModelClient`. A thin pass-through (design D3): `ModelRequest`
  * already carries the resolved model id and provider-agnostic messages, so this maps field names
- * 1:1 onto `OpenRouterOptions` and forwards the abort signal — no role resolution, no roster
- * lookup, no model-id literal.
+ * 1:1 onto `OpenRouterOptions`, adds the call's `CALL_LIMITS` and forwards the abort signal — no
+ * role resolution, no roster lookup, no model-id literal.
  */
 export function openRouterModelClient(client: OpenRouterClient): ModelClient {
   return {
     stream(req: ModelRequest, signal?: AbortSignal): ModelStream {
+      const { maxTokens, priceClass, acceptsCutOff } = CALL_LIMITS[req.role];
       return client.stream({
         model: req.model,
         messages: req.messages,
-        maxTokens: req.maxTokens,
+        maxTokens,
+        priceClass,
+        failOnCutOff: !acceptsCutOff,
         temperature: req.temperature,
         reasoning: req.reasoning,
         role: req.role,

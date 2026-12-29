@@ -13,8 +13,9 @@ import {
   OpenRouterCreditError,
   OpenRouterRateLimitError,
   OpenRouterNetworkError,
+  OpenRouterOutputLimitError,
 } from '../src/openrouter';
-import { isCreditExhaustedError, isUpstreamModelFailure, type ReasoningSetting } from '../src/generation/model';
+import { isCreditExhaustedError, isOutputLimitError, isUpstreamModelFailure, type ReasoningSetting } from '../src/generation/model';
 import type { FetchFn, ProviderSort } from '../src/openrouter';
 import { loadServerConfig, providerRouting } from '../src/config';
 import { modelFailureOf, type ModelFailure } from '../src/model-failure';
@@ -342,6 +343,8 @@ export async function runOpenRouterTests(): Promise<void> {
   }
 
   await testProviderQuantizations();
+  await testPriceCaps();
+  await testCutOffAnswers();
 
   await testPreStreamHttpErrors();
 
@@ -872,4 +875,115 @@ async function testMidStreamErrorFrames(): Promise<void> {
     check('error-shaped TEXT is ordinary content, not a stream failure', err === undefined);
     eq('error-shaped text reaches the caller verbatim', collected, ['{"error":{"code":402}}']);
   }
+}
+
+/** What OpenRouter answered on 2026-12-28 to a request whose `max_price` no provider met (HTTP 404). */
+const NO_PROVIDER_WITHIN_PRICE =
+  '{"error":{"message":"No endpoints found that satisfy the max price for this request","code":404,"metadata":{"routing_funnel":[{"step":"Initial Endpoints","endpoint_count":71},{"step":"Filter by Tier Endpoint Rows","endpoint_count":70,"reason":"Excluded tier endpoint rows the request did not opt into"}],"failed_routing_step":"Filter by Max Price"}}}';
+
+/** Answers the first request with `status` and `body`, every later one with the success stream, and
+ *  keeps each request's `provider` object. */
+function refusingFirst(status: number, body: string, providers: unknown[]): FetchFn {
+  const succeed = makeSseFetch(SUCCESS_FRAMES);
+  return async (input, init) => {
+    providers.push((JSON.parse(init?.body as string) as { provider: unknown }).provider);
+    return providers.length === 1 ? new Response(body, { status }) : succeed(input, init);
+  };
+}
+
+/** cost-guardrails D4: a cap goes out as `provider.max_price`, and never fails a call on its own. */
+async function testPriceCaps(): Promise<void> {
+  section('OpenRouter wrapper — provider price caps (cost-guardrails D4)');
+  const maxPrice = { short: { prompt: 0.1, completion: 0.3 }, code: { prompt: 0.3, completion: 1 } };
+  const routing = { sort: 'throughput', quantizations: ['fp8'], maxPrice } as const;
+  const request = { model: MODEL_ID, messages: [{ role: 'user' as const, content: 'PROMPT-MARKER-77c1' }] };
+
+  {
+    const providers: unknown[] = [];
+    const fetchFn: FetchFn = (input, init) => {
+      providers.push((JSON.parse(init?.body as string) as { provider: unknown }).provider);
+      return makeSseFetch(SUCCESS_FRAMES)(input, init);
+    };
+    const client = new OpenRouterClient(fetchFn, routing);
+    for (const priceClass of ['short', 'code', undefined] as const) await drain(client.stream({ ...request, priceClass }).deltas);
+    const shared = { data_collection: 'deny', sort: 'throughput', quantizations: ['fp8'] };
+    eq('each class sends its own cap beside the other preferences, and a call with no class sends none', providers, [
+      { ...shared, max_price: maxPrice.short }, { ...shared, max_price: maxPrice.code }, shared,
+    ]);
+  }
+
+  for (const [label, status, body] of [
+    ['404, as recorded', 404, NO_PROVIDER_WITHIN_PRICE],
+    ['503, as documented', 503, '{"error":{"code":503,"message":"There is no available model provider that meets your routing requirements"}}'],
+  ] as const) {
+    const providers: unknown[] = [];
+    const capture = captureLogs();
+    let text = '';
+    try {
+      const { deltas, usage } = new OpenRouterClient(refusingFirst(status, body, providers), routing).stream({ ...request, priceClass: 'code', role: 'generate' });
+      for await (const delta of deltas) text += delta.text;
+      eq(`no provider under the cap (${label}): the usage still resolves`, (await usage).totalTokens, 13);
+    } finally {
+      capture.stop();
+    }
+    eq(`no provider under the cap (${label}): the call still succeeds`, text, 'Hello, world');
+    eq(`no provider under the cap (${label}): it was sent once more, uncapped and cheapest first, still denying data collection`, providers, [
+      { data_collection: 'deny', sort: 'throughput', quantizations: ['fp8'], max_price: maxPrice.code },
+      { data_collection: 'deny', sort: 'price', quantizations: ['fp8'] },
+    ]);
+    eq(`no provider under the cap (${label}): one warning names the class, role and status`, withMessage(capture, 'price cap dropped').map((r) => [r.level, r.role, r.priceClass, r.status]), [[40, 'generate', 'code', status]]);
+    eq(`no provider under the cap (${label}): the call has one model call line, completed`, withMessage(capture, 'model call').map((r) => r.outcome), ['completed']);
+    check(`no provider under the cap (${label}): no line carries the prompt`, capture.raw.every((line) => !line.includes('PROMPT-MARKER')));
+  }
+
+  const failing = async (withRouting: ConstructorParameters<typeof OpenRouterClient>[1], status: number): Promise<{ calls: number; err: unknown }> => {
+    let calls = 0;
+    const { deltas, usage } = new OpenRouterClient(async () => { calls++; return new Response(null, { status }); }, withRouting).stream({ ...request, priceClass: 'short' });
+    usage.catch(() => undefined);
+    return { err: await caught(() => drain(deltas)), calls };
+  };
+  const twice = await failing(routing, 404);
+  eq('a 404 with and without the cap is tried twice, then fails as the request\'s own error', [twice.calls, modelFailureOf(twice.err)], [2, { errorKind: 'client', status: 404, upstream: false }]);
+  eq('with no cap configured a 404 is not sent again', (await failing({ sort: 'throughput' }, 404)).calls, 1);
+  for (const status of [402, 429, 500]) eq(`a ${status} under a cap is not a missing provider, so the cap stays`, (await failing(routing, status)).calls, 1);
+}
+
+/** The frames a real answer cut off at `max_tokens: 5` arrived in on 2026-12-28 (`Count from one to
+ *  fifty in words.`), system fingerprints left out. The usage comes after the finish reason. */
+const CUT_OFF_FRAMES = [
+  'data: {"id":"gen-cut","object":"chat.completion.chunk","created":1798513814,"model":"deepseek/deepseek-v4.1-flash-1214","provider":"Together","choices":[{"index":0,"delta":{"content":"one","role":"assistant"},"finish_reason":null,"native_finish_reason":null}]}\n\n',
+  'data: {"id":"gen-cut","object":"chat.completion.chunk","created":1798513814,"model":"deepseek/deepseek-v4.1-flash-1214","provider":"Together","choices":[{"index":0,"delta":{"content":", two, three","role":"assistant"},"finish_reason":null,"native_finish_reason":null}]}\n\n',
+  'data: {"id":"gen-cut","object":"chat.completion.chunk","created":1798513814,"model":"deepseek/deepseek-v4.1-flash-1214","provider":"Together","choices":[{"index":0,"delta":{"content":"","role":"assistant"},"finish_reason":"length","native_finish_reason":"length"}]}\n\n',
+  'data: {"id":"gen-cut","object":"chat.completion.chunk","created":1798513814,"model":"deepseek/deepseek-v4.1-flash-1214","provider":"Together","service_tier":null,"choices":[{"index":0,"delta":{"content":"","role":"assistant"},"finish_reason":"length","native_finish_reason":"length"}],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17,"cost":0.0000024,"is_byok":false,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}}\n\n',
+  'data: [DONE]\n\n',
+];
+
+/** cost-guardrails D3: an answer cut off at `max_tokens` is a failed call, not a short answer. */
+async function testCutOffAnswers(): Promise<void> {
+  section('OpenRouter wrapper — an answer cut off at max_tokens (cost-guardrails D3)');
+  const request = { model: MODEL_ID, messages: [{ role: 'user' as const, content: 'hi' }], maxTokens: 5, role: 'generate' as const };
+
+  const capture = captureLogs();
+  try {
+    const { deltas, usage, id } = new OpenRouterClient(makeSseFetch(CUT_OFF_FRAMES)).stream({ ...request, failOnCutOff: true });
+    const usageError = caught(async () => { await usage; });
+    const err = await caught(() => drain(deltas));
+    check('failOnCutOff: the deltas end in an OpenRouterOutputLimitError', err instanceof OpenRouterOutputLimitError, String(err));
+    check('failOnCutOff: isOutputLimitError recognises it, and it is not upstream', isOutputLimitError(err) && !isUpstreamModelFailure(err));
+    check('failOnCutOff: the usage promise rejects too', (await usageError) === err);
+    eq('failOnCutOff: the id is kept, for the cost', await id, 'gen-cut');
+  } finally {
+    capture.stop();
+  }
+  eq(
+    'failOnCutOff: the model call line says failed on the output limit, with the tokens it spent',
+    withMessage(capture, 'model call').map((r) => [r.outcome, r.errorKind, r.completionTokens]),
+    [['failed', 'output_limit', 5]],
+  );
+
+  const { deltas, usage } = new OpenRouterClient(makeSseFetch(CUT_OFF_FRAMES)).stream(request);
+  let text = '';
+  for await (const delta of deltas) text += delta.text;
+  eq('without it the partial answer completes', [text, (await usage).completionTokens], ['one, two, three', 5]);
+  eq('an answer that stopped by itself passes with it', await caught(() => drain(new OpenRouterClient(makeSseFetch(SUCCESS_FRAMES)).stream({ ...request, failOnCutOff: true }).deltas)), undefined);
 }

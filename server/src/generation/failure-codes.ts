@@ -11,6 +11,7 @@ export const TERMINAL_FAILURE_CODES = [
   'containment_failed',
   'run_unverified',
   'expired',
+  'output_limit',
   'credit_exhausted',
   'provider_unavailable',
   'internal_error',

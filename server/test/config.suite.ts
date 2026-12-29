@@ -5,7 +5,7 @@
  * dev-only modes".
  */
 import { MANIFESTS, keepLimit, latestVersion, type CategoryId } from '../../contract/src/disclosure-manifest';
-import { DEV_WAITLIST_FINGERPRINT_KEY, loadServerConfig, ServerConfigError, type ServerConfig } from '../src/config';
+import { DEV_WAITLIST_FINGERPRINT_KEY, loadServerConfig, providerRouting, ServerConfigError, type ServerConfig } from '../src/config';
 import { InMemoryWaitlistStore, WAITLIST_FINGERPRINT_KEY_MIN_LENGTH } from '../src/waitlist/store';
 import { DEFAULT_MAX_QUEUED_GENERATIONS } from '../src/admission/slots';
 import {
@@ -125,6 +125,26 @@ function runMoneyAmountTests(): void {
       check(`${key}=${raw} fails startup naming the variable`, throwsNaming(() => loadServerConfig(baseEnv({ [key]: raw })), key));
     }
   }
+}
+
+function runMaxPriceTests(defaults: ServerConfig): void {
+  section('WHIM_MAX_PRICE_SHORT and WHIM_MAX_PRICE_CODE (cost-guardrails D4): "<input>/<output>" USD per million tokens');
+
+  eq('unset: a low cap for the short calls and $1.00 output for code', [defaults.maxPriceShort, defaults.maxPriceCode], [{ prompt: 0.1, completion: 0.3 }, { prompt: 0.3, completion: 1 }]);
+  for (const [key, field, other] of [
+    ['WHIM_MAX_PRICE_SHORT', 'maxPriceShort', 'maxPriceCode'],
+    ['WHIM_MAX_PRICE_CODE', 'maxPriceCode', 'maxPriceShort'],
+  ] as const) {
+    const set = loadServerConfig(baseEnv({ [key]: '0.2/2' }));
+    eq(`${key} reaches ServerConfig.${field} and leaves the other cap alone`, [set[field], set[other]], [{ prompt: 0.2, completion: 2 }, defaults[other]]);
+    eq(`${key}=off sends no cap`, loadServerConfig(baseEnv({ [key]: 'off' }))[field], undefined);
+    eq(`${key} empty keeps the default rather than dropping the cap`, loadServerConfig(baseEnv({ [key]: '' }))[field], defaults[field]);
+    // A price of 0 fits no provider, so it would quietly mean "no cap" on every call.
+    for (const raw of ['1.00', '0/1', '0.1/0', '-1/1', '0.1/1/2', 'cheap', '0.1 / 1']) {
+      check(`${key}=${JSON.stringify(raw)} fails startup naming the variable`, throwsNaming(() => loadServerConfig(baseEnv({ [key]: raw })), key));
+    }
+  }
+  eq('providerRouting carries both caps to the client', providerRouting(defaults).maxPrice, { short: defaults.maxPriceShort, code: defaults.maxPriceCode });
 }
 
 function runStoreBackendTests(defaults: ServerConfig): void {
@@ -259,6 +279,11 @@ export function runConfigTests(): void {
   eq('defaults: the spend-bounding limits', {
     limitGenerationsPerDeviceDay: defaults.limitGenerationsPerDeviceDay,
     limitGenerationsPerDay: defaults.limitGenerationsPerDay,
+    limitClarifyPerDeviceDay: defaults.limitClarifyPerDeviceDay,
+    limitRewritePerDeviceDay: defaults.limitRewritePerDeviceDay,
+    limitUnaryPerDay: defaults.limitUnaryPerDay,
+    limitPolicyChecksPerDeviceDay: defaults.limitPolicyChecksPerDeviceDay,
+    limitPolicyChecksPerDay: defaults.limitPolicyChecksPerDay,
     minCreditUsd: defaults.minCreditUsd,
     minBalanceUsd: defaults.minBalanceUsd,
     lowBalanceAlertUsd: defaults.lowBalanceAlertUsd,
@@ -266,6 +291,11 @@ export function runConfigTests(): void {
   }, {
     limitGenerationsPerDeviceDay: 15,
     limitGenerationsPerDay: 400,
+    limitClarifyPerDeviceDay: 60,
+    limitRewritePerDeviceDay: 60,
+    limitUnaryPerDay: 2000,
+    limitPolicyChecksPerDeviceDay: 30,
+    limitPolicyChecksPerDay: 800,
     minCreditUsd: 0.5,
     minBalanceUsd: 1,
     lowBalanceAlertUsd: 5,
@@ -302,6 +332,7 @@ export function runConfigTests(): void {
     ),
   );
   runMoneyAmountTests();
+  runMaxPriceTests(defaults);
 
   runPolicyAttemptTimeoutTests();
 

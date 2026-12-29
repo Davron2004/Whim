@@ -23,7 +23,7 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { RewriteRequest, RewriteResponse, type ApiError, type Clarification, type PlanRow, type Usage } from '@whim/contract';
-import { isCreditExhaustedError, type ModelClient, type ModelMessage, type ModelRoster } from '../generation/model';
+import { isCreditExhaustedError, isOutputLimitError, type ModelClient, type ModelMessage, type ModelRoster } from '../generation/model';
 import type { FailureReason, UsageStore, RequestOutcome } from '../usage-store';
 import type { ServerConfig } from '../config';
 import type { SlotController } from '../admission/slots';
@@ -132,7 +132,9 @@ interface RewriteRetryContext {
  * `rewrittenPrompt`/`plan` ever appear, or plain prose with no structured rows — costs one extra
  * model call BY DESIGN: that is cheaper than showing the device an empty or malformed plan screen.
  * A second such reply is still returned rather than tried a third time: retrying forever on a
- * model that keeps answering the same way just delays the response for no better outcome.
+ * model that keeps answering the same way just delays the response for no better outcome. A reply cut
+ * off at its token limit (cost-guardrails D3) is re-asked the same once, but its text is never used:
+ * with no other reply to return, the turn fails.
  *
  * Each attempt is individually bounded by `timeoutMs` (spec "Unary model calls have a bounded
  * lifetime"). A `402` from the provider on either attempt ends the retry immediately — a repair
@@ -162,18 +164,18 @@ async function rewriteWithRetry(
     best = step.best;
     if (step.stop) break;
   }
-  // `best` is always set: attempt 0 always runs (the loop bound is fixed at 2, not data-dependent)
-  // and the first shaped reply always satisfies `!best`.
-  return { outcome: 'ok', response: best!, generationIds, creditedGenerationIds, usage };
+  // No `best` means every reply was cut off: any other reply sets it, and any other failure returned.
+  if (!best) return { outcome: 'failed', upstream: false, generationIds, creditedGenerationIds, usage };
+  return { outcome: 'ok', response: best, generationIds, creditedGenerationIds, usage };
 }
 
 type RewriteAttempt =
   | { ok: true; shaped: RewriteResponse; usage: Usage; generationId?: string }
-  | { ok: false; budgetExhausted: boolean; upstream: boolean; generationId?: string };
+  | { ok: false; budgetExhausted: boolean; upstream: boolean; cutOff: boolean; generationId?: string };
 
 type RewriteAttemptStep =
   | { outcome: RewriteAttemptOutcome; stop?: never; best?: never }
-  | { outcome?: never; stop: boolean; best: RewriteResponse };
+  | { outcome?: never; stop: boolean; best: RewriteResponse | undefined };
 
 /**
  * Runs one attempt and folds it into the retry loop's running state: a failure/budget-exhaustion
@@ -198,6 +200,7 @@ async function applyRewriteAttempt(
   const result = await runRewriteAttempt(model, roster, messages, combined, requestLog);
   if (result.generationId) generationIds.push(result.generationId);
 
+  if (!result.ok && result.cutOff) return { stop: false, best };
   if (!result.ok) {
     const ending = result.budgetExhausted
       ? { outcome: 'budget_exhausted' as const }
@@ -240,7 +243,13 @@ async function runRewriteAttempt(
     return { ok: true, shaped: shapeRewrite(raw), usage, generationId };
   } catch (err) {
     const generationId = await stream.id.catch(() => undefined);
-    return { ok: false, budgetExhausted: isCreditExhaustedError(err), upstream: modelFailureOf(err, signal).upstream, generationId };
+    return {
+      ok: false,
+      budgetExhausted: isCreditExhaustedError(err),
+      upstream: modelFailureOf(err, signal).upstream,
+      cutOff: isOutputLimitError(err),
+      generationId,
+    };
   }
 }
 
