@@ -225,6 +225,8 @@ async function partialTests(): Promise<void> {
   const append = (rel: string, extra: string) => (siteDir: string): void => fs.appendFileSync(path.join(siteDir, rel), extra);
   const missing = await build(append('support.html', '<!--INCLUDE:nowhere.html-->'));
   check('a page including a partial that does not exist fails the build, naming both', !missing.result.ok && missing.result.reason.includes('support.html') && missing.result.reason.includes('nowhere.html'), JSON.stringify(missing.result));
+  const misspelt = await build(append('support.html', '/*INCLUDE:Base.css*/'));
+  check('a misspelt style marker fails the build', !misspelt.result.ok && misspelt.result.reason.includes('INCLUDE marker was left unrendered'), JSON.stringify(misspelt.result));
   const nested = await build(append('partials/footer.html', '<!--INCLUDE:base.css-->'));
   check('a partial that includes another fails the build', !nested.result.ok && nested.result.reason.includes('INCLUDE marker was left unrendered'), JSON.stringify(nested.result));
 }

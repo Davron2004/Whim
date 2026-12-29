@@ -565,7 +565,8 @@ What each check means:
 ## Changing the pages
 
 The sources are in `deploy/site/`. Each page but the legal ones is assembled from `deploy/site/partials/` (head tags,
-styles, header, footer, the two "Get it on…" buttons) through `<!--INCLUDE:name-->` markers; the legal pages stay
+styles, header, footer, the two "Get it on…" buttons) through `<!--INCLUDE:name.html-->` markers
+(`/*INCLUDE:name.css*/` inside a style element); the legal pages stay
 self-contained. The CSP allows no script and no stylesheet file, so styles go inline. A new page needs an entry in
 `DEPLOY_VALUE_PAGES` (`server/src/site/build.ts`), a route in **both** `deploy/Caddyfile` and
 `deploy/cloudrun/Caddyfile` (production runs the second), a line in `whim_smoke_pages` (`deploy/lib.sh`) and, if people
