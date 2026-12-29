@@ -1,264 +1,164 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
-<meta name="theme-color" content="#3f3d8f">
-<title>Join the beta · Whim</title>
+<!--INCLUDE:head.html-->
+<title>Get the Whim beta on iPhone or Android</title>
+<meta name="description" content="The Whim beta is open. iPhone: one TestFlight link. Android: join the testers group, then install from Google Play. Free, with no account and no invitation to wait for.">
+<link rel="canonical" href="https://whim.anycognition.ca/beta">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Whim">
+<meta property="og:title" content="Get the Whim beta on iPhone or Android">
+<meta property="og:description" content="The beta is open and free. No account, no invitation to wait for.">
+<meta property="og:url" content="https://whim.anycognition.ca/beta">
+<meta property="og:image" content="https://whim.anycognition.ca/assets/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Whim: a tracker with exactly the fields you need.">
+<meta name="twitter:card" content="summary_large_image">
 <style>
-/* OD-LAYOUT-PRIMITIVES v1 — structure only: display, flex/grid, overflow, wrapping, ratio.
-   Put this @layer first; product CSS outside the layer always wins. */
-@layer od-layout {
-  :where(.od-stack,.od-row,.od-row-top,.od-cluster,.od-grid,.od-field,.od-stat,.od-cell,.od-tile) > :where(*) { min-width: 0; }
-  .od-stack { display: flex; flex-direction: column; gap: var(--od-gap, 8px); }
-  .od-row { display: flex; align-items: center; gap: var(--od-gap, 8px); }
-  .od-row-top { display: flex; align-items: flex-start; gap: var(--od-gap, 8px); }
-  .od-cluster { display: flex; flex-wrap: wrap; align-items: center; gap: var(--od-gap, 8px); }
-  .od-fill { flex: 1 1 0; min-width: 0; }
-  .od-fixed { flex: none; }
-  .od-grid { display: grid; gap: var(--od-gap, 12px); grid-template-columns: repeat(var(--od-cols, 3), minmax(0, 1fr)); }
-  .od-stat, .od-field, .od-cell { display: grid; gap: var(--od-gap, 2px); }
-  :where(.od-stat,.od-field,.od-cell) > :where(*) { display: block; }
-  .od-tile { display: grid; grid-template-rows: auto 1fr; }
-  :where(.od-tile) > :where(*) { display: block; }
-  .od-media { display: block; width: 100%; height: auto; aspect-ratio: var(--od-ratio, auto); }
-  .od-media-cover { object-fit: cover; }
-  .od-truncate { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .od-clamp-2, .od-clamp-3 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  .od-clamp-2 { -webkit-line-clamp: 2; }
-  .od-clamp-3 { -webkit-line-clamp: 3; }
-  .od-lines-2 { min-height: calc(2 * 1.4em); }
-  .od-nowrap { white-space: nowrap; }
-  .od-keep { word-break: keep-all; overflow-wrap: anywhere; }
-  .od-screen { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
-  .od-scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
-  .od-rail { display: flex; gap: var(--od-gap, 8px); overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none;
-    padding-inline: var(--od-rail-pad, 16px); scroll-padding-inline: var(--od-rail-pad, 16px); }
-  .od-rail::-webkit-scrollbar { display: none; }
-  :where(.od-rail) > :where(*) { flex: none; scroll-snap-align: start; }
-  :where(.od-rail) > :where(:last-child) { margin-inline-end: var(--od-rail-pad, 16px); }
-  .od-spacer { flex: none; visibility: hidden; pointer-events: none; }
-  .od-touch { min-width: 44px; min-height: 44px; }
+<!--INCLUDE:base.css-->
+.top nav a[href="/beta"] { display: none; }
+.intro { padding-block: 32px 40px; }
+.intro p { margin-top: 12px; }
+.scan { display: none; }
+.phones { display: grid; gap: 20px; align-items: start; }
+.phone { padding: 24px 20px; border-radius: 20px; background: var(--surface); }
+.phone > * + * { margin-top: 16px; }
+.phone > h2 + p { margin-top: 4px; }
+.steps { padding: 0; list-style: none; counter-reset: step; }
+.steps li { position: relative; padding-left: 2.6em; counter-increment: step; }
+.steps li + li { margin-top: 24px; }
+.steps li::before {
+  content: counter(step); position: absolute; left: 0; top: -.1em; width: 1.9em; height: 1.9em; border-radius: 999px;
+  background: var(--fill); font-weight: 600; font-size: .9375rem; line-height: 1.9em; text-align: center;
 }
-/* /OD-LAYOUT-PRIMITIVES v1 */
-@font-face { font-family: "Instrument Sans"; src: url("/assets/fonts/InstrumentSans-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
-@font-face { font-family: "Instrument Sans"; src: url("/assets/fonts/InstrumentSans-SemiBold.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
-@font-face { font-family: "Instrument Sans"; src: url("/assets/fonts/InstrumentSans-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
-@font-face { font-family: "IBM Plex Mono"; src: url("/assets/fonts/IBMPlexMono-Medium.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
-:root {
-  color-scheme: light;
-  --paper: #fbfaf8; --surface: #f1efea; --border: #e0dcd4;
-  --ink: #17171a; --text: #1c1917; --muted: #6b6560; --faint: #a8a29a;
-  --accent: #3f3d8f; --done: #0d9488; --broken: #b91c1c;
-  --font: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
-  --body: 1rem; --caption: .75rem; --eyebrow: .65625rem;
-  --title: 1.625rem; --display: 2.125rem;
-  --xs: 8px; --sm: 12px; --md: 16px; --lg: 22px; --xl: 34px;
-  --field-radius: 14px; --button-radius: 18px; --chip-radius: 999px;
-  --control-height: 56px; --capsule-height: 48px; --tap-size: 44px; --form-width: 430px;
-  --focus-width: 3px; --focus-offset: 4px;
-}
-* { box-sizing: border-box; }
-html { background: var(--paper); -webkit-text-size-adjust: 100%; }
-body { margin: 0; color: var(--text); font: 400 var(--body)/1.7 var(--font); }
-h1, h2, p { margin: 0; }
-button, input { font: inherit; }
-a { color: var(--accent); text-underline-offset: .2em; text-decoration-thickness: 1px; }
-button, a, label[for], .choice, .opt-in { cursor: pointer; }
-:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset); }
-.page { display: grid; min-height: 100vh; min-height: 100svh; }
-.brand {
-  display: flex; flex-direction: column; gap: var(--lg);
-  padding: var(--lg); padding-top: max(var(--lg), env(safe-area-inset-top));
-  background: var(--accent); color: var(--paper);
-}
-.lockup { --od-gap: var(--sm); }
-.brand-mark { display: block; width: 36px; height: 36px; flex: none; }
-.wordmark { display: block; font-size: var(--title); font-weight: 600; line-height: 1; letter-spacing: -.025em; }
-.brand-copy { --od-gap: var(--md); }
-.brand-line { max-width: 17ch; font-size: var(--title); font-weight: 700; line-height: 1.15; letter-spacing: -.025em; text-wrap: balance; }
-.brand-note { font-size: var(--caption); }
-.brand-bottom { display: none; }
-.eyebrow { font: 500 var(--eyebrow)/1.55 var(--mono); text-transform: uppercase; letter-spacing: .14em; }
-.content { display: flex; flex-direction: column; min-width: 0; padding: var(--xl) var(--lg) var(--md); padding-bottom: max(var(--md), env(safe-area-inset-bottom)); }
-.content-inner { width: 100%; max-width: var(--form-width); margin-inline: auto; }
-.intro { --od-gap: var(--sm); margin-bottom: var(--lg); }
-h1 { font-size: var(--display); font-weight: 700; line-height: 1; letter-spacing: -.03em; text-wrap: balance; }
-.lead { color: var(--muted); max-width: 36ch; }
-form { display: grid; gap: var(--lg); position: relative; }
-fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
-legend { padding: 0; margin-bottom: var(--xs); font-weight: 600; }
-.required-note { font-size: var(--caption); font-weight: 400; color: var(--muted); }
-.choices {
-  --od-gap: 0px; --od-cols: 3; --segment-slant: var(--xs);
-  position: relative; isolation: isolate; overflow: hidden;
-  border: 1px solid var(--muted); border-radius: var(--chip-radius);
-  background: var(--surface);
-}
-.choice {
-  position: relative; display: flex; align-items: center; justify-content: center;
-  min-width: 0; min-height: var(--capsule-height); padding: var(--xs);
-  color: var(--text); line-height: 1.5;
-}
-.choice::before {
-  content: ""; position: absolute; top: 0; left: calc(-1 * var(--segment-slant));
-  width: calc(100% + 2 * var(--segment-slant)); height: 100%;
-  background: var(--surface); pointer-events: none; z-index: -1;
-  clip-path: polygon(calc(2 * var(--segment-slant)) 0, 100% 0, calc(100% - 2 * var(--segment-slant)) 100%, 0 100%);
-}
-.choice:first-child::before {
-  clip-path: polygon(0 0, 100% 0, calc(100% - 2 * var(--segment-slant)) 100%, 0 100%);
-}
-.choice:last-child::before {
-  clip-path: polygon(calc(2 * var(--segment-slant)) 0, 100% 0, 100% 100%, 0 100%);
-}
-.choice:not(:last-child)::after {
-  content: ""; position: absolute; top: 0; right: calc(-1 * var(--segment-slant));
-  width: calc(2 * var(--segment-slant)); height: 100%;
-  background: var(--muted); pointer-events: none;
-  clip-path: polygon(calc(100% - 1px) 0, 100% 0, 1px 100%, 0 100%);
-}
-.choice input {
-  position: absolute; top: 50%; left: 50%; display: block;
-  width: 1px; height: 1px; margin: 0; opacity: 0;
-}
-.choice span { display: block; position: relative; white-space: nowrap; }
-.choice:has(input:checked) { color: var(--paper); }
-.choice:has(input:checked)::before { background: var(--accent); }
-.choice input:checked + span { font-weight: 600; }
-.choice input:focus-visible + span { outline: 2px solid currentColor; outline-offset: var(--focus-offset); border-radius: 2px; }
-.choices:has(input:focus-visible) { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset); }
-.field { --od-gap: var(--xs); }
-.field > label { font-weight: 600; }
+.steps p { margin-top: 4px; }
+.steps .button { margin-top: 12px; }
+.stay { padding: 16px; border-radius: 14px; background: var(--ember-soft); }
+.stay h3 + p { margin-top: 4px; }
+.news { display: grid; gap: 24px 64px; margin-top: 64px; }
+.news h2 { font-size: 1.375rem; line-height: 1.27; }
+.news h2 + p { margin-top: 8px; }
+form { position: relative; display: grid; gap: 20px; max-width: 480px; }
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+legend, .field > label { padding: 0; font-weight: 600; }
+.required-note { font-size: .8125rem; font-weight: 400; color: var(--text-2); }
+.choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.choice { position: relative; flex: 1 1 auto; cursor: pointer; }
+.choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.choice span { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 16px; border-radius: 999px; border: 1px solid var(--border); }
+.choice input:checked + span { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600; }
+.choice input:focus-visible + span { outline: 3px solid var(--ember-text); outline-offset: 3px; }
+.field > * + * { margin-top: 8px; }
+.hint { display: none; margin-top: 8px; }
 .email {
-  display: block; width: 100%; min-width: 0; min-height: var(--control-height);
-  padding: var(--sm) var(--md); border: 1px solid var(--muted);
-  border-radius: var(--field-radius); background: var(--surface); color: var(--text);
-  font-size: var(--body); line-height: 1.5; appearance: none;
+  display: block; width: 100%; min-height: 52px; padding: 12px 16px; border: 1px solid var(--border); border-radius: 14px;
+  background: var(--surface); color: var(--text); font: inherit; appearance: none;
 }
-.email::placeholder { color: var(--muted); opacity: 1; }
-.email:focus { border-color: var(--accent); }
-.email:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset); }
-.android-hint, .other-hint { color: var(--muted); font-size: var(--body); line-height: 1.55; }
-.other-hint { display: none; }
-@supports selector(form:has(input:checked)) {
-  .android-hint { display: none; }
-  form:has(#platform-android:checked) .android-hint { display: block; }
-  form:has(#platform-other:checked) .other-hint { display: block; }
-}
-.field-error { display: none; font-size: var(--caption); color: var(--text); }
-.email:user-invalid { border-color: var(--accent); border-style: dashed; }
+.email::placeholder { color: var(--text-2); opacity: 1; }
+form:has(#platform-ios:checked) .ios-hint, form:has(#platform-android:checked) .android-hint, form:has(#platform-other:checked) .other-hint { display: block; }
+.field-error { display: none; font-size: .9375rem; color: var(--danger-text); }
+.email:user-invalid { border-color: var(--danger-text); }
 .email:user-invalid ~ .field-error { display: block; }
-.opt-in { display: flex; align-items: flex-start; gap: var(--sm); min-height: var(--tap-size); padding-block: var(--xs); line-height: 1.55; }
-.opt-in input { display: block; flex: none; margin: 3px 0 0; width: 18px; height: 18px; accent-color: var(--accent); }
-.opt-in span { display: block; }
-.submit {
-  display: flex; align-items: center; justify-content: center; gap: var(--sm);
-  width: 100%; min-height: var(--control-height); padding: var(--md) var(--lg);
-  border: 1px solid var(--accent); border-radius: var(--button-radius);
-  background: var(--accent); color: var(--paper); font-weight: 600; line-height: 1.5;
-  text-decoration: none;
-}
-.submit span { display: block; white-space: nowrap; }
-.submit:active { background: var(--ink); border-color: var(--ink); }
-.notice { color: var(--muted); font-size: var(--caption); line-height: 1.55; }
+.opt-in { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+.opt-in input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--ember); }
+.submit { justify-self: start; }
+.notice { font-size: .8125rem; line-height: 1.4; color: var(--text-2); }
 .notice a { overflow-wrap: anywhere; }
 .bot-field[hidden] { display: block; position: absolute; left: -10000px; top: 0; width: 1px; height: 1px; overflow: hidden; }
-.result .content { justify-content: center; }
-.result .intro { margin-bottom: var(--xl); }
-.result-body { --od-gap: var(--xl); }
-.invite-detail { --od-gap: var(--xs); }
-.invite-detail h2 { font-size: var(--body); font-weight: 600; line-height: 1.5; }
-.invite-detail p { color: var(--muted); }
-.status { --od-gap: var(--xs); margin-bottom: var(--lg); color: var(--muted); font-size: var(--caption); }
-.status svg { display: block; flex: none; width: 22px; height: 22px; }
-.status-done svg { color: var(--done); }
-.status-retry svg { color: var(--broken); }
-.retry-copy { margin-bottom: var(--xl); color: var(--muted); }
-@media (hover: hover) {
-  a:hover { text-decoration-thickness: 2px; color: var(--ink); }
-  .choice:not(:has(input:checked)):hover::before { background: var(--border); }
-  .submit:hover { background: var(--ink); border-color: var(--ink); color: var(--paper); }
-}
-@media (min-width: 375px) {
-  .brand { padding-inline: var(--xl); }
-}
 @media (min-width: 768px) {
-  .brand { padding-inline: calc(var(--xl) * 2); }
-  .content { padding: calc(var(--xl) * 2) var(--xl) var(--xl); }
+  .intro { padding-block: 64px 48px; }
+  .phone { padding: 32px; }
+  .steps .button, .phone > p > .button { min-width: 15em; }
 }
-@media (min-width: 1024px) {
-  .page { grid-template-columns: minmax(0, 42fr) minmax(0, 58fr); }
-  .brand { padding: calc(var(--xl) * 2); gap: var(--xl); }
-  .brand-copy { flex: 1; justify-content: center; }
-  .brand-line { font-size: var(--display); line-height: 1; letter-spacing: -.03em; max-width: 12ch; }
-  .brand-bottom { display: block; }
-  .brand-note { max-width: 26ch; font-size: var(--body); line-height: 1.7; }
-  .content { justify-content: center; padding: calc(var(--xl) * 2); }
+@media (min-width: 960px) {
+  .phones { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+  .news { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px; margin-top: 80px; }
+  .news > div { padding-left: 32px; }
+  .news form { margin-left: 32px; }
 }
-@media (min-width: 1440px) {
-  .brand { padding: calc(var(--xl) * 3); }
-  .content { padding-inline: calc(var(--xl) * 3); }
+@media (min-width: 960px) and (hover: hover) and (pointer: fine) {
+  .scan { display: flex; align-items: center; gap: 16px; margin: 32px 32px 0; }
+  .scan img { width: 112px; height: 112px; border-radius: 14px; }
+  .scan p { margin: 0; max-width: 9em; }
 }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
-}
-@media (forced-colors: active) {
-  .choices, .email, .submit { border: 1px solid ButtonText; }
-  .choice::before { background: Canvas; }
-  .choice:not(:last-child)::after { background: ButtonText; }
-  .choice:has(input:checked) { color: HighlightText; }
-  .choice:has(input:checked)::before { background: Highlight; forced-color-adjust: none; }
-  .choice input:checked + span { color: HighlightText; forced-color-adjust: none; }
-  .choices:has(input:focus-visible) { outline-color: Highlight; }
-}
+@media (forced-colors: active) { .choice input:checked + span { forced-color-adjust: none; background: Highlight; color: HighlightText; } }
 </style>
 </head>
 <body>
-<div class="page">
+<!--INCLUDE:header.html-->
+<main id="main" class="wrap">
+  <header class="intro">
+    <h1>Get Whim on your phone</h1>
+    <p>The beta is open and free. There's no account to make and no invitation to wait for.</p>
+  </header>
 
-  <aside class="brand" aria-label="Whim">
-    <div class="lockup od-row">
-      <svg class="brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="310 310 404 404" width="36" height="36" aria-hidden="true" focusable="false"><path d="M 362 390 L 437 650 L 512 490 L 587 650 L 662 390" fill="none" stroke="currentColor" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span class="wordmark">Whim</span>
+  <div class="phones">
+    <div>
+    <section class="phone" id="iphone" aria-labelledby="iphone-title">
+      <h2 id="iphone-title">iPhone</h2>
+      <p class="muted">iOS 15.1 or later</p>
+      <p>The beta runs through TestFlight, Apple's free app for trying apps before they're released. If you don't have it, the link helps you install it first.</p>
+      <p><a class="button" href="https://testflight.apple.com/join/tM69UkDf">Open in TestFlight</a></p>
+    </section>
+    <div class="scan">
+      <img src="/assets/beta-qr.svg" width="112" height="112" alt="QR code for whim.anycognition.ca/beta">
+      <p class="muted small">On a computer? Scan this with your phone.</p>
     </div>
-    <div class="brand-copy od-stack">
-      <p class="brand-line">Small apps you describe.</p>
     </div>
-    <p class="brand-bottom eyebrow">A little room for your ideas</p>
-  </aside>
-  <main class="content">
-    <div class="content-inner">
 
-    <header class="intro od-stack">
-      <h1>Join the beta</h1>
-      <p class="lead">Leave your email. We'll invite you when your beta is ready.</p>
-    </header>
+    <section class="phone" id="android" aria-labelledby="android-title">
+      <h2 id="android-title">Android</h2>
+      <p class="muted">Android 7 or later</p>
+      <ol class="steps">
+        <li>
+          <h3>Join the testers group</h3>
+          <p>Use the same Google account as Google Play on your phone.</p>
+          <a class="button" href="https://groups.google.com/g/whim-beta-testers">Join the group</a>
+        </li>
+        <li>
+          <h3>Become a tester and install</h3>
+          <p>Same account. Tap “Become a tester”, then follow the link to install Whim.</p>
+          <a class="button" href="https://play.google.com/apps/testing/com.anycognition.whim">Open Google Play</a>
+        </li>
+      </ol>
+      <div class="stay">
+        <h3>Please stay in for 14 days</h3>
+        <p>Google needs testers to stay in the test for 14 days before an app can go public. Staying in helps Whim get there.</p>
+      </div>
+      <p class="muted small">If Google Play says the app isn't available, check which account you're signed in with. If it's the one that joined the group, wait a few minutes and try again.</p>
+    </section>
+  </div>
+
+  <section class="news" id="news" aria-labelledby="news-title">
+    <div>
+      <h2 id="news-title">Another phone, or just want news?</h2>
+      <p class="muted">Leave your email and tick the box. You don't need this to get the beta.</p>
+    </div>
     <form method="post" action="{{WHIM_BETA_SIGNUP_URL}}">
       <fieldset>
         <legend>Your phone <span class="required-note">(required)</span></legend>
-        <div class="choices od-grid">
-          <label class="choice" for="platform-ios"><input type="radio" id="platform-ios" name="platform" value="ios" required><span>iOS</span></label>
-          <label class="choice" for="platform-android"><input type="radio" id="platform-android" name="platform" value="android"><span>Android</span></label>
+        <div class="choices">
+          <label class="choice" for="platform-ios"><input type="radio" id="platform-ios" name="platform" value="ios" required aria-describedby="ios-hint"><span>iOS</span></label>
+          <label class="choice" for="platform-android"><input type="radio" id="platform-android" name="platform" value="android" aria-describedby="android-hint"><span>Android</span></label>
           <label class="choice" for="platform-other"><input type="radio" id="platform-other" name="platform" value="other" aria-describedby="other-hint"><span>Other</span></label>
         </div>
+        <p id="ios-hint" class="hint ios-hint muted small">You can start now, without this form: <a href="#iphone">get it on iPhone</a>.</p>
+        <p id="android-hint" class="hint android-hint muted small">You can start now, without this form: <a href="#android">get it on Android</a>.</p>
+        <p id="other-hint" class="hint other-hint muted small">Whim runs on iPhone and Android only for now.</p>
       </fieldset>
-      <div class="field od-field">
+      <div class="field">
         <label for="email">Email <span class="required-note">(required)</span></label>
-        <p id="android-hint" class="android-hint">On Android, use the email of the Google account on your phone. Google Play sends tester invites to that address.</p>
-        <p id="other-hint" class="other-hint">Wow, what phone have you got? I’m not sure I can support other platforms, but you can still sign up, and tick the box below to get news about Whim.</p>
-        <input class="email" type="email" id="email" name="email" required maxlength="254" autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false" placeholder="you@example.com" aria-describedby="android-hint email-error">
+        <input class="email" type="email" id="email" name="email" required maxlength="254" autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false" placeholder="you@example.com" aria-describedby="email-error">
         <p id="email-error" class="field-error">Enter a complete email address, such as you@example.com.</p>
       </div>
       <label class="opt-in" for="updates-opt-in" data-notice><input type="checkbox" id="updates-opt-in" name="updates_opt_in" value="1"><span>Email me news about Whim</span></label>
       <div class="bot-field" hidden aria-hidden="true"><label for="hp_ref">Leave this empty</label><input type="text" id="hp_ref" name="hp_ref" tabindex="-1" autocomplete="off" aria-hidden="true"></div>
-      <button class="submit" type="submit"><span>Join the waitlist</span></button>
+      <button class="button quiet submit" type="submit">Join the list</button>
       <p class="notice" data-notice>We keep your email and phone type to invite you to the beta. We email you news about Whim only if you tick the box above, and every email says how to stop. Leave the list by writing to <a href="mailto:{{WHIM_SUPPORT_EMAIL}}">{{WHIM_SUPPORT_EMAIL}}</a>. Read our <a href="/privacy">privacy policy</a>.</p>
     </form>
-    </div>
-  </main>
-</div>
+  </section>
+</main>
+<!--INCLUDE:footer.html-->
 </body>
 </html>

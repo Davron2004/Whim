@@ -15,6 +15,7 @@ import { caught, check, eq, section } from './harness';
 import {
   associationState,
   buildSite,
+  DEPLOY_VALUE_PAGES,
   renderPage,
   RenderPageError,
   type AssociationFilesRunner,
@@ -735,7 +736,7 @@ export async function runWebSiteTests(): Promise<void> {
 
   const legalPages = renderLegalSite({ sources: legalSources(), identity: FULL_IDENTITY }).pages;
   for (const page of LEGAL_PAGES) check(`${page} contains no <script`, !legalPages[page].toLowerCase().includes('<script'));
-  for (const file of ['support.html', 'app-link.html', 'not-found.html', 'privacy-v1.html']) {
+  for (const file of DEPLOY_VALUE_PAGES) {
     const rendered = renderPage(readPage(file), FIXTURE_VALUES_WITH_STORES).toLowerCase();
     check(`${file} contains no <script`, !rendered.includes('<script'));
   }

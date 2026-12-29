@@ -1,6 +1,6 @@
 /**
  * The /beta pages in the site build (beta-waitlist task 4.4; spec "Signup page and result pages",
- * "Pages-site fonts and assets", "Consent wording is recorded", "Privacy policy covers the
+ * "Pages-site assets", "Consent wording is recorded", "Privacy policy covers the
  * waitlist"). Every check reads what `buildSite` actually wrote, from a copy of this checkout's
  * `deploy/site/`. The Caddy routes and CSP are pinned in `deploy-config.suite.ts`.
  */
@@ -29,7 +29,7 @@ const noAssociationFiles: AssociationFilesRunner = async () => {
 
 // ── Reading built HTML ──────────────────────────────────────────────────────────────────────
 
-interface StartTag {
+export interface StartTag {
   readonly name: string;
   readonly attrs: ReadonlyMap<string, string>;
   /** Index just past the tag's `>`. */
@@ -70,7 +70,7 @@ function attributesOf(tag: string): Map<string, string> {
 }
 
 /** Every start tag outside `<style>`, in document order. */
-function startTags(html: string): StartTag[] {
+export function startTags(html: string): StartTag[] {
   const tags: StartTag[] = [];
   let at = html.indexOf('<');
   while (at !== -1) {
@@ -252,7 +252,7 @@ async function build(
   return { result, outDir, cleanup: () => fs.rmSync(repoRoot, { recursive: true, force: true }) };
 }
 
-function filesUnder(dir: string, prefix = ''): string[] {
+export function filesUnder(dir: string, prefix = ''): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
     return entry.isDirectory() ? filesUnder(path.join(dir, entry.name), rel) : [rel];
@@ -327,20 +327,20 @@ async function builtSiteTests(): Promise<void> {
       ],
       [[...assets].sort((a, b) => a.localeCompare(b)), []],
     );
-    const referenced = [...new Set(BETA_PAGES.flatMap((page) => [...built(page).matchAll(/url\("(\/assets\/[^"]+)"\)/g)].map((m) => m[1])))];
-    check('the beta pages reference fonts under /assets/', referenced.length > 0);
-    eq('every /assets/ file a beta page references is in the output', referenced.filter((url) => !fs.existsSync(path.join(outDir, url))), []);
+    const referenced = new Set(pages.flatMap((file) => [...built(file).matchAll(/["(](?:https:\/\/[^"/]+)?(\/assets\/[^")\s]+)/g)].map((m) => m[1])));
+    eq('every /assets/ file a page references is in the output', [...referenced].filter((url) => !fs.existsSync(path.join(outDir, url))), []);
+    eq('  ... and every published asset is referenced by a page, so none is left over', assets.filter((file) => !referenced.has(`/assets/${file}`)), []);
   } finally {
     cleanup();
   }
 
   section('Beta site: only allowlisted assets are published');
 
-  const hidden = await build(ENV, undefined, { 'fonts/.DS_Store': 'Bud1', '.cache/Stale.woff2': 'wOF2' });
+  const hidden = await build(ENV, undefined, { 'icons/.DS_Store': 'Bud1', '.cache/Stale.woff2': 'wOF2' });
   try {
     check('a hidden file and a hidden directory in the assets build', hidden.result.ok, JSON.stringify(hidden.result));
     const published = hidden.result.ok ? filesUnder(path.join(hidden.outDir, 'assets')) : [];
-    check('setup: the hidden-file build publishes the fonts', published.some((file) => file.startsWith('fonts/') && file.endsWith('.woff2')), published.join(', '));
+    check('setup: the hidden-file build publishes the icons', published.includes('icons/favicon.svg'), published.join(', '));
     eq('  ... and nothing hidden is published anywhere under assets/', published.filter((file) => file.split('/').some((part) => part.startsWith('.'))), []);
   } finally {
     hidden.cleanup();
