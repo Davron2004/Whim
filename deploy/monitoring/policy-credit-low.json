@@ -1,0 +1,26 @@
+{
+  "displayName": "Whim: credit running low",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "The OpenRouter account is below the alert balance, or its balance has been unreadable for 15 minutes",
+      "conditionMatchedLog": {
+        "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"whim-server\" AND logName:\"run.googleapis.com%2Fstdout\" AND jsonPayload.scope=\"credit\" AND (jsonPayload.msg=\"account balance low\" OR jsonPayload.msg=\"account balance unreadable\")"
+      }
+    }
+  ],
+  "alertStrategy": {
+    "notificationRateLimit": {
+      "period": "86400s"
+    },
+    "autoClose": "86400s"
+  },
+  "notificationChannels": ["{{CHANNEL}}"],
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "Whim still makes apps, but the OpenRouter account that pays for them needs a look. `account balance low`: it is under WHIM_LOW_BALANCE_ALERT_USD, and new work is refused once it is under WHIM_MIN_BALANCE_USD, so top up at https://openrouter.ai/settings/credits. `account balance unreadable`: every balance lookup has failed for at least 15 minutes, so nothing refuses work before the account is empty; read `lookupFailed` on the line. At most one email a day: see docs/deploy.md, Operating: Alerts."
+  },
+  "userLabels": {
+    "whim_spec": "{{SPEC}}"
+  }
+}
