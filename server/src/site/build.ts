@@ -145,8 +145,17 @@ export const DEPLOY_VALUE_PAGES = [
   'beta-retry.html',
 ] as const;
 
-/** Copied into the output as they are (the pages' self-hosted fonts and their licences), served at
- *  `/assets/*`. */
+/** What the deploy-value pages share (the head tags, the styles, the header and footer, the two ways
+ *  in): `<!--INCLUDE:name-->` in a page is replaced by `deploy/site/partials/name` before rendering.
+ *  The CSP allows no stylesheet file, so each page carries the styles inline. A partial includes no
+ *  other partial, and the directory itself is never published. */
+const PARTIALS_DIR = 'partials';
+const INCLUDE_RE = /<!--INCLUDE:([a-z0-9-]+\.(?:css|html))-->/g;
+
+/** Published at the site root as they are: the fixed addresses crawlers and browsers ask for. */
+export const ROOT_FILES = ['robots.txt', 'sitemap.xml', 'favicon.ico'] as const;
+
+/** Copied into the output as they are (the pages' pictures and icons), served at `/assets/*`. */
 const ASSETS_DIR = 'assets';
 
 /** The only asset files the site publishes, by extension (waitlist-hardening D8). */
@@ -174,6 +183,20 @@ function copyAssets(from: string, to: string, rel = ''): string[] {
 
 function siteSource(repoRoot: string, file: string): string {
   return fs.readFileSync(path.join(repoRoot, 'deploy', 'site', file), 'utf8');
+}
+
+/** A deploy-value page's source with its partials in place. Throws `RenderPageError` for a partial
+ *  that doesn't exist and for an INCLUDE marker left behind (misspelt, or inside a partial). */
+function deployValuePageSource(repoRoot: string, file: string): string {
+  const source = siteSource(repoRoot, file).replace(INCLUDE_RE, (marker, name: string) => {
+    const partial = path.join(PARTIALS_DIR, name);
+    if (!fs.existsSync(path.join(repoRoot, 'deploy', 'site', partial))) {
+      throw new RenderPageError(marker, `${file} includes deploy/site/${partial}, which does not exist.`);
+    }
+    return siteSource(repoRoot, partial);
+  });
+  if (source.includes('<!--INCLUDE')) throw new RenderPageError('<!--INCLUDE', `${file}: an INCLUDE marker was left unrendered.`);
+  return source;
 }
 
 /** The legal-pages deploy check (legal-surface-v2 D7): the rendered pages, or why none may ship. */
@@ -204,7 +227,7 @@ function writeDeployValuePages(dir: string, repoRoot: string, values: Placeholde
   for (const file of DEPLOY_VALUE_PAGES) {
     let rendered: string;
     try {
-      rendered = renderPage(siteSource(repoRoot, file), values);
+      rendered = renderPage(deployValuePageSource(repoRoot, file), values);
     } catch (e) {
       if (e instanceof RenderPageError) return e.message;
       throw e;
@@ -217,7 +240,8 @@ function writeDeployValuePages(dir: string, repoRoot: string, values: Placeholde
 /**
  * Renders every page into a temp directory — the legal pages through the legal-pages deploy check,
  * which refuses the whole build on any finding, and the signup page only when its consent wording is
- * the current registered notice (`notice-check.ts`) — copies `deploy/site/assets/` through the asset allowlist, adds
+ * the current registered notice (`notice-check.ts`) — copies the root files, and `deploy/site/assets/`
+ * through the asset allowlist, adds
  * `.well-known/` association files when `associationState(repoRoot)` is `present` (via the injected runner, copying exactly the two
  * `handoff/release-cli.md` output files byte for byte), and moves the temp directory to `outDir`
  * only on success. Never touches `outDir` on failure. Prints nothing and never calls
@@ -242,6 +266,7 @@ export async function buildSite(options: BuildSiteOptions): Promise<BuildSiteRes
     for (const page of LEGAL_PAGES) writePage(tempDir, page, legal.pages[page]);
     const renderError = writeDeployValuePages(tempDir, repoRoot, values);
     if (renderError !== undefined) return { ok: false, reason: renderError };
+    for (const file of ROOT_FILES) fs.copyFileSync(path.join(repoRoot, 'deploy', 'site', file), path.join(tempDir, file));
     const unexpected = copyAssets(path.join(repoRoot, 'deploy', 'site', ASSETS_DIR), path.join(tempDir, ASSETS_DIR));
     if (unexpected.length > 0) {
       const allowed = [...ASSET_EXTENSIONS].join(' ');
