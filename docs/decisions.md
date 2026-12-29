@@ -2033,7 +2033,7 @@ $0.0235 on average (12 real runs, 2026-12-22), about 90% of it in the one code-w
   documentation, not seen live.
 - **Lower limits, all in `deploy.env`.** 100 builds a day for everyone and 10 per phone, 500 clarify and rewrite calls and 30 of each per phone,
   150 queued safety checks and 12 per phone. A launch day is a config deploy (`docs/deploy.md`, "Daily limits and a launch day").
-- **Every call has a `max_tokens`** (code 64,000; the longest seen was 43,800). A cut-off answer is a failed call with its own message, never
+- **Every call has a `max_tokens`** (code 64,000; the longest seen was 43,800; a rewrite's grows with the request). A cut-off answer is a failed call with its own message, never
   checked or delivered.
 - **Two price caps.** `0.10/0.30` USD per million tokens in and out for the short calls, `0.30/1.00` for code and repairs. Throughput
   routing (#69) had been buying the same model for up to $3.65. Under the caps, with `data_collection: 'deny'`, five short calls took
