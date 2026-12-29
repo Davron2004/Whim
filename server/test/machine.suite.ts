@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { caught, check, eq, section } from './harness';
 import { captureLogs, withMessage } from './log-capture';
+import { healthyCredits } from './route-doubles';
 import { ScriptedModelClient, type ScriptedTurn } from './scripted-model';
 import { parsePlan, validatePlan, type Plan } from '../src/generation/plan';
 import {
@@ -1604,10 +1605,13 @@ function creditOptions(limits: readonly number[]): { options: CreditCheckOptions
           lookups += 1;
           return Promise.resolve({ status: 200, bodyText: JSON.stringify({ data: { limit_remaining: limit } }) });
         },
+        lookupCredits: healthyCredits,
       },
       clock: () => 0,
       ttlMs: 60_000,
       floorUsd: 0.5,
+      balanceFloorUsd: 1,
+      balanceAlertUsd: 5,
     },
     lookups: () => lookups,
   };

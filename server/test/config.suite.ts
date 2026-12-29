@@ -112,6 +112,21 @@ function runProviderQuantizationTests(): void {
   }
 }
 
+function runMoneyAmountTests(): void {
+  // The money amounts are the exceptions to "positive integer": non-negative decimals.
+  for (const [key, field] of [
+    ['WHIM_MIN_CREDIT_USD', 'minCreditUsd'],
+    ['WHIM_MIN_BALANCE_USD', 'minBalanceUsd'],
+    ['WHIM_LOW_BALANCE_ALERT_USD', 'lowBalanceAlertUsd'],
+  ] as const) {
+    eq(`${key} accepts a non-negative decimal, not just an integer`, loadServerConfig(baseEnv({ [key]: '0.25' }))[field], 0.25);
+    eq(`${key} accepts zero`, loadServerConfig(baseEnv({ [key]: '0' }))[field], 0);
+    for (const raw of ['not-a-number', '-1']) {
+      check(`${key}=${raw} fails startup naming the variable`, throwsNaming(() => loadServerConfig(baseEnv({ [key]: raw })), key));
+    }
+  }
+}
+
 function runStoreBackendTests(defaults: ServerConfig): void {
   section('WHIM_STORE_BACKEND and WHIM_FIRESTORE_DATABASE (durable-server-stores D1)');
 
@@ -245,11 +260,15 @@ export function runConfigTests(): void {
     limitGenerationsPerDeviceDay: defaults.limitGenerationsPerDeviceDay,
     limitGenerationsPerDay: defaults.limitGenerationsPerDay,
     minCreditUsd: defaults.minCreditUsd,
+    minBalanceUsd: defaults.minBalanceUsd,
+    lowBalanceAlertUsd: defaults.lowBalanceAlertUsd,
     generationMaxMs: defaults.generationMaxMs,
   }, {
     limitGenerationsPerDeviceDay: 15,
     limitGenerationsPerDay: 400,
     minCreditUsd: 0.5,
+    minBalanceUsd: 1,
+    lowBalanceAlertUsd: 5,
     generationMaxMs: 600_000,
   });
   eq('defaults: drain timeout is generation max + 30s', defaults.drainTimeoutMs, defaults.generationMaxMs + 30_000);
@@ -282,23 +301,7 @@ export function runConfigTests(): void {
       'WHIM_MAX_CONCURRENT_GENERATIONS',
     ),
   );
-  // WHIM_MIN_CREDIT_USD is the one exception to "positive integer": a non-negative decimal.
-  check(
-    'WHIM_MIN_CREDIT_USD garbage fails startup naming the variable',
-    throwsNaming(() => loadServerConfig(baseEnv({ WHIM_MIN_CREDIT_USD: 'not-a-number' })), 'WHIM_MIN_CREDIT_USD'),
-  );
-  check(
-    'WHIM_MIN_CREDIT_USD accepts a non-negative decimal, not just an integer',
-    loadServerConfig(baseEnv({ WHIM_MIN_CREDIT_USD: '0.25' })).minCreditUsd === 0.25,
-  );
-  check(
-    'WHIM_MIN_CREDIT_USD accepts zero',
-    loadServerConfig(baseEnv({ WHIM_MIN_CREDIT_USD: '0' })).minCreditUsd === 0,
-  );
-  check(
-    'WHIM_MIN_CREDIT_USD rejects a negative amount',
-    throwsNaming(() => loadServerConfig(baseEnv({ WHIM_MIN_CREDIT_USD: '-1' })), 'WHIM_MIN_CREDIT_USD'),
-  );
+  runMoneyAmountTests();
 
   runPolicyAttemptTimeoutTests();
 

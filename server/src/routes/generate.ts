@@ -39,7 +39,7 @@ import { policyCheckRowId, type AdmitResult, type FailureReason, type RequestOut
 import type { RunTrace } from '../generation/machine';
 import type { ServerConfig } from '../config';
 import type { LineOutcome, LineTicket, SlotController, SlotHandle } from '../admission/slots';
-import { checkCredit, type CreditTransport } from '../admission/credit';
+import { creditAllows, creditCheckOptions, type CreditTransport } from '../admission/credit';
 import type { ProviderBreaker } from '../admission/provider-breaker';
 import {
   breakerRefusal,
@@ -47,10 +47,10 @@ import {
   contentPolicyRefusal,
   dailyLimitRefusal,
   payloadTooLargeRefusal,
-  policyUnavailableRefusal,
   serverBusyCeilingRefusal,
   serverBusyRefusal,
   slotRefusal,
+  unavailablePolicyRefusal,
   type ServiceRefusal,
 } from '../admission/refusals';
 import { PolicyUnavailableError, policyMetering, type ContentPolicy, type PolicyCheckResult, type PolicyMetering } from '../policy/policy';
@@ -283,13 +283,8 @@ async function admitGeneration(deps: AdmissionDeps): Promise<Admission> {
     if (!breaker.ok) return { ok: false, refusal: breakerRefusal(breaker.retryAfterSeconds) };
   }
 
-  if (creditTransport) {
-    const credit = await checkCredit({ transport: creditTransport, clock, ttlMs: config.creditCacheTtlMs, floorUsd: config.minCreditUsd });
-    if (!credit.ok) return { ok: false, refusal: budgetExhaustedRefusal() };
-    if (credit.lookupFailed) {
-      deps.log.warn({ lookupFailed: credit.lookupFailed, route: 'generate' }, 'operator credit lookup failed open');
-    }
-  }
+  const credit = creditCheckOptions(creditTransport, config, clock);
+  if (!(await creditAllows(credit, 'generate', deps.log))) return { ok: false, refusal: budgetExhaustedRefusal() };
 
   const entry = slots.acquireInLine(deviceId);
   if (entry.kind === 'refused') return { ok: false, refusal: slotRefusal(entry.reason) };
@@ -375,15 +370,16 @@ async function admitWithSlot(
   const { requestId } = unit;
   onAdmitted(requestId);
 
-  const { checked, metering } = await checkPolicy(deps);
+  const { checked, creditExhausted, metering } = await checkPolicy(deps);
   // The classifier calls happened either way, so their usage is the device's the moment they return.
   if (metering.usage) await usageStore.credit(deviceId, metering.usage);
   if (!checked) {
-    await usageStore.settle(requestId, { outcome: 'unavailable', failureReason: 'policy_unavailable', usage: metering.usage, now: clock() });
+    const refusal = unavailablePolicyRefusal(creditExhausted);
+    await usageStore.settle(requestId, { outcome: 'unavailable', failureReason: refusal.body.error, usage: metering.usage, now: clock() });
     await usageStore.refund(requestId);
     handle.release();
     resolvePolicyCost(deps, requestId, metering);
-    return { ok: false, refusal: policyUnavailableRefusal() };
+    return { ok: false, refusal };
   }
 
   if (checked.verdict !== 'allow') {
@@ -436,13 +432,13 @@ async function admitIntoLine(ticket: LineTicket, deps: AdmissionDeps, onAdmitted
   const checkRowId = checkUnit.requestId;
   onAdmitted(checkRowId);
 
-  const { checked, metering } = await checkPolicy(deps);
+  const { checked, creditExhausted, metering } = await checkPolicy(deps);
   if (metering.usage) await usageStore.credit(deviceId, metering.usage);
-  await usageStore.settle(checkRowId, { ...checkSettlement(checked), usage: metering.usage, now: clock() });
+  await usageStore.settle(checkRowId, { ...checkSettlement(checked, creditExhausted), usage: metering.usage, now: clock() });
   resolvePolicyCost(deps, checkRowId, metering);
   if (!checked) {
     ticket.leave();
-    return { ok: false, refusal: policyUnavailableRefusal() };
+    return { ok: false, refusal: unavailablePolicyRefusal(creditExhausted) };
   }
   if (checked.verdict !== 'allow') {
     ticket.leave();
@@ -453,9 +449,9 @@ async function admitIntoLine(ticket: LineTicket, deps: AdmissionDeps, onAdmitted
 }
 
 /** How a `policy-check` row settles: `ok` on an allow, `refused` for `content_policy` on a refusal,
- *  `unavailable` for `policy_unavailable` with no verdict. */
-function checkSettlement(checked: PolicyCheckResult | undefined): Pick<SettleParams, 'outcome' | 'failureReason'> {
-  if (!checked) return { outcome: 'unavailable', failureReason: 'policy_unavailable' };
+ *  `unavailable` for what the request was refused as with no verdict. */
+function checkSettlement(checked: PolicyCheckResult | undefined, creditExhausted: boolean): Pick<SettleParams, 'outcome' | 'failureReason'> {
+  if (!checked) return { outcome: 'unavailable', failureReason: unavailablePolicyRefusal(creditExhausted).body.error };
   return checked.verdict === 'allow' ? { outcome: 'ok' } : { outcome: 'refused', failureReason: 'content_policy' };
 }
 
@@ -488,10 +484,10 @@ function resolvePolicyCost(deps: AdmissionDeps, rowId: string, metering: PolicyM
 }
 
 /** The content policy's verdict, or `checked: undefined` when there is none, with every classifier
- *  call the check made either way. Any failure to produce a verdict is `policy_unavailable`
- *  (specs/content-policy "The policy check fails closed"); `cachedPolicy` has already logged it as
- *  `unavailable`. */
-async function checkPolicy(deps: AdmissionDeps): Promise<{ checked: PolicyCheckResult | undefined; metering: PolicyMetering }> {
+ *  call the check made either way. Any failure to produce a verdict refuses the request
+ *  (specs/content-policy "The policy check fails closed"), `creditExhausted` saying whether it was
+ *  the provider's `402`; `cachedPolicy` has already logged it as `unavailable`. */
+async function checkPolicy(deps: AdmissionDeps): Promise<{ checked: PolicyCheckResult | undefined; creditExhausted: boolean; metering: PolicyMetering }> {
   let unavailable: PolicyUnavailableError | undefined;
   const checked = await deps.policy.check(buildGeneratePolicyInput(deps.request), 'generate', deps.signal, deps.log).then(
     (result): PolicyCheckResult | undefined => result,
@@ -500,7 +496,7 @@ async function checkPolicy(deps: AdmissionDeps): Promise<{ checked: PolicyCheckR
       return undefined;
     },
   );
-  return { checked, metering: policyMetering(checked?.calls ?? unavailable?.calls ?? []) };
+  return { checked, creditExhausted: unavailable?.creditExhausted ?? false, metering: policyMetering(checked?.calls ?? unavailable?.calls ?? []) };
 }
 
 /** The refusal for a daily unit that is not there: the device's own limit, or the global ceiling. */

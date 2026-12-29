@@ -21,12 +21,22 @@ import {
   type UsageSummary,
 } from '../src/usage-store';
 import { GenerationMachine, type Clock, type RunTrace } from '../src/generation/machine';
+import type { CreditLookupResponse } from '../src/admission/credit';
 import type { Pipeline } from '../src/pipeline';
 import type { ModelClient, ModelDelta, ModelRequest, ModelRoster, ModelStream } from '../src/generation/model';
 import type { PromptInputs } from '../src/generation/prompts/inputs';
 import { PROTOCOL_HEADER, PROTOCOL_LEVEL, type GenerateRequest, type Usage } from '@whim/contract';
 
 const WAIT_MS = 5000;
+
+/** What `GET https://openrouter.ai/api/v1/credits` answers with an account at `balanceUsd`: the
+ *  shape recorded on 2026-12-28 with an ordinary API key, the amounts invented. */
+export function creditsResponse(balanceUsd: number): CreditLookupResponse {
+  return { status: 200, bodyText: JSON.stringify({ data: { total_credits: 100, total_usage: 100 - balanceUsd } }) };
+}
+
+/** A `CreditTransport.lookupCredits` for a suite that is not about the balance: well above every floor. */
+export const healthyCredits = (): Promise<CreditLookupResponse> => Promise.resolve(creditsResponse(60));
 
 /** The protocol level every `/v1` request declares (beta-1 D16), as the header a suite's request
  *  carries beside its device header. Without it the request edge answers `426`. */

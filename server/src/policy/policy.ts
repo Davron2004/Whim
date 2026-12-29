@@ -6,9 +6,10 @@
  * sole place that emits the "content policy check" log record (spec "The policy check is metered
  * and observable without content"). A base policy used unwrapped emits no log record.
  */
-import { isUpstreamModelFailure, type ModelClient, type ModelRequest } from '../generation/model';
+import { isCreditExhaustedError, isUpstreamModelFailure, type ModelClient, type ModelRequest } from '../generation/model';
 import { parseJsonBlock } from '../generation/json-block';
 import type { Usage } from '@whim/contract';
+import { invalidateCreditCache } from '../admission/credit';
 import type { ServerLogger } from '../logger';
 
 /** Which endpoint is running the check — carried through only for the log record. Never sent to
@@ -39,6 +40,9 @@ export class PolicyUnavailableError extends Error {
     /** Every classifier call the check made before it gave up, in order (spec "Every attempt that
      *  reached the provider SHALL be credited"). Empty when no call was made. */
     readonly calls: readonly PolicyCall[] = [],
+    /** The provider answered `402`: the operator's credit is gone. Still fail closed, but the routes
+     *  refuse as `budget_exhausted`, since a retry can't help (#321). */
+    readonly creditExhausted = false,
   ) {
     super(message);
     this.name = 'PolicyUnavailableError';
@@ -188,7 +192,7 @@ const RETRY_FLOOR_MS = 1000;
 /** How one attempt ended: a verdict, or no verdict and whether a second attempt could help. */
 type AttemptOutcome =
   | { kind: 'verdict'; verdict: PolicyVerdict; call: PolicyCall }
-  | { kind: 'unavailable'; message: string; retryable: boolean; call: PolicyCall };
+  | { kind: 'unavailable'; message: string; retryable: boolean; creditExhausted?: boolean; call: PolicyCall };
 
 /** The classifier: a bounded call on the configured rewrite model (spec "The classifier is a
  *  bounded call on the configured rewrite model"), made at most twice inside one deadline. A second
@@ -216,7 +220,7 @@ export class ModelContentPolicy implements ContentPolicy {
       if (outcome.kind === 'verdict') return { verdict: outcome.verdict, calls };
       const retry =
         outcome.retryable && attempt < MAX_ATTEMPTS && !signal?.aborted && !deadline.aborted && remainingMs() >= RETRY_FLOOR_MS;
-      if (!retry) throw new PolicyUnavailableError(outcome.message, calls);
+      if (!retry) throw new PolicyUnavailableError(outcome.message, calls, outcome.creditExhausted);
     }
   }
 
@@ -266,7 +270,11 @@ export class ModelContentPolicy implements ContentPolicy {
         return { kind: 'unavailable', message: `content policy classifier call for "${route}" exceeded its attempt bound (${Math.floor(boundMs)}ms)`, retryable: true, call };
       }
       const message = `content policy classifier call failed for "${route}": ${err instanceof Error ? err.message : String(err)}`;
-      return { kind: 'unavailable', message, retryable: isUpstreamModelFailure(err), call };
+      // Authoritative about the operator's credit, as on every other model call: the next admission
+      // re-queries it rather than trust a cached reading.
+      const creditExhausted = isCreditExhaustedError(err);
+      if (creditExhausted) invalidateCreditCache();
+      return { kind: 'unavailable', message, retryable: isUpstreamModelFailure(err), creditExhausted, call };
     }
 
     const call: PolicyCall = { usage, generationId };

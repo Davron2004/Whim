@@ -27,9 +27,8 @@ import { isCreditExhaustedError, type ModelClient, type ModelMessage, type Model
 import type { FailureReason, UsageStore, RequestOutcome } from '../usage-store';
 import type { ServerConfig } from '../config';
 import type { SlotController } from '../admission/slots';
-import type { CreditTransport } from '../admission/credit';
 import type { ProviderBreaker } from '../admission/provider-breaker';
-import { invalidateCreditCache } from '../admission/credit';
+import { creditCheckOptions, invalidateCreditCache, type CreditTransport } from '../admission/credit';
 import { budgetExhaustedRefusal, payloadTooLargeRefusal, providerUnavailableRefusal } from '../admission/refusals';
 import { modelFailureOf } from '../model-failure';
 import type { ContentPolicy } from '../policy';
@@ -314,9 +313,7 @@ export function makeRewriteRoute(
         clock,
         slots,
         providerBreaker,
-        creditTransport,
-        creditTtlMs: config.creditCacheTtlMs,
-        creditFloorUsd: config.minCreditUsd,
+        credit: creditCheckOptions(creditTransport, config, clock),
         policy,
         policyRoute: 'rewrite',
         policyInput: buildRewritePolicyInput(parsed.data),

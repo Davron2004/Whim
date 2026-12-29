@@ -20,6 +20,7 @@ import type { ServerConfig } from '../config';
 import type { ModelClient, ModelDelta, ModelRequest, ModelRoster, ModelStream } from '../generation/model';
 import type { ServerLogger } from '../logger';
 import { modelFailureOf, type ModelFailure } from '../model-failure';
+import { invalidateCreditCache } from './credit';
 
 export const PROVIDER_BREAKER_OPEN_MESSAGE = 'provider breaker open';
 export const PROVIDER_BREAKER_CLOSED_MESSAGE = 'provider breaker closed';
@@ -130,7 +131,9 @@ export function createProviderBreaker(options: ProviderBreakerOptions): Provider
     if (!isCurrent()) return currentVerdict();
     // Only an upstream failure says the provider is still down. A probe refused for any other
     // reason (a 402, a 401, a 400) would fail the same way every time, and an open breaker refuses
-    // before the credit check: it would hide `budget_exhausted` and its alert until a restart.
+    // before the credit check: it would hide `budget_exhausted` and its alert until a restart. A 402
+    // is authoritative about the credit, so the check that follows must not trust a cached reading.
+    if (failure?.errorKind === 'credit') invalidateCreditCache();
     if (failure === undefined || !failure.upstream) {
       close(openedAt, failure);
       return { ok: true };

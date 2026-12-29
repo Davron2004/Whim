@@ -33,8 +33,8 @@ import { defaultModelRoster, type ModelClient, type ModelDelta, type ModelRoster
 import { ResolveTracker, type GenerationStats, type UsageAndCostTransport } from '../src/usage/resolve';
 import { ScriptedModelClient, type ScriptedTurn } from './scripted-model';
 import { REFUSAL_HINTS } from '../src/admission/refusals';
-import { OpenRouterAuthError, OpenRouterNetworkError, OpenRouterRateLimitError } from '../src/openrouter';
-import { PROTOCOL_HEADERS } from './route-doubles';
+import { OpenRouterAuthError, OpenRouterCreditError, OpenRouterNetworkError, OpenRouterRateLimitError } from '../src/openrouter';
+import { PROTOCOL_HEADERS, healthyCredits } from './route-doubles';
 import { ApiError, ServiceRefusalCode, type Usage } from '@whim/contract';
 
 const DEVICE_ID = '99999999-9999-4999-8999-999999999999';
@@ -302,6 +302,7 @@ function countingCreditTransport(limitRemaining: number | null): { transport: Cr
         calls++;
         return { status: 200, bodyText: JSON.stringify({ data: { limit_remaining: limitRemaining } }) };
       },
+      lookupCredits: healthyCredits,
     },
   };
 }
@@ -1035,6 +1036,32 @@ async function testUpstreamClassifierFailureIsPolicyUnavailable(): Promise<void>
   }
 }
 
+/** #321: an empty account shows first on the safety check. It must read as "out of budget", not as a
+ *  check worth retrying in a moment. */
+async function testClassifierCreditExhaustionIsBudgetExhausted(): Promise<void> {
+  section("The classifier's 402 is budget_exhausted, refunded, and re-reads the credit (#321)");
+
+  for (const route of ['clarify', 'rewrite'] as const) {
+    invalidateCreditCache();
+    const usageStore = new InMemoryUsageStore();
+    const credit = countingCreditTransport(10);
+    const model = new ScriptedModelClient(ROSTER, [{ role: 'rewrite', deltas: [], error: new OpenRouterCreditError('OpenRouter: payment required (402)') }]);
+    const policy = cachedPolicy(
+      new ModelContentPolicy({ modelClient: model, rewriteModelId: ROSTER.rewrite.model, categories: 'test category', timeoutMs: 5000 }),
+    );
+    const { app } = testApp({ model, policy, usageStore, creditTransport: credit.transport });
+    const res = await post(app, `/v1/${route}`, { prompt: 'a habit tracker' }, DEVICE_HEADER);
+    const body = (await res.json()) as ApiError;
+    eq(`${route}: a 402 on the safety check answers budget_exhausted with its hint`, [res.status, body.error, body.hint], [503, 'budget_exhausted', REFUSAL_HINTS.budget_exhausted]);
+    const ledger = (await usageStore.deviceRecords(DEVICE_ID)).ledger;
+    eq(`${route}: the row names budget_exhausted`, ledger.map((row) => [row.outcome, row.failureReason]), [['unavailable', 'budget_exhausted']]);
+    eq(`${route}: the daily unit is refunded`, (await usageStore.summary({ days: 1, now: FIXED_NOW })).days[0]?.countByKind[route], undefined);
+    await post(app, `/v1/${route}`, { prompt: 'a habit tracker' }, DEVICE_HEADER);
+    eq(`${route}: the next request looks the credit up again inside the TTL`, credit.calls(), 2);
+  }
+  invalidateCreditCache();
+}
+
 async function testFailedClassifierUsageStillResolvesById(): Promise<void> {
   section('Classifier IDs survive a stream failure before usage');
 
@@ -1587,6 +1614,7 @@ export async function runRoutesUnaryTests(): Promise<void> {
   await testCachedVerdictAddsNoClassifierUsage();
   await testMalformedClassifierVerdictKeepsAccounting();
   await testUpstreamClassifierFailureIsPolicyUnavailable();
+  await testClassifierCreditExhaustionIsBudgetExhausted();
   await testFailedClassifierUsageStillResolvesById();
   await testClassifierCreditedOnceOnUnaryEndings();
   await testBudgetExhaustedMidCall();

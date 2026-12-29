@@ -100,8 +100,12 @@ export interface ServerConfig {
   readonly waitlistFingerprintKey: string;
   readonly unaryModelTimeoutMs: number;
   readonly generationMaxMs: number;
-  /** A non-negative decimal USD amount — the one limit that is NOT a positive integer. */
+  /** Non-negative decimal USD amounts — the limits that are NOT positive integers. `minCreditUsd`
+   *  is what the OpenRouter key's own limit may fall to, `minBalanceUsd` what the account may, before
+   *  new work is refused; under `lowBalanceAlertUsd` in the account the owner gets an email. */
   readonly minCreditUsd: number;
+  readonly minBalanceUsd: number;
+  readonly lowBalanceAlertUsd: number;
   readonly creditCacheTtlMs: number;
   /** `WHIM_PROVIDER_BREAKER_FAILURES` (generation-reliability D8): consecutive upstream model
    *  failures that open the provider breaker. `0` disables it. */
@@ -419,6 +423,8 @@ export function loadServerConfig(env: NodeJS.ProcessEnv, opts?: { now?: () => nu
     unaryModelTimeoutMs: readPositiveInt(env, 'WHIM_UNARY_MODEL_TIMEOUT_MS', 60_000),
     generationMaxMs,
     minCreditUsd: readNonNegativeDecimal(env, 'WHIM_MIN_CREDIT_USD', 0.5),
+    minBalanceUsd: readNonNegativeDecimal(env, 'WHIM_MIN_BALANCE_USD', 1),
+    lowBalanceAlertUsd: readNonNegativeDecimal(env, 'WHIM_LOW_BALANCE_ALERT_USD', 5),
     creditCacheTtlMs: readPositiveInt(env, 'WHIM_CREDIT_CACHE_TTL_MS', 60_000),
     providerBreakerFailures: readNonNegativeInt(env, 'WHIM_PROVIDER_BREAKER_FAILURES', 4),
     providerBreakerWindowMs: readPositiveInt(env, 'WHIM_PROVIDER_BREAKER_WINDOW_MS', 180_000),

@@ -14,7 +14,7 @@ import { check, eq, caught, section } from './harness';
 import { captureLogs, withMessage } from './log-capture';
 import type { GenerateRequest, RewriteRequest, Usage } from '@whim/contract';
 import { openRouterModelClient, type ModelClient, type ModelDelta, type ModelRequest, type ModelStream } from '../src/generation/model';
-import { OpenRouterClient, type FetchFn } from '../src/openrouter';
+import { OpenRouterClient, OpenRouterCreditError, type FetchFn } from '../src/openrouter';
 import { loadContentPolicyDocument } from '../src/generation/prompts/inputs';
 import {
   ModelContentPolicy,
@@ -429,6 +429,21 @@ async function testBoundedRetry(): Promise<void> {
     const authOutcome = await settledWithin(retryPolicy(authClient, 5000, 500).check('bad key', 'generate'), 4000);
     check('auth error: fails closed', authOutcome !== NO_ANSWER && 'error' in authOutcome && authOutcome.error instanceof PolicyUnavailableError);
     eq('auth error: exactly one classifier call', authClient.signals.length, 1);
+    eq('auth error: it is not the operator\'s credit', authOutcome !== NO_ANSWER && 'error' in authOutcome && authOutcome.error instanceof PolicyUnavailableError && authOutcome.error.creditExhausted, false);
+  }
+}
+
+async function testCreditExhaustionIsNamed(): Promise<void> {
+  section('ModelContentPolicy — the provider\'s 402 fails closed, and the error names the operator\'s credit');
+
+  // The provider's 402 (#321): no verdict, no second attempt, and the error says why, after an
+  // ordinary failure on the first attempt too.
+  for (const [label, first] of [['at once', []], ['on the second attempt', [failingWith(Object.assign(new Error('OpenRouter: HTTP 503'), { kind: 'network', status: 503 }))]]] as const) {
+    const client = plannedClient([...first, failingWith(new OpenRouterCreditError('OpenRouter: payment required (402)')), answering('{"verdict":"allow"}', ZERO_USAGE, 'gen-unused')]);
+    const outcome = await settledWithin(retryPolicy(client, 5000, 500).check('no credit', 'generate'), 4000);
+    const error = outcome !== NO_ANSWER && 'error' in outcome ? outcome.error : undefined;
+    eq(`a 402 ${label}: fails closed, naming the operator's credit`, error instanceof PolicyUnavailableError && error.creditExhausted, true);
+    eq(`a 402 ${label}: is the last classifier call`, client.signals.length, first.length + 1);
   }
 }
 
@@ -745,6 +760,7 @@ export async function runPolicyTests(): Promise<void> {
   await testFailClosed();
   await testCheckResultUsage();
   await testBoundedRetry();
+  await testCreditExhaustionIsNamed();
   await testClassifierBounds();
   await testClassifierWireReasoningIsExplicitlyOff();
   await testInputCoverage();

@@ -99,6 +99,12 @@ export function policyUnavailableRefusal(): ServiceRefusal {
   return refusal(503, 'policy_unavailable', REFUSAL_HINTS.policy_unavailable);
 }
 
+/** What a policy check with no verdict is refused as: `policy_unavailable`, or `budget_exhausted` when
+ *  the classifier's call was the provider's `402`, since trying again in a moment can't help (#321). */
+export function unavailablePolicyRefusal(creditExhausted: boolean): ServiceRefusal {
+  return creditExhausted ? budgetExhaustedRefusal() : policyUnavailableRefusal();
+}
+
 /** `503` — the operator's provider credit is below the floor, before admission or from a
  *  mid-call `402`. No `Retry-After`: the refill time is unknowable. */
 export function budgetExhaustedRefusal(): ServiceRefusal {

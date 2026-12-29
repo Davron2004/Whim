@@ -21,7 +21,7 @@ import { OpenRouterCreditError, OpenRouterNetworkError } from '../src/openrouter
 import { defaultModelRoster } from '../src/generation/model';
 import { ScriptedModelClient, type ScriptedTurn } from './scripted-model';
 import { captureLogs, withMessage } from './log-capture';
-import { PROTOCOL_HEADERS, RecordingUsageStore, TIMED_OUT, within } from './route-doubles';
+import { PROTOCOL_HEADERS, RecordingUsageStore, TIMED_OUT, creditsResponse, healthyCredits, within } from './route-doubles';
 import { log } from '../src/logger';
 import {
   createSlotController,
@@ -54,6 +54,9 @@ import {
 } from '../src/admission/refusals';
 import { shapeOnlyVerifier } from '../src/device-identity';
 import {
+  BALANCE_LOW_MESSAGE,
+  BALANCE_UNREADABLE_MESSAGE,
+  BALANCE_UNREADABLE_MS,
   checkCredit,
   createOpenRouterCreditTransport,
   invalidateCreditCache,
@@ -488,7 +491,10 @@ async function runVerifier(): Promise<void> {
 const keyBody = (limitRemaining: unknown): string =>
   JSON.stringify({ data: { label: 'sk-or-v1-abc...xyz', limit: 50, usage: 1, limit_remaining: limitRemaining } });
 
-/** Answers every lookup with `next()`; counts calls. */
+/** The balance half of a check's options, at the configured defaults. */
+const BALANCE = { balanceFloorUsd: 1, balanceAlertUsd: 5 };
+
+/** Answers every key lookup with `next()`; counts calls. */
 function answeringTransport(next: () => Promise<CreditLookupResponse>): CreditTransport & { calls: number } {
   const transport = {
     calls: 0,
@@ -496,6 +502,7 @@ function answeringTransport(next: () => Promise<CreditLookupResponse>): CreditTr
       transport.calls++;
       return next();
     },
+    lookupCredits: healthyCredits,
   };
   return transport;
 }
@@ -510,6 +517,7 @@ function heldTransport(): CreditTransport & { held: Array<Deferred<CreditLookupR
       held.push(d);
       return d.promise;
     },
+    lookupCredits: healthyCredits,
   };
 }
 
@@ -524,51 +532,51 @@ async function runCreditDecisions(): Promise<void> {
 
   invalidateCreditCache();
   const low = answeringTransport(() => ok200(0.1));
-  eq('limit_remaining 0.10 under a 0.50 floor refuses budget_exhausted', await checkCredit({ transport: low, clock, ttlMs, floorUsd }), { ok: false, reason: 'budget_exhausted' });
+  eq('limit_remaining 0.10 under a 0.50 floor refuses budget_exhausted', await checkCredit({ transport: low, clock, ttlMs, floorUsd, ...BALANCE }), { ok: false, reason: 'budget_exhausted' });
 
   invalidateCreditCache();
   const atFloor = answeringTransport(() => ok200(0.5));
-  eq('limit_remaining exactly at the floor is not below it', await checkCredit({ transport: atFloor, clock, ttlMs, floorUsd }), { ok: true });
+  eq('limit_remaining exactly at the floor is not below it', await checkCredit({ transport: atFloor, clock, ttlMs, floorUsd, ...BALANCE }), { ok: true });
 
   invalidateCreditCache();
   const unlimited = answeringTransport(() => ok200(null));
-  const unlimitedFirst = await checkCredit({ transport: unlimited, clock, ttlMs, floorUsd: 1e9 });
+  const unlimitedFirst = await checkCredit({ transport: unlimited, clock, ttlMs, floorUsd: 1e9, ...BALANCE });
   now = t0 + ttlMs;
-  const unlimitedRequeried = await checkCredit({ transport: unlimited, clock, ttlMs, floorUsd: 1e9 });
+  const unlimitedRequeried = await checkCredit({ transport: unlimited, clock, ttlMs, floorUsd: 1e9, ...BALANCE });
   eq('a key with no limit (null) never refuses, cached or re-queried', [unlimitedFirst, unlimitedRequeried], [{ ok: true }, { ok: true }]);
   eq('the unlimited key was re-queried after the TTL', unlimited.calls, 2);
 
   invalidateCreditCache();
   now = t0;
   const plenty = answeringTransport(() => ok200(5));
-  const first = await checkCredit({ transport: plenty, clock, ttlMs, floorUsd });
+  const first = await checkCredit({ transport: plenty, clock, ttlMs, floorUsd, ...BALANCE });
   now = t0 + ttlMs - 1;
-  const second = await checkCredit({ transport: plenty, clock, ttlMs, floorUsd });
+  const second = await checkCredit({ transport: plenty, clock, ttlMs, floorUsd, ...BALANCE });
   eq('two admissions inside the TTL both pass', [first, second], [{ ok: true }, { ok: true }]);
   eq('two admissions inside the TTL query the key endpoint once', plenty.calls, 1);
   now = t0 + ttlMs;
-  await checkCredit({ transport: plenty, clock, ttlMs, floorUsd });
+  await checkCredit({ transport: plenty, clock, ttlMs, floorUsd, ...BALANCE });
   eq('an admission at the TTL boundary re-queries', plenty.calls, 2);
 
   invalidateCreditCache();
   now = t0;
   let remaining = 0.1;
   const toppedUp = answeringTransport(() => ok200(remaining));
-  await checkCredit({ transport: toppedUp, clock, ttlMs, floorUsd });
+  await checkCredit({ transport: toppedUp, clock, ttlMs, floorUsd, ...BALANCE });
   remaining = 40;
   now = t0 + 10;
-  eq('a cached below-floor value keeps refusing inside the TTL', await checkCredit({ transport: toppedUp, clock, ttlMs, floorUsd }), { ok: false, reason: 'budget_exhausted' });
+  eq('a cached below-floor value keeps refusing inside the TTL', await checkCredit({ transport: toppedUp, clock, ttlMs, floorUsd, ...BALANCE }), { ok: false, reason: 'budget_exhausted' });
   eq('the cached refusal made no second lookup', toppedUp.calls, 1);
 
   invalidateCreditCache();
   now = t0;
   let credit = 5;
   const refilled = answeringTransport(() => ok200(credit));
-  await checkCredit({ transport: refilled, clock, ttlMs, floorUsd });
+  await checkCredit({ transport: refilled, clock, ttlMs, floorUsd, ...BALANCE });
   credit = 0;
   now = t0 + 1;
   invalidateCreditCache();
-  eq('after invalidateCreditCache() the next check re-queries inside the TTL and sees the new value', await checkCredit({ transport: refilled, clock, ttlMs, floorUsd }), { ok: false, reason: 'budget_exhausted' });
+  eq('after invalidateCreditCache() the next check re-queries inside the TTL and sees the new value', await checkCredit({ transport: refilled, clock, ttlMs, floorUsd, ...BALANCE }), { ok: false, reason: 'budget_exhausted' });
   eq('invalidation forced exactly one extra lookup', refilled.calls, 2);
 }
 
@@ -588,27 +596,27 @@ async function runCreditFailOpen(): Promise<void> {
   for (const [name, answer, failure] of failures) {
     invalidateCreditCache();
     const transport = answeringTransport(answer);
-    eq(`${name} fails open with its warning flag set`, await checkCredit({ transport, clock, ttlMs, floorUsd }), { ok: true, lookupFailed: failure });
+    eq(`${name} fails open with its warning flag set`, await checkCredit({ transport, clock, ttlMs, floorUsd, ...BALANCE }), { ok: true, lookupFailed: failure });
   }
 
   invalidateCreditCache();
   let broken = true;
   const flaky = answeringTransport(() => (broken ? Promise.reject(new Error('ECONNRESET')) : ok200(0.1)));
-  await checkCredit({ transport: flaky, clock, ttlMs, floorUsd });
+  await checkCredit({ transport: flaky, clock, ttlMs, floorUsd, ...BALANCE });
   broken = false;
-  eq('a failed lookup caches nothing: the next check re-queries and can refuse', await checkCredit({ transport: flaky, clock, ttlMs, floorUsd }), { ok: false, reason: 'budget_exhausted' });
+  eq('a failed lookup caches nothing: the next check re-queries and can refuse', await checkCredit({ transport: flaky, clock, ttlMs, floorUsd, ...BALANCE }), { ok: false, reason: 'budget_exhausted' });
   eq('the failed and the retried lookup were two calls', flaky.calls, 2);
 
   invalidateCreditCache();
   let now = AT_2200_UTC;
   let lookupBroken = false;
   const stale = answeringTransport(() => (lookupBroken ? Promise.reject(new Error('timeout')) : ok200(0.1)));
-  await checkCredit({ transport: stale, clock: () => now, ttlMs, floorUsd });
+  await checkCredit({ transport: stale, clock: () => now, ttlMs, floorUsd, ...BALANCE });
   now += ttlMs;
   lookupBroken = true;
   eq(
     'a failed re-query after expiry fails open rather than reusing the stale below-floor value',
-    await checkCredit({ transport: stale, clock: () => now, ttlMs, floorUsd }),
+    await checkCredit({ transport: stale, clock: () => now, ttlMs, floorUsd, ...BALANCE }),
     { ok: true, lookupFailed: 'transport_error' },
   );
 }
@@ -620,8 +628,8 @@ async function runCreditConcurrency(): Promise<void> {
 
   invalidateCreditCache();
   const shared = heldTransport();
-  const a = checkCredit({ transport: shared, clock, ttlMs, floorUsd });
-  const b = checkCredit({ transport: shared, clock, ttlMs, floorUsd });
+  const a = checkCredit({ transport: shared, clock, ttlMs, floorUsd, ...BALANCE });
+  const b = checkCredit({ transport: shared, clock, ttlMs, floorUsd, ...BALANCE });
   eq('two concurrent checks with an empty cache share one in-flight lookup', shared.held.length, 1);
   shared.held[0]?.resolve({ status: 200, bodyText: keyBody(0.1) });
   eq(
@@ -632,9 +640,9 @@ async function runCreditConcurrency(): Promise<void> {
 
   invalidateCreditCache();
   const raced = heldTransport();
-  const before = checkCredit({ transport: raced, clock, ttlMs, floorUsd });
+  const before = checkCredit({ transport: raced, clock, ttlMs, floorUsd, ...BALANCE });
   invalidateCreditCache();
-  const after = checkCredit({ transport: raced, clock, ttlMs, floorUsd });
+  const after = checkCredit({ transport: raced, clock, ttlMs, floorUsd, ...BALANCE });
   eq('a check after invalidation does not join the lookup that started before it', raced.held.length, 2);
   raced.held[1]?.resolve({ status: 200, bodyText: keyBody(0.1) });
   eq('the post-invalidation check sees its own lookup', await settledValue('post-invalidation check', after), { ok: false, reason: 'budget_exhausted' });
@@ -642,10 +650,114 @@ async function runCreditConcurrency(): Promise<void> {
   eq('the pre-invalidation check still settles with its own lookup', await settledValue('pre-invalidation check', before), { ok: true });
   eq(
     'a lookup that started before invalidation cannot overwrite the newer cached value when it lands late',
-    await settledValue('check after the late landing', checkCredit({ transport: raced, clock, ttlMs, floorUsd })),
+    await settledValue('check after the late landing', checkCredit({ transport: raced, clock, ttlMs, floorUsd, ...BALANCE })),
     { ok: false, reason: 'budget_exhausted' },
   );
   eq('that last check was served from the cache', raced.held.length, 2);
+  invalidateCreditCache();
+}
+
+/** A transport whose key always has plenty of limit left and whose account is `balance()`; counts the
+ *  balance lookups. */
+function accountTransport(balance: () => Promise<CreditLookupResponse>): CreditTransport & { lookups: number } {
+  const transport = {
+    lookups: 0,
+    lookupKey: () => ok200(40),
+    lookupCredits() {
+      transport.lookups++;
+      return balance();
+    },
+  };
+  return transport;
+}
+
+/** The account's real balance (#321), beside a key that always passes its own check. */
+async function runAccountBalance(): Promise<void> {
+  const t0 = AT_2200_UTC;
+  let now = t0;
+  const clock = () => now;
+  const ttlMs = 60_000;
+  const check1 = (transport: CreditTransport) => checkCredit({ transport, clock, ttlMs, floorUsd: 0.5, ...BALANCE });
+  const refused = { ok: false, reason: 'budget_exhausted' };
+
+  invalidateCreditCache();
+  eq('plenty of key limit on an account under $1 refuses budget_exhausted', await check1(accountTransport(async () => creditsResponse(0.9))), refused);
+  invalidateCreditCache();
+  eq('an account at exactly $1 is not below the floor', await check1(accountTransport(async () => creditsResponse(1))), { ok: true });
+  invalidateCreditCache();
+  eq('an overdrawn account refuses', await check1(accountTransport(async () => creditsResponse(-0.4))), refused);
+
+  invalidateCreditCache();
+  const cached = accountTransport(async () => creditsResponse(60));
+  await check1(cached);
+  now = t0 + ttlMs - 1;
+  await check1(cached);
+  eq('the balance is looked up once inside the TTL', cached.lookups, 1);
+  now = t0 + ttlMs;
+  await check1(cached);
+  eq('  ... and again after it', cached.lookups, 2);
+  invalidateCreditCache();
+  await check1(cached);
+  eq('  ... and at once after a 402 invalidated it', cached.lookups, 3);
+
+  const failures: Array<[string, () => Promise<CreditLookupResponse>, string]> = [
+    ['a transport error', () => Promise.reject(new TypeError('fetch failed')), 'transport_error'],
+    // The body recorded on 2026-12-28 for a key OpenRouter does not know.
+    ['a refused key', async () => ({ status: 401, bodyText: '{"error":{"message":"User not found.","code":401}}' }), 'http_status'],
+    ['a body without total_usage', async () => ({ status: 200, bodyText: '{"data":{"total_credits":100}}' }), 'malformed_body'],
+    ['a balance sent as strings', async () => ({ status: 200, bodyText: '{"data":{"total_credits":"100","total_usage":"99.9"}}' }), 'malformed_body'],
+  ];
+  for (const [name, balance, failure] of failures) {
+    invalidateCreditCache();
+    eq(`${name} on the balance lookup admits, saying which lookup failed`, await check1(accountTransport(balance)), { ok: true, balanceLookupFailed: failure });
+  }
+  invalidateCreditCache();
+  const emptyKey: CreditTransport = { lookupKey: () => ok200(0.1), lookupCredits: () => Promise.reject(new Error('timeout')) };
+  eq('an unreadable balance does not open the gate for a key that is out of limit', await check1(emptyKey), refused);
+  invalidateCreditCache();
+  const emptyAccount: CreditTransport = { lookupKey: () => Promise.reject(new Error('timeout')), lookupCredits: async () => creditsResponse(0.2) };
+  eq('an unreadable key limit does not open it for an empty account', await check1(emptyAccount), refused);
+  invalidateCreditCache();
+}
+
+/** The two log lines the "credit running low" alert matches. */
+async function runBalanceAlerts(): Promise<void> {
+  let now = AT_2200_UTC;
+  const check1 = (transport: CreditTransport) => checkCredit({ transport, clock: () => now, ttlMs: 60_000, floorUsd: 0.5, ...BALANCE });
+  const linesDuring = async (work: () => Promise<unknown>, message: string): Promise<Record<string, unknown>[]> => {
+    const capture = captureLogs();
+    try {
+      await work();
+    } finally {
+      capture.stop();
+    }
+    return withMessage(capture, message);
+  };
+
+  invalidateCreditCache();
+  const low = accountTransport(async () => creditsResponse(4.99));
+  const lowLines = await linesDuring(async () => {
+    eq('an account between $1 and $5 still admits', await check1(low), { ok: true });
+    await check1(low);
+  }, BALANCE_LOW_MESSAGE);
+  eq('  ... and logs one low-balance line per lookup, not per check', lowLines.map((r) => [r.scope, r.balanceUsd, r.alertBelowUsd]), [['credit', 4.99, 5]]);
+  invalidateCreditCache();
+  eq('an account at $5 logs none', (await linesDuring(() => check1(accountTransport(async () => creditsResponse(5))), BALANCE_LOW_MESSAGE)).length, 0);
+
+  let broken = true;
+  const flaky = accountTransport(() => (broken ? Promise.reject(new Error('timeout')) : Promise.resolve(creditsResponse(60))));
+  const unreadableAfter = async (ms: number): Promise<number> => {
+    now += ms;
+    return (await linesDuring(() => check1(flaky), BALANCE_UNREADABLE_MESSAGE)).length;
+  };
+  invalidateCreditCache();
+  eq('the first failed balance lookup is not an outage', await unreadableAfter(0), 0);
+  eq('nor is one short of the limit', await unreadableAfter(BALANCE_UNREADABLE_MS - 1), 0);
+  eq('lookups failing for the whole limit log that the balance is unreadable', await unreadableAfter(1), 1);
+  broken = false;
+  eq('a lookup that works ends the run', await unreadableAfter(60_000), 0);
+  broken = true;
+  eq('  ... so the next failure starts a new one', await unreadableAfter(60_000), 0);
   invalidateCreditCache();
 }
 
@@ -660,19 +772,20 @@ async function runCreditTransport(): Promise<void> {
       authorization: new Headers(init?.headers).get('authorization'),
       hasSignal: init?.signal instanceof AbortSignal,
     });
-    return new Response(keyBody(12.5), { status });
+    return new Response(String(input).endsWith('/credits') ? creditsResponse(60).bodyText : keyBody(12.5), { status });
   }) as typeof globalThis.fetch;
 
   invalidateCreditCache();
   const transport = createOpenRouterCreditTransport({ apiKey: 'sk-test-key', fetchFn });
-  eq('the real transport admits on a healthy key', await checkCredit({ transport, clock, ttlMs: 60_000, floorUsd: 0.5 }), { ok: true });
-  eq('it queries GET https://openrouter.ai/api/v1/key with the operator key, under a signal', requests, [
+  eq('the real transport admits on a healthy key', await checkCredit({ transport, clock, ttlMs: 60_000, floorUsd: 0.5, ...BALANCE }), { ok: true });
+  eq('it GETs the key record and the account credits with the operator key, each under a signal', requests, [
     { url: 'https://openrouter.ai/api/v1/key', method: 'GET', authorization: 'Bearer sk-test-key', hasSignal: true },
+    { url: 'https://openrouter.ai/api/v1/credits', method: 'GET', authorization: 'Bearer sk-test-key', hasSignal: true },
   ]);
 
   invalidateCreditCache();
   status = 402;
-  eq('a non-2xx from the real transport fails open', await checkCredit({ transport, clock, ttlMs: 60_000, floorUsd: 0.5 }), { ok: true, lookupFailed: 'http_status' });
+  eq('a non-2xx from the real transport fails open', await checkCredit({ transport, clock, ttlMs: 60_000, floorUsd: 0.5, ...BALANCE }), { ok: true, lookupFailed: 'http_status', balanceLookupFailed: 'http_status' });
 
   invalidateCreditCache();
   const hanging = ((_input: string | URL | Request, init?: RequestInit) =>
@@ -683,9 +796,9 @@ async function runCreditTransport(): Promise<void> {
     })) as typeof globalThis.fetch;
   const bounded = createOpenRouterCreditTransport({ apiKey: 'sk-test-key', fetchFn: hanging, timeoutMs: 20 });
   eq(
-    'a hanging key endpoint is cut off by the lookup timeout and fails open',
-    await settledValue('hanging lookup', checkCredit({ transport: bounded, clock, ttlMs: 60_000, floorUsd: 0.5 })),
-    { ok: true, lookupFailed: 'transport_error' },
+    'hanging endpoints are cut off by the lookup timeout and fail open',
+    await settledValue('hanging lookup', checkCredit({ transport: bounded, clock, ttlMs: 60_000, floorUsd: 0.5, ...BALANCE })),
+    { ok: true, lookupFailed: 'transport_error', balanceLookupFailed: 'transport_error' },
   );
   invalidateCreditCache();
 }
@@ -715,6 +828,8 @@ export async function runAdmissionTests(): Promise<void> {
   await runCreditDecisions();
   await runCreditFailOpen();
   await runCreditConcurrency();
+  await runAccountBalance();
+  await runBalanceAlerts();
   await runCreditTransport();
 
   section('  provider breaker at admission');
@@ -782,6 +897,7 @@ function breakerRig(open: boolean, probe: () => Promise<void> = () => Promise.re
       creditLookups++;
       return { status: 200, bodyText: keyBody(5) };
     },
+    lookupCredits: healthyCredits,
   };
   let pipelineRuns = 0;
   const pipeline: Pipeline = {
