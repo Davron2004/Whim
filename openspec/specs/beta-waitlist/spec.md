@@ -15,9 +15,20 @@ and the trap field `hp_ref` (hidden from people, not `type="hidden"`, `autocompl
 with a name, id and label that hold no word browser autofill fills: company, organization,
 business, website, url or name). The page SHALL NOT carry a field named `updates_opt_out`.
 
+Before the form, `/beta` SHALL give the open ways in: for iPhone the public TestFlight link; for
+Android two steps, joining the Google group `whim-beta-testers` and then opening the Play test page,
+both with the Google account used on the phone, plus the request to stay in the test for 14 days and
+why. The form SHALL be offered for news or for another kind of phone, not as the way in. No page
+SHALL promise an invitation, a confirmation email or a Google Play invite, and `/beta/thanks` and
+`/beta/retry` SHALL link the open ways in.
+
 #### Scenario: Pages are routed
 - **WHEN** a browser requests `/beta`, `/beta/thanks` or `/beta/retry` on the pages host
 - **THEN** it receives the matching page with status 200 and the pages-site CSP
+
+#### Scenario: Nobody waits for an email
+- **WHEN** an Android or iPhone user opens `/beta`, or signs up and lands on `/beta/thanks`
+- **THEN** the page links the steps that work now, and says there is no invitation to wait for
 
 #### Scenario: Form contract holds
 - **WHEN** the site is built
@@ -27,14 +38,14 @@ business, website, url or name). The page SHALL NOT carry a field named `updates
 - **WHEN** the site is built
 - **THEN** the `updates_opt_in` checkbox has no `checked` attribute and the page has no `updates_opt_out` field
 
-### Requirement: Pages-site fonts and assets
-The pages site SHALL serve the files under `deploy/site/assets/` whose extension is on the site build's asset allowlist at `/assets/*`, and its CSP SHALL add `font-src 'self'` and nothing else to `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'`.
+### Requirement: Pages-site assets
+The pages site SHALL serve the files under `deploy/site/assets/` whose extension is on the site build's asset allowlist at `/assets/*`, and its CSP SHALL add `font-src 'self'` and nothing else to `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'`. The pages use the system fonts and publish no font file.
 The site build SHALL never publish a file or directory whose name starts with `.`, and SHALL fail,
 naming the file, when `deploy/site/assets/` holds any other file whose extension is not on the
 allowlist.
 
-#### Scenario: Self-hosted font loads
-- **WHEN** a page references a font under `/assets/`
+#### Scenario: A page's picture loads
+- **WHEN** a page references a picture under `/assets/`
 - **THEN** the pages host serves it and the CSP allows it
 
 #### Scenario: Remote font is still refused
@@ -42,7 +53,7 @@ allowlist.
 - **THEN** the CSP refuses it
 
 #### Scenario: A hidden file is not published
-- **WHEN** `deploy/site/assets/fonts/.DS_Store` exists, even though git ignores it, and the site is built
+- **WHEN** `deploy/site/assets/icons/.DS_Store` exists, even though git ignores it, and the site is built
 - **THEN** the build succeeds and the built site has no `.DS_Store` anywhere under `assets/`
 
 #### Scenario: An unexpected file fails the build
@@ -294,15 +305,15 @@ every store read and write SHALL treat it by the same mapping.
 - **THEN** the row is omitted
 
 ### Requirement: Beta emails follow the published paths
-The runbook SHALL define how the operator sends beta emails, and that procedure SHALL match the privacy policy: Android addresses go only to Google Play's tester list, iOS people get the TestFlight link by email and their addresses are never uploaded to App Store Connect, and news emails go only to `--updates-ok` rows.
+The runbook SHALL define how the operator sends beta emails, and that procedure SHALL match the privacy policy: no signup address is uploaded to App Store Connect or Play Console, an invitation links `/beta` and is sent from the support mailbox, and news emails go only to `--updates-ok` rows.
 Every beta email SHALL go to one recipient per message or in BCC, SHALL name AnyCognition Inc. with
 its mailing address and the support address, and SHALL say how to stop news emails and how to
 leave the list. A stop or removal request SHALL be carried out with the operator command within 10
 business days.
 
-#### Scenario: Inviting iOS testers
-- **WHEN** the operator follows the runbook to invite the iOS rows
-- **THEN** the steps send the TestFlight link by email from the support mailbox and include no App Store Connect tester upload
+#### Scenario: Inviting someone from the list
+- **WHEN** the operator follows the runbook to invite a person who signed up
+- **THEN** the steps send the `/beta` address by email from the support mailbox and upload the person's address to neither store
 
 #### Scenario: Sending news
 - **WHEN** the operator follows the runbook to send a news email

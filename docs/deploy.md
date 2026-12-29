@@ -511,9 +511,9 @@ deploy/deploy.sh --site-only   # once DNS resolves — publishes the pages, buil
 deploy/deploy.sh               # once the OpenRouter secret has a version — the full deploy
 ```
 
-`--site-only` publishes `/privacy`, `/privacy/v1`, `/terms`, `/fr/privacy`, `/fr/terms`, `/support`, `/a/*`, the beta
-waitlist pages `/beta`, `/beta/thanks` and `/beta/retry` with their fonts under `/assets/*`, uploads the
-Caddyfile and reloads Caddy; it never touches the server container. The `/beta` form posts to
+`--site-only` publishes the homepage `/`, `/privacy`, `/privacy/v1`, `/terms`, `/fr/privacy`, `/fr/terms`, `/support`,
+`/a/*`, the beta pages `/beta`, `/beta/thanks` and `/beta/retry`, `/robots.txt`, `/sitemap.xml`, `/favicon.ico` and
+the pictures under `/assets/*`, uploads the Caddyfile and reloads Caddy; it never touches the server container. The `/beta` form posts to
 `https://<WHIM_API_HOST>/beta/signup`, which the full deploy's server answers; the server redirects
 back to `WHIM_WEB_ORIGIN`, which the deploy writes into `config.env` as `https://<WHIM_WEB_HOST>`.
 Both deploys refuse before anything is uploaded when a legal page fails its check: an empty required
@@ -554,12 +554,30 @@ What each check means:
   still on in production, not just in dev.
 - **no `react-native` under the image's `node_modules`** — the production tree never carries the
   device bundle.
-- **`/privacy`, `/privacy/v1`, `/terms`, `/fr/privacy`, `/fr/terms`, `/support`, `/a/x` → `200` html, `/nope` → `404`,
-  none redirected** — the pages
+- **`/`, `/privacy`, `/privacy/v1`, `/terms`, `/fr/privacy`, `/fr/terms`, `/support`, `/a/x`, `/beta`, `/beta/thanks`,
+  `/beta/retry` → `200` html, `/robots.txt`, `/sitemap.xml`, `/favicon.ico`, `/assets/share.png` → `200` with their own
+  type, `/nope` → `404`, none redirected** — the pages
   host serves flat files with no directory-index redirect (a redirect would break the association
   files below).
 - **each `.well-known` path** — `200` + `application/json` + no redirect + bytes equal to the
   published file, or `404` when the site shipped none (see the go-live order next).
+
+## Changing the pages
+
+The sources are in `deploy/site/`. Each page but the legal ones is assembled from `deploy/site/partials/` (head tags,
+styles, header, footer, the two "Get it on…" buttons) through `<!--INCLUDE:name-->` markers; the legal pages stay
+self-contained. The CSP allows no script and no stylesheet file, so styles go inline. A new page needs an entry in
+`DEPLOY_VALUE_PAGES` (`server/src/site/build.ts`), a route in **both** `deploy/Caddyfile` and
+`deploy/cloudrun/Caddyfile` (production runs the second), a line in `whim_smoke_pages` (`deploy/lib.sh`) and, if people
+should find it, in `sitemap.xml`; `npm run server:test -- --only deploy-config,site-pages,beta-site` fails until they
+agree. To see it as production serves it:
+
+```sh
+node server/site.mjs build --out /tmp/whim-site/site   # names each deploy value it needs; any valid one will do
+cp deploy/cloudrun/Caddyfile /tmp/whim-site/Caddyfile
+docker build -t whim-site-preview -f deploy/cloudrun/site.Dockerfile /tmp/whim-site
+docker run --rm -p 127.0.0.1:8791:8080 whim-site-preview   # http://127.0.0.1:8791
+```
 
 ## The pages host and going live with association files
 
@@ -568,7 +586,7 @@ below matter, the app side must already point at this domain: `WHIM_DOMAIN` in
 `release/whim-release.xcconfig` and `src/host/launcher/release-config.ts` must both be
 `anycognition.ca` (platform-release-readiness's precondition, held by its own lockstep suite).
 
-1. The first server deploy publishes the legal pages, `/support` and `/a/*`. Both `.well-known` paths
+1. The first server deploy publishes the homepage, the legal pages, `/support` and `/a/*`. Both `.well-known` paths
    answer `404` — no fingerprint is committed yet.
 2. platform-release-readiness task 14.1 commits `release/android-upload-cert.sha256`. The site is
    unaffected: the association-files command still refuses with only the upload fingerprint.
@@ -694,11 +712,10 @@ string the deploy scripts use, from `deploy/lib.sh`).
   deletes the fingerprint, on that person's written request only (exit 1 when none is kept); they
   then sign up again.
 
-  **Android testers for Play closed testing:** export `--platform android` into a file on your
-  laptop, keep the `email` column (`cut -d, -f1 android.csv | tail -n +2 > testers.txt`), and paste
-  the addresses into Play Console → Testing → Closed testing → the track → Testers → the email list.
-  Google invites each one; that address is why the `/beta` page asks Android people for their
-  phone's Google account. Rows are also deleted 730 days after their last signup (the purge runs at boot and hourly), the
+  **Testers don't come from this list.** `/beta` gives the open ways in: the public TestFlight link on
+  iPhone; on Android, joining the Google group `whim-beta-testers` (the closed test's tester list in
+  Play Console → Testing → Closed testing → the track → Testers) and then opening the Play test page.
+  Nobody is emailed for signing up. The form is for news and for people with another phone. Rows are deleted 730 days after their last signup (the purge runs at boot and hourly), the
   period the privacy policy publishes. In dev, `node server/waitlist.mjs …` runs the same command
   against the local `WHIM_DATA_DIR`. The route's limits are `WHIM_MAX_BODY_BYTES_BETA` (4096, a
   default in `server/src/config.ts`), `WHIM_BETA_LIMIT_PER_CLIENT_HOUR` (10, per forwarded client
@@ -723,9 +740,9 @@ string the deploy scripts use, from `deploy/lib.sh`).
   The CASL position, plainly:
   - **Invitations need no news consent.** A beta invitation answers the person's own signup, so it
     is a requested message, exempt from CASL section 6 (SOR/2013-221, s. 3(b)); it still carries
-    the footer and the stop line. Android: the Play closed-testing list above, and Google sends the
-    invitation. iOS: email the TestFlight public link; never upload addresses to App Store Connect
-    as testers.
+    the footer and the stop line. Since the beta opened to everyone nobody is sent one; if you do
+    invite someone, email the `/beta` address. Never upload addresses to App Store Connect as testers,
+    and don't paste them into Play Console.
   - **News needs express consent.** Any other email about Whim is a commercial electronic message:
     send it only to `export --updates-ok`. None of the 5 people who signed up before the opt-in
     model has consent. Those who had ticked the old "don't email me" box get it back only in

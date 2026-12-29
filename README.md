@@ -2,7 +2,7 @@
 
 Whim is a React Native app (iOS and Android) that builds small personal apps from a description. You describe the app, a server generates it with a language model, and it runs on your phone in a sandboxed WebView. You can change it the same way later, and every version is kept on the device.
 
-Beta: [TestFlight](https://testflight.apple.com/join/tM69UkDf) on iOS, or sign up at [whim.anycognition.ca/beta](https://whim.anycognition.ca/beta) for iOS or Android.
+Beta: [TestFlight](https://testflight.apple.com/join/tM69UkDf) on iPhone, or [two steps on Android](https://whim.anycognition.ca/beta#android). More at [whim.anycognition.ca](https://whim.anycognition.ca/).
 
 <p align="center">
   <img src="docs/readme/compose.png" width="190" alt="Compose: What should it do?" />

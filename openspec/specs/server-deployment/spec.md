@@ -130,10 +130,13 @@ Images, Cloud Build and the Firestore database stay in `WHIM_GCP_REGION`; Cloud 
 The `whim-site` service SHALL be a Caddy image with the rendered static site and `deploy/cloudrun/Caddyfile` baked in, serving plain HTTP on the port Cloud Run injects while Cloud Run terminates TLS.
 
 Over HTTPS, that site SHALL answer as follows, and none of these answers SHALL be a redirect:
-- `/privacy`, `/privacy/v1`, `/terms`, `/fr/privacy`, `/fr/terms`, `/support`, `/beta`, `/beta/thanks` and `/beta/retry` with their pages and status `200`, and `/assets/*` with the site's static assets
+- `/` with the homepage, and `/privacy`, `/privacy/v1`, `/terms`, `/fr/privacy`, `/fr/terms`, `/support`, `/beta`, `/beta/thanks` and `/beta/retry` with their pages, each with status `200`
+- `/robots.txt`, `/sitemap.xml` and `/favicon.ico` with the published file, and `/assets/*` with the site's static assets
 - `/a/` and every path under it with the app-link fallback page and status `200`
 - `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json` with the association file's bytes, status `200` and `Content-Type: application/json` when the published site carries them, and status `404` when it doesn't
 - any other path with a not-found page and status `404`
+
+`deploy/Caddyfile`'s pages site and `deploy/cloudrun/Caddyfile` SHALL carry the same routes and headers, and the fast gate SHALL fail when either differs from that table.
 
 The pages site SHALL NOT reverse-proxy, template files or keep request headers or client addresses in its logs. Pages SHALL contain no script and SHALL be served with a `Content-Security-Policy` that starts from `default-src 'none'`. A site-only deploy SHALL build no server image, read no secret, and leave `whim-server` untouched.
 
@@ -145,9 +148,36 @@ The pages site SHALL NOT reverse-proxy, template files or keep request headers o
 - **WHEN** a browser requests `https://$WHIM_WEB_HOST/a/app-abc`
 - **THEN** the response is `200` with the fallback page, which contains no script
 
+#### Scenario: The bare address opens the homepage
+- **WHEN** a browser requests `https://$WHIM_WEB_HOST/`
+- **THEN** the response is `200` with the homepage, not a redirect and not the not-found page
+
+#### Scenario: A route missing from the production Caddyfile fails the gate
+- **WHEN** a page's route is dropped from `deploy/cloudrun/Caddyfile` alone
+- **THEN** the fast gate fails, naming the route table
+
 #### Scenario: Updating the policy doesn't touch the server
 - **WHEN** the operator runs `deploy/cloudrun/deploy.sh --site-only`
 - **THEN** a new `whim-site` revision serves the new pages, and `whim-server` gets no new revision
+
+### Requirement: The site can be found and shared
+The homepage, `/beta` and `/support` SHALL each carry one title, a description and a canonical address on `WHIM_WEB_HOST`; the homepage and `/beta` SHALL also carry Open Graph and card tags naming a published 1200x630 image. `/beta/thanks`, `/beta/retry`, the app-link page and the not-found page SHALL be marked `noindex`. `/robots.txt` SHALL keep no crawler out and SHALL name `/sitemap.xml`, which SHALL list the homepage, `/beta`, `/support` and the legal pages.
+
+The homepage SHALL link the public TestFlight beta and the Android steps on `/beta`, and with its pictures SHALL stay under 600,000 bytes. Its screens SHALL be real ones from the app. No page SHALL claim that everything stays on the phone, that Whim is free forever, or that the AI runs on the phone.
+
+Pages other than the legal ones SHALL take their shared head tags, styles, header and footer from `deploy/site/partials/`, whose colours SHALL be the design tokens' values. The build SHALL fail, naming the page, when it includes a partial that does not exist, and SHALL NOT publish the partials.
+
+#### Scenario: A link to the site is shared
+- **WHEN** a chat app or search engine reads `https://$WHIM_WEB_HOST/`
+- **THEN** it finds a title, a description, the canonical address and an absolute image address that answers with a 1200x630 picture
+
+#### Scenario: A colour drifts from the tokens
+- **WHEN** a colour in `deploy/site/partials/base.css` differs from the token of the same name in `src/design/tokens.ts`
+- **THEN** the fast gate fails naming the variable
+
+#### Scenario: A broken link inside the site
+- **WHEN** a page links an address or a section that no published page has
+- **THEN** the fast gate fails naming the page and the link
 
 ### Requirement: The server runs on Cloud Run gen2 with Chromium's sandbox
 `whim-server` SHALL run the image from `deploy/Dockerfile` on the Cloud Run gen2 execution environment, with 2 vCPU, 4 GiB, between zero and one instance, request concurrency 40, a 900-second request timeout and port 8787. It SHALL keep `WHIM_DRAIN_TIMEOUT_MS` (8000) inside Cloud Run's 10-second stop grace.
@@ -210,9 +240,9 @@ When either fingerprint file is missing, the site SHALL carry neither associatio
 - **THEN** the site build exits non-zero and the output directory is not created
 
 ### Requirement: The privacy policy and support pages match what the app discloses
-The repository SHALL hold the privacy policy, support page, app-link fallback page and not-found page as static page sources.
+The repository SHALL hold the homepage, the beta pages, the privacy policy, support page, app-link fallback page and not-found page as static page sources.
 
-The site build SHALL substitute only these deploy-time values, each HTML-escaped: `WHIM_SUPPORT_EMAIL` (required, with no committed default), and `WHIM_APP_STORE_URL` and `WHIM_PLAY_STORE_URL` (optional). It SHALL fail and name the value when a required value is missing or malformed, when a page uses an unknown placeholder, or when a placeholder survives rendering.
+The site build SHALL substitute only these deploy-time values, each HTML-escaped: `WHIM_SUPPORT_EMAIL` and `WHIM_BETA_SIGNUP_URL` (required, with no committed default), and `WHIM_APP_STORE_URL` and `WHIM_PLAY_STORE_URL` (optional). It SHALL fail and name the value when a required value is missing or malformed, when a page uses an unknown placeholder, or when a placeholder survives rendering.
 
 The privacy policy SHALL:
 - name AnyCognition Inc. as the operator and give the support email
