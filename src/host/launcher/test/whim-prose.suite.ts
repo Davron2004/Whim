@@ -93,6 +93,7 @@ function everyCopyString(): string[] {
     readyTitle('Pour Timer'),
     makingTitle('Pour Timer', false),
     makingTitle('Pour Timer', true),
+    makingTitle(null, false),
     makingRepairLine(2, 3),
     makingQueueLine(3),
     makingStallLine(40),

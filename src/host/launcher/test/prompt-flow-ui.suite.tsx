@@ -489,6 +489,20 @@ export async function runPromptFlowUiTests(h: Harness): Promise<void> {
     });
   });
 
+  await h.test('heading: a new app has no name yet, so its Making page reads "Making your app", not the start of the prompt, on Make it and reopened from its tile', async () => {
+    const streams: ReturnType<typeof sseStream>[] = [];
+    await withLauncher({ server: streamingServer(streams) }, async ({ tree }) => {
+      const heading = () => tree.root.findByType(MakingPage).findAll((n) => String(n.type) === 'Text' && /^(?:Making|Changing) /.test(String(n.props.children))).map((n) => String(n.props.children));
+      await startBuild(tree, 'I want to keep score for game night');
+      h.eq(heading(), ['Making your app'], 'no fragment of the prompt in the heading');
+      await press(button(tree, COPY.sheetClose));
+      h.eq(home(tree).props.pending.map((p: { state: string }) => p.state), ['building'], 'the run has its tile');
+      await TestRenderer.act(async () => home(tree).props.onOpenPending(home(tree).props.pending[0]));
+      h.eq(heading(), ['Making your app'], 'nor on the page reopened from the tile');
+      streams[0].end();
+    });
+  });
+
   await h.test('honest light: the run’s token and reasoning arrivals kick one pulse, which its making ember, its ambient light and its Home tile all read; other frames, a keepalive among them, kick nothing', async () => {
     const streams: ReturnType<typeof sseStream>[] = [];
     await withLauncher({ server: streamingServer(streams) }, async ({ tree }) => {

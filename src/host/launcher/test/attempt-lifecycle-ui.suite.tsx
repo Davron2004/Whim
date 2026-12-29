@@ -313,6 +313,18 @@ export async function runAttemptLifecycleUiTests(h: Harness): Promise<void> {
     });
   });
 
+  await h.test('heading: a change’s Making page names the app it changes', async () => {
+    const streams: ReturnType<typeof sseStream>[] = [];
+    await withLauncher({ examples: true, server: streamingServer(streams) }, async ({ tree }) => {
+      await waitFor(() => onHome(tree) && hasInstalled(tree, 'Tip Splitter'), 'the example apps');
+      const app = (home(tree).props.apps as InstalledApp[]).find((a) => a.name === 'Tip Splitter')!;
+      await startChange(tree, app, 'Add a tip slider');
+      h.ok(textOf(tree.root.findByType(MakingPage)).includes('Changing Tip Splitter'), 'the heading names the app');
+      await waitFor(() => streams.length === 1, 'the change’s stream');
+      streams[0].end();
+    });
+  });
+
   await h.test('ghosts: an app link arriving on the Making page leaves the run running, and its tile reopens the run’s page', async () => {
     const streams: ReturnType<typeof sseStream>[] = [];
     await withLauncher({ server: streamingServer(streams) }, async ({ tree, sent }) => {
