@@ -2016,3 +2016,38 @@ realm neutralization never touched and sent WebRTC packets. `frame-src` doesn't 
   the same answers. With the native half removed there, preconnect and DNS prefetch leaked, so on Apple's engine the rule list (#74) is what
   stops those two.
 - **Not covered:** the four variants that need a tap on Apple's engine, and physical phones.
+
+### 93. The generation server can't outspend its account `[BUILT — openspec: cost-guardrails; closes #321; amends #68's spend controls and #69's provider routing]`
+
+A day's worst case has to be a number the operator picks. A new app cost
+$0.0235 on average (12 real runs, 2026-12-22), about 90% of it in the one code-writing call.
+
+- **The account's balance, not only the key's limit.** Admission also reads `GET /api/v1/credits` (an ordinary key may), cached 60 s: under
+  $1 new work is refused as `budget_exhausted`, under $5 the owner gets one email a day. A failed reading admits the request, because the
+  daily limits and OpenRouter's own `402` still bound spend; 15 minutes of failures emails the owner too.
+- **A `402` means out of credit everywhere.** The safety check used to answer it with "try again in a moment" and set off no alert.
+- **Lower limits, all in `deploy.env`.** 100 builds a day for everyone and 10 per phone, 500 clarify and rewrite calls and 30 of each per phone,
+  150 queued safety checks and 12 per phone. A launch day is a config deploy (`docs/deploy.md`, "Daily limits and a launch day").
+- **Every call has a `max_tokens`** (code 64,000; the longest seen was 43,800). A cut-off answer is a failed call with its own message, never
+  checked or delivered.
+- **Two price caps.** `0.10/0.30` USD per million tokens in and out for the short calls, `0.30/1.00` for code and repairs. Throughput
+  routing (#69) had been buying the same model for up to $3.65. Under the caps, with `data_collection: 'deny'`, five short calls took
+  0.3 to 1.1 s and a safety check cost $0.00002 instead of $0.0002; two drafts ran on Modal's fast endpoint at 550 to 650 tokens a second
+  and passed the static checks (2026-12-28). When no provider fits, the call is sent again uncapped and cheapest first, so a cap never fails a request.
+  ***The low cap on code rejected for now:*** it would save about 60%, but a draft would take about 100 s instead of 27 s.
+- **No repair after an unchanged file.** One benchmark build bought three repairs of the same length to within a token, almost certainly the same file. The rule for test-budget overruns (#176) is unchanged.
+- **The pages service runs at most one instance.**
+
+### 94. Every role runs `deepseek/deepseek-v4.1-flash-1214` `[DECIDED — owner, 2026-12-22; supersedes #69's "Keep both models"]`
+
+The owner moved production to the newer model without finishing the comparison #69 asks for ("just switch everything to the newer model
+without concluding the tests"). `WHIM_ENGINEER_MODEL` and `WHIM_REWRITE_MODEL` both name it and the other roles fall back to those two.
+Reasoning settings and throughput routing are as in #69.
+
+- **What was measured:** the safety check got 0 of 30 cases wrong, and 9 of 10 benchmark builds were delivered. After the switch one full app
+  went through production in 32 s with no repair, every call on the new model.
+- **What wasn't:** no blind quality score, so "at least as good as before" is unproven. The new model also writes more, about 20,400 tokens
+  a draft against 12,700 for the old one on different prompts, most of it thinking.
+- **To reopen it,** finish the comparison with `server/flowbench.mjs` and the judge prompt from #69. To undo it, put
+  `deepseek/deepseek-v4.1-flash` (engineer) and `deepseek/deepseek-v4-flash-0731` (rewrite) back in `deploy.env` and deploy. The price caps in
+  #93 were set for this model, so look at them again with any change.
