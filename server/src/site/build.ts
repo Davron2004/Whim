@@ -147,11 +147,13 @@ export const DEPLOY_VALUE_PAGES = [
 ] as const;
 
 /** What the deploy-value pages share (the head tags, the styles, the header and footer, the two ways
- *  in): `<!--INCLUDE:name-->` in a page is replaced by `deploy/site/partials/name` before rendering.
+ *  in): `<!--INCLUDE:name.html-->`, or `/*INCLUDE:name.css*\/` inside a style element so the page stays valid
+ *  CSS, is replaced by `deploy/site/partials/<name>` before rendering.
  *  The CSP allows no stylesheet file, so each page carries the styles inline. A partial includes no
  *  other partial, and the directory itself is never published. */
 const PARTIALS_DIR = 'partials';
-const INCLUDE_RE = /<!--INCLUDE:([a-z0-9-]+\.(?:css|html))-->/g;
+const INCLUDE_RE = /<!--INCLUDE:([a-z0-9-]+\.html)-->|\/\*INCLUDE:([a-z0-9-]+\.css)\*\//g;
+const INCLUDE_LEFT_RE = /(?:<!--|\/\*)\s*INCLUDE/;
 
 /** Published at the site root as they are: the fixed addresses crawlers and browsers ask for. */
 export const ROOT_FILES = ['robots.txt', 'sitemap.xml', 'favicon.ico'] as const;
@@ -189,14 +191,14 @@ function siteSource(repoRoot: string, file: string): string {
 /** A deploy-value page's source with its partials in place. Throws `RenderPageError` for a partial
  *  that doesn't exist and for an INCLUDE marker left behind (misspelt, or inside a partial). */
 function deployValuePageSource(repoRoot: string, file: string): string {
-  const source = siteSource(repoRoot, file).replace(INCLUDE_RE, (marker, name: string) => {
-    const partial = path.join(PARTIALS_DIR, name);
+  const source = siteSource(repoRoot, file).replace(INCLUDE_RE, (marker, html?: string, css?: string) => {
+    const partial = path.join(PARTIALS_DIR, html ?? css ?? '');
     if (!fs.existsSync(path.join(repoRoot, 'deploy', 'site', partial))) {
       throw new RenderPageError(marker, `${file} includes deploy/site/${partial}, which does not exist.`);
     }
     return siteSource(repoRoot, partial);
   });
-  if (source.includes('<!--INCLUDE')) throw new RenderPageError('<!--INCLUDE', `${file}: an INCLUDE marker was left unrendered.`);
+  if (INCLUDE_LEFT_RE.test(source)) throw new RenderPageError('INCLUDE', `${file}: an INCLUDE marker was left unrendered.`);
   return source;
 }
 
