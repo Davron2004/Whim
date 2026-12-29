@@ -24,7 +24,7 @@ isn't the project's owner. Values load as for the VM (`deploy/defaults.env`, the
 | Service | Serves | Shape |
 |---|---|---|
 | `whim-server` | the API host | the `deploy/Dockerfile` image, gen2, port 8787, 2 vCPU / 4 GiB, 0–1 instances, concurrency 40, 900 s request timeout |
-| `whim-site` | the pages host | Caddy with the rendered site and `deploy/cloudrun/Caddyfile` baked in (`deploy/cloudrun/site.Dockerfile`), 0–2 instances |
+| `whim-site` | the pages host | Caddy with the rendered site and `deploy/cloudrun/Caddyfile` baked in (`deploy/cloudrun/site.Dockerfile`), 0–1 instances |
 
 Both run as service account `whim-run`, which holds only `secretmanager.secretAccessor` on
 `whim-openrouter-api-key` and `whim-waitlist-fingerprint-key`, `logging.logWriter` and `datastore.user` (the Firestore stores below),
@@ -56,7 +56,8 @@ What changed from the VM, and what it costs:
   (fixed constants in `deploy/lib.sh`, not operator values). The smoke fails when the
   serving revision keeps an instance warm (`autoscaling.knative.dev/minScale`, or a service-level
   `run.googleapis.com/minScale`, above 0) or its `autoscaling.knative.dev/maxScale` is anything but 1,
-  so a console edit that would bill idle or extra instances shows on the next smoke.
+  so a console edit that would bill idle or extra instances shows on the next smoke. The pages
+  service deploys with at most one instance too (one serves 80 requests at once); no smoke checks that.
 - **Caps are the VM's.** The generation and synthetic-run caps (3 / 2, "Capacity profiles" below)
   were measured on the VM and are carried over unmeasured. Measuring them needs a real gen2 instance
   under replay load, which needs the owner's cost approval (#134).

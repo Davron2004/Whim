@@ -323,7 +323,7 @@ deploy_site() {
   whim_gcloud builds submit "$stage/site-image" --region "$WHIM_GCP_REGION" --tag "$image"
   echo "==> cloud run $RUN_SITE_SERVICE"
   whim_gcloud run deploy "$RUN_SITE_SERVICE" --region "$WHIM_RUN_REGION" --image "$image" \
-    --port 8080 --cpu 1 --memory 256Mi --min-instances 0 --max-instances 2 --concurrency 80 \
+    --port 8080 --cpu 1 --memory 256Mi --min-instances 0 --max-instances "$WHIM_RUN_SITE_MAX_INSTANCES" --concurrency 80 \
     --service-account "$service_account" --allow-unauthenticated --quiet
 }
 

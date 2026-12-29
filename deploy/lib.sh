@@ -23,6 +23,8 @@ readonly WHIM_RUNBOOK_KEY_SECTION='docs/deploy.md, section "OpenRouter key"'
 # with them, and cloudrun/smoke.sh fails a served revision that runs with any other bounds.
 readonly WHIM_RUN_SERVER_MIN_INSTANCES=0
 readonly WHIM_RUN_SERVER_MAX_INSTANCES=1
+# whim-site's: one instance serves 80 requests at once, and a second would only double the most it can bill.
+readonly WHIM_RUN_SITE_MAX_INSTANCES=1
 
 # The protocol level every smoke request declares (x-whim-protocol): the contract's PROTOCOL_LEVEL, which
 # server/test/deploy-config.suite.ts pins this to. A smoke below the server's level would not be the build it claims.

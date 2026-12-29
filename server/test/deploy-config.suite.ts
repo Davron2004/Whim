@@ -2382,6 +2382,8 @@ function cloudRunDeploySmokeTests(): void {
     const serverDeploy = toolLog(sandbox, 'gcloud').find((line) => line.includes('run deploy whim-server')) ?? '';
     check('  ... the server deployed with request-based billing (CPU only during requests)', / --cpu-throttling(?: |$)/.test(serverDeploy) && !serverDeploy.includes('--no-cpu-throttling'), serverDeploy);
     check('  ... scaling to zero and to one instance at most, the bounds its smoke holds the revision to', serverDeploy.includes(' --min-instances 0 --max-instances 1 '), serverDeploy);
+    const siteDeploy = toolLog(sandbox, 'gcloud').find((line) => line.includes('run deploy whim-site')) ?? '';
+    check('  ... and the pages site to one instance at most', siteDeploy.includes(' --min-instances 0 --max-instances 1 '), siteDeploy);
     const served = loadServerConfig(productionEnvOf(stubFile(sandbox, 'env-vars-file'), mountedSecrets(serverDeploy)));
     eq(
       "  ... and the operator's content-policy attempt timeout and policy-check limits forwarded, as the server reads them",
