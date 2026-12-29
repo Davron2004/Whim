@@ -20,7 +20,7 @@ import { check, eq, section } from './harness';
 import { captureLogs } from './log-capture';
 import { runWebSiteTests } from './web-site.suite';
 import { runLoadTestTests } from './loadtest.suite';
-import { PROTOCOL_HEADERS, TIMED_OUT, machinePipeline, within } from './route-doubles';
+import { PROTOCOL_HEADERS, TIMED_OUT, healthyCredits, machinePipeline, within } from './route-doubles';
 import { ScriptedModelClient } from './scripted-model';
 import { readSseResponse } from './sse-reader';
 import { createApp } from '../src/app';
@@ -3434,6 +3434,7 @@ async function creditAlertSourceLines(): Promise<Record<string, unknown>[]> {
     invalidateCreditCache();
     const lowCredit: CreditTransport = {
       lookupKey: async () => ({ status: 200, bodyText: JSON.stringify({ data: { limit_remaining: 0.1 } }) }),
+      lookupCredits: healthyCredits,
     };
     const budgetApp = createApp({
       pipeline: createStubPipeline(0),

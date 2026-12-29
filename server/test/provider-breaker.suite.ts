@@ -25,9 +25,11 @@ import {
   type ProviderBreaker,
   type ProviderProbe,
 } from '../src/admission/provider-breaker';
+import { checkCredit, invalidateCreditCache } from '../src/admission/credit';
 import { modelFailureOf } from '../src/model-failure';
 import { defaultModelRoster, type ModelClient, type ModelRequest, type ModelRoster } from '../src/generation/model';
 import { OpenRouterAuthError, OpenRouterCreditError, OpenRouterNetworkError, OpenRouterRateLimitError } from '../src/openrouter';
+import { healthyCredits } from './route-doubles';
 import { ScriptedModelClient, type ScriptedTurn } from './scripted-model';
 
 const WINDOW_MS = 180_000;
@@ -367,6 +369,26 @@ async function testProbe(): Promise<void> {
       [[30, COOLDOWN_MS, errorKind, status]],
     );
     eq(`... and no second "open" line (${label})`, logged(capture, PROVIDER_BREAKER_OPEN_MESSAGE).length, 1);
+  }
+
+  // The probe's 402 is as authoritative about the credit as any other call's.
+  {
+    invalidateCreditCache();
+    let lookups = 0;
+    const transport = { lookupKey: async () => { lookups++; return { status: 200, bodyText: '{"data":{"limit_remaining":null}}' }; }, lookupCredits: healthyCredits };
+    const primed = (): Promise<unknown> => checkCredit({ transport, clock: () => 0, ttlMs: 60_000, floorUsd: 0.5, balanceFloorUsd: 1, balanceAlertUsd: 5 });
+    for (const [label, err, expected] of [['401', new OpenRouterAuthError('bad key'), 1], ['402', new OpenRouterCreditError('out of credit'), 2]] as const) {
+      const r = rig();
+      await primed();
+      failUpstream(r, 4);
+      r.advance(COOLDOWN_MS);
+      const waiting = r.breaker.admit();
+      r.probeGate.current.reject(err);
+      await waiting;
+      await primed();
+      eq(`a probe answered ${label}: credit lookups made by the check that follows inside the TTL`, lookups, expected);
+    }
+    invalidateCreditCache();
   }
 
   {

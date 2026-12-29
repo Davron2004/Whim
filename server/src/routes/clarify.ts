@@ -28,7 +28,7 @@ import { isCreditExhaustedError, type ModelClient, type ModelRoster } from '../g
 import type { FailureReason, UsageStore, RequestKind, RequestOutcome } from '../usage-store';
 import type { ServerConfig } from '../config';
 import type { SlotController, SlotHandle } from '../admission/slots';
-import { checkCredit, invalidateCreditCache, type CreditTransport } from '../admission/credit';
+import { creditAllows, creditCheckOptions, invalidateCreditCache, type CreditCheckOptions, type CreditTransport } from '../admission/credit';
 import type { ProviderBreaker } from '../admission/provider-breaker';
 import {
   breakerRefusal,
@@ -36,10 +36,10 @@ import {
   contentPolicyRefusal,
   dailyLimitRefusal,
   payloadTooLargeRefusal,
-  policyUnavailableRefusal,
   providerUnavailableRefusal,
   serverBusyCeilingRefusal,
   slotRefusal,
+  unavailablePolicyRefusal,
   type ServiceRefusal,
 } from '../admission/refusals';
 import { PolicyUnavailableError, policyMetering, type ContentPolicy, type PolicyMetering, type PolicyRoute } from '../policy';
@@ -189,9 +189,8 @@ export interface UnaryAdmissionDeps {
   slots: SlotController;
   /** Absent ⇒ no provider breaker check (generation-reliability D8). */
   providerBreaker?: ProviderBreaker;
-  creditTransport: CreditTransport | undefined;
-  creditTtlMs: number;
-  creditFloorUsd: number;
+  /** Absent ⇒ the operator-credit check is skipped. */
+  credit: CreditCheckOptions | undefined;
   policy: ContentPolicy;
   policyRoute: PolicyRoute;
   policyInput: string;
@@ -252,20 +251,14 @@ export function resolveUnaryUsage(
  * usage and its cost is resolved immediately, the same way the route's own `finish()` would.
  */
 export async function admitUnaryRequest(deps: UnaryAdmissionDeps): Promise<UnaryAdmissionOutcome> {
-  const { deviceId, clock, slots, providerBreaker, creditTransport, creditTtlMs, creditFloorUsd, policyRoute } = deps;
+  const { deviceId, slots, providerBreaker, policyRoute } = deps;
 
   if (providerBreaker) {
     const breaker = await providerBreaker.admit();
     if (!breaker.ok) return { ok: false, refusal: breakerRefusal(breaker.retryAfterSeconds) };
   }
 
-  if (creditTransport) {
-    const credit = await checkCredit({ transport: creditTransport, clock, ttlMs: creditTtlMs, floorUsd: creditFloorUsd });
-    if (!credit.ok) return { ok: false, refusal: budgetExhaustedRefusal() };
-    if (credit.lookupFailed) {
-      deps.log.warn({ lookupFailed: credit.lookupFailed, route: policyRoute }, 'operator credit lookup failed open');
-    }
-  }
+  if (!(await creditAllows(deps.credit, policyRoute, deps.log))) return { ok: false, refusal: budgetExhaustedRefusal() };
 
   const acquired = slots.acquire('unary', deviceId);
   if (!acquired.ok) return { ok: false, refusal: slotRefusal(acquired.reason) };
@@ -402,7 +395,8 @@ async function settleUnavailablePolicyAdmission(
   const { deviceId, usageStore, clock, resolveTransport, resolveBounds, resolveTracker } = deps;
   const metering = policyMetering(error.calls);
   if (metering.usage) await usageStore.credit(deviceId, metering.usage);
-  await usageStore.settle(requestId, { outcome: 'unavailable', failureReason: 'policy_unavailable', usage: metering.usage, now: clock() });
+  const refusal = unavailablePolicyRefusal(error.creditExhausted);
+  await usageStore.settle(requestId, { outcome: 'unavailable', failureReason: refusal.body.error, usage: metering.usage, now: clock() });
   await usageStore.refund(requestId);
   handle.release();
   resolveTracker.track(
@@ -412,7 +406,7 @@ async function settleUnavailablePolicyAdmission(
       bounds: resolveBounds,
     }),
   );
-  return { ok: false, refusal: policyUnavailableRefusal() };
+  return { ok: false, refusal };
 }
 
 export interface ClarifyRouteOptions {
@@ -481,9 +475,7 @@ export function makeClarifyRoute(
         clock,
         slots,
         providerBreaker,
-        creditTransport,
-        creditTtlMs: config.creditCacheTtlMs,
-        creditFloorUsd: config.minCreditUsd,
+        credit: creditCheckOptions(creditTransport, config, clock),
         policy,
         policyRoute: 'clarify',
         policyInput: buildClarifyPolicyInput(parsed.data),

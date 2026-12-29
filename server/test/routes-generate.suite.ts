@@ -51,6 +51,7 @@ import {
   RecordingUsageStore,
   STALL,
   TIMED_OUT,
+  healthyCredits,
   machinePipeline,
   waitFor,
   within,
@@ -214,6 +215,7 @@ function sequencedCreditTransport(limits: ReadonlyArray<number | null>): { trans
         lookups++;
         return { status: 200, bodyText: JSON.stringify({ data: { limit_remaining: limit } }) };
       },
+      lookupCredits: healthyCredits,
     },
   };
 }
@@ -1117,6 +1119,38 @@ async function testPolicyOutcomes(): Promise<void> {
     eq('the unavailable row names the policy_unavailable refusal', h.usageStore.settlesFor(h.usageStore.admitted[0]).map((s) => s.failureReason), ['policy_unavailable']);
     const retry = await postGenerate(h.app, PROMPT, DEVICE_A);
     eq('the retry after recovery is admitted, not daily_limit', retry.status, 200);
+    h.inFlight.abortAll();
+    check('cleanup: the held generation ended', await waitFor(() => h.slots.generations === 0));
+  }
+
+  // A 402 on the check is the operator's credit, not a check worth retrying (#321). On a free slot...
+  {
+    invalidateCreditCache();
+    const pipeline = new HeldPipeline();
+    const credit = sequencedCreditTransport([10, 0.1]);
+    const classifier = new ScriptedModelClient(ROSTER, [{ role: 'rewrite', deltas: [], error: new OpenRouterCreditError('OpenRouter: payment required (402)') }]);
+    const h = harness({ pipeline, policy: modelPolicy(classifier), creditTransport: credit.transport });
+    await expectRefusal('a generation whose policy check is answered 402', await postGenerate(h.app, PROMPT, DEVICE_A), 503, 'budget_exhausted', null);
+    eq('402 on the check: the pipeline was never invoked, and the slot is free', [pipeline.runs, h.slots.generations], [0, 0]);
+    eq('402 on the check: the unit was refunded', await h.usageStore.generationUnits(AT_2200_UTC), 0);
+    eq('402 on the check: the row names budget_exhausted', h.usageStore.settlesFor(h.usageStore.admitted[0]).map((s) => [s.outcome, s.failureReason]), [['unavailable', 'budget_exhausted']]);
+    await expectRefusal('402 on the check: the next generation', await postGenerate(h.app, PROMPT, DEVICE_A), 503, 'budget_exhausted', null);
+    eq('402 on the check: it was refused by a fresh credit lookup, before another classifier call', [credit.lookups(), classifier.requests.length], [2, 1]);
+  }
+  // ... and in line.
+  {
+    invalidateCreditCache();
+    const pipeline = new HeldPipeline();
+    const classifier = new ScriptedModelClient(ROSTER, [
+      { role: 'rewrite', deltas: ['{"verdict":"allow"}'] },
+      { role: 'rewrite', deltas: [], error: new OpenRouterCreditError('OpenRouter: payment required (402)') },
+    ]);
+    const h = harness({ pipeline, policy: modelPolicy(classifier), lineClock: new ManualLineClock(), config: { maxConcurrentGenerations: 1 } });
+    await postGenerate(h.app, { prompt: 'first' }, DEVICE_A);
+    const res = await postGenerate(h.app, { prompt: 'second' }, DEVICE_B);
+    await expectRefusal('402 on a check in line', res, 503, 'budget_exhausted', null);
+    const id = res.headers.get(REQUEST_ID_HEADER) ?? '';
+    eq('402 on a check in line: the policy-check row names budget_exhausted', h.usageStore.settlesFor(`${id}:policy-check`).map((r) => [r.outcome, r.failureReason]), [['unavailable', 'budget_exhausted']]);
     h.inFlight.abortAll();
     check('cleanup: the held generation ended', await waitFor(() => h.slots.generations === 0));
   }

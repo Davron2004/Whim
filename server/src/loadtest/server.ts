@@ -95,11 +95,15 @@ const zeroCostStatsTransport: UsageAndCostTransport = {
   },
 };
 
-/** `limit_remaining: null` is `checkCredit`'s own "no limit" value (`admission/credit.ts`) — never
- *  refuses, and never touches `fetch` (the value is returned directly, not fetched). */
+/** `limit_remaining: null` is `checkCredit`'s own "no limit" value (`admission/credit.ts`), and the
+ *  balance is far above any floor — never refuses, and never touches `fetch` (both are returned
+ *  directly, not fetched). */
 const noLimitCreditTransport: CreditTransport = {
   lookupKey() {
     return Promise.resolve({ status: 200, bodyText: JSON.stringify({ data: { limit_remaining: null } }) });
+  },
+  lookupCredits() {
+    return Promise.resolve({ status: 200, bodyText: JSON.stringify({ data: { total_credits: 1_000_000, total_usage: 0 } }) });
   },
 };
 
