@@ -161,6 +161,31 @@ await test('§3.4 rollback is non-destructive (spec: gen1 active, gen2 still ret
   eq((await s.active('app'))!.artifacts['bundle.js'], BUNDLE(2), 'can return to gen2');
 });
 
+await test('§3.4b/§3.6b a version whose code cannot be read moves nothing: rollback and fork refuse it', async () => {
+  const backend = new MemoryFs();
+  const s = new VersionStore({ backend, config: { now: clock(), autoCompact: false } });
+  const files = (v: number) => ({ 'bundle.js': BUNDLE(v), 'manifest.json': MANIFEST(v) });
+  await s.snapshot('app', files(1), 'gen1');
+  await s.snapshot('app', files(2), 'gen2');
+  const { oid } = await git.hashBlob({ object: BUNDLE(1) });
+  await backend.unlink(`/whim/apps/app/.git/objects/${oid.slice(0, 2)}/${oid.slice(2)}`);
+
+  for (const verb of ['rollback', 'fork'] as const) {
+    let refused = false;
+    try {
+      await s[verb]('app', 'g1');
+    } catch {
+      refused = true;
+    }
+    ok(refused, `${verb} rejects`);
+    const active = await s.active('app');
+    eq([active?.id, active?.artifacts['bundle.js']], ['g2', BUNDLE(2)], `after the refused ${verb} the app is still on gen2, code and all`);
+    eq(await s.lineages('app'), ['main'], `the refused ${verb} left no lineage behind`);
+  }
+  await s.snapshot('app', { 'bundle.js': BUNDLE(3) }, 'gen3');
+  eq((await s.active('app'))?.artifacts, { 'bundle.js': BUNDLE(3), 'prompt.md': 'gen3' }, 'and the next version holds exactly its own files');
+});
+
 // --- ST-6: rollback is lineage-scoped (storage-semantic-guards §2) --------
 
 await test('§ST-6a a cross-lineage snapshot id is refused; original lineage unchanged', async () => {

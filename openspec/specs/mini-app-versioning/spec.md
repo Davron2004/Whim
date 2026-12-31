@@ -33,7 +33,7 @@ Every reader SHALL accept every envelope version it may encounter, and a raw non
 
 ### Requirement: Rollback is non-destructive
 
-The user SHALL be able to roll back a mini-app to any previous snapshot **in the active lineage**, and rolling back MUST NOT destroy later snapshots — they remain recoverable, including by rolling forward to them again. A rollback target that does not lie on the active lineage's line (it is neither an ancestor of, equal to, nor a descendant of the lineage's current snapshot) MUST be refused with an error that names the lineage verbs (`fork` / `switchLineage`) as the sanctioned way to reach another lineage's history; the active lineage's ref and working state are unchanged by a refused rollback.
+The user SHALL be able to roll back a mini-app to any previous snapshot **in the active lineage**, and rolling back MUST NOT destroy later snapshots — they remain recoverable, including by rolling forward to them again. A rollback target that does not lie on the active lineage's line (it is neither an ancestor of, equal to, nor a descendant of the lineage's current snapshot) MUST be refused with an error that names the lineage verbs (`fork` / `switchLineage`) as the sanctioned way to reach another lineage's history; the active lineage's ref and working state are unchanged by a refused rollback. A target whose files cannot all be read SHALL be refused the same way, before the active version moves.
 
 #### Scenario: Rolling back restores an earlier bundle without losing later ones
 
@@ -44,6 +44,11 @@ The user SHALL be able to roll back a mini-app to any previous snapshot **in the
 
 - **WHEN** a mini-app has been forked and `rollback` is called on the original lineage with a snapshot id that was created on the fork's lineage (not on the original's line)
 - **THEN** the call fails with an error directing the caller to `fork`/`switchLineage`, and the original lineage's active snapshot and bundle are unchanged
+
+#### Scenario: A version whose code cannot be read is refused
+
+- **WHEN** `rollback` or `fork` names a snapshot one of whose stored files cannot be read
+- **THEN** the call fails, the active version is the one it was and still runs, and no new lineage exists
 
 ### Requirement: A snapshot can be pinned as known-good
 

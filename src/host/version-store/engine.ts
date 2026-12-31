@@ -9,9 +9,9 @@
  *   snapshot  → commit (message = the structured prompt) + a tracked prompt.md + a snap tag
  *   history   → log (capped/paginated)
  *   diff      → walk + compare (isomorphic-git has no git.diff)
- *   rollback  → move the lineage's ref + checkout (non-destructive: later snaps stay tagged)
+ *   rollback  → write the version's files, then move the lineage's ref (non-destructive: later snaps stay tagged)
  *   pin       → tag (user label)
- *   fork      → branch THEN checkout (TWO calls — the #36 gotcha)
+ *   fork      → write the version's files, then branch (TWO calls — the #36 gotcha)
  *
  * The store is content-agnostic (D6): `snapshot` versions whatever files it is handed
  * plus prompt.md. A future `schema` artifact is tracked like any other file, for free.
@@ -242,6 +242,13 @@ export class VersionStore {
     return artifacts;
   }
 
+  /** Write the working files of the commit `oid`, leaving every ref and HEAD where they are. It reads
+   *  every file the current version does not share with it, so a version that cannot be read rejects
+   *  here, before a verb has moved anything. */
+  private async materialize(dir: string, gitdir: string, oid: string): Promise<void> {
+    await git.checkout({ fs: this.client, dir, gitdir, ref: oid, noUpdateHead: true, force: true });
+  }
+
   // === product verbs =======================================================
 
   /** snapshot(appId, artifacts, prompt) → commit + tracked prompt.md (task 3.1). */
@@ -431,7 +438,8 @@ export class VersionStore {
     return splitLineageTrailer(message).lineage;
   }
 
-  /** rollback(appId, snapshotId) → move lineage ref + checkout; non-destructive (task 3.4).
+  /** rollback(appId, snapshotId) → the version's files, then the lineage ref; non-destructive (task
+   *  3.4). The ref moves last, so a version that cannot be read leaves the app where it was.
    *  Gated identically to timeline() (design D3, see isLineageCorrect): a DAG-reachable
    *  snapshot that was stamped as created on a different lineage is refused even though
    *  pure ancestry would allow it. */
@@ -446,8 +454,8 @@ export class VersionStore {
         `snapshot ${snapshotId} is not in the active lineage — use fork or switchLineage to reach another lineage's history`,
       );
     }
+    await this.materialize(dir, gitdir, oid);
     await git.writeRef({ fs: this.client, gitdir, ref: `refs/heads/${branch}`, value: oid, force: true });
-    await git.checkout({ fs: this.client, dir, gitdir, ref: branch, force: true });
     return { activeId: snapshotId };
   }
 
@@ -489,7 +497,8 @@ export class VersionStore {
     return this.snapshotContent(gitdir, oid);
   }
 
-  /** fork(appId, snapshotId) → branch THEN checkout — TWO calls (task 3.6 / #36 gotcha). */
+  /** fork(appId, snapshotId) → the version's files, THEN the branch — TWO calls (task 3.6 / #36
+   *  gotcha). A version that cannot be read makes no lineage. */
   async fork(appId: string, snapshotId: string): Promise<{ lineageId: string }> {
     const { dir, gitdir } = this.paths(appId);
     const oid = await this.resolveSnap(gitdir, snapshotId);
@@ -498,9 +507,9 @@ export class VersionStore {
     while (branches.includes(`fork-${n}`)) n++;
     const lineageId = `fork-${n}`;
     // branch({checkout:true}) moves HEAD but does NOT materialize the working tree — so
-    // it is TWO calls: create the branch, then check it out.
-    await git.branch({ fs: this.client, gitdir, ref: lineageId, object: oid, checkout: false });
-    await git.checkout({ fs: this.client, dir, gitdir, ref: lineageId, force: true });
+    // it is TWO calls: write the files, then create the branch and move HEAD to it.
+    await this.materialize(dir, gitdir, oid);
+    await git.branch({ fs: this.client, gitdir, ref: lineageId, object: oid, checkout: true });
     return { lineageId };
   }
 

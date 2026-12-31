@@ -146,6 +146,30 @@ export async function runSavedDataTests(h: Harness): Promise<void> {
     }
   });
 
+  await h.test("version reads: going back and copying read a version's code once, to run it, and its declaration without it", async () => {
+    const backend = new MemoryFs();
+    const state = stateOver(backend);
+    try {
+      const { access, index } = accessOver(state);
+      const v1 = await installApp(access, 'a', NOTES, 'CODE 1');
+      const v2 = await access.update(v1, { record: plainRecord('a'), bundleSource: 'CODE 2', prompt: 'a CODE 2' });
+      const reads = recordReads(backend);
+      const codeReads = async (code: string, op: () => Promise<unknown>) => {
+        const at = await storedAt('a', code);
+        const before = reads.filter((r) => r === at).length;
+        await op();
+        return reads.filter((r) => r === at).length - before;
+      };
+
+      h.eq(await codeReads('CODE 1', () => access.rollback(v2, 'g1')), 1, "going back reads the version's code once: writing the files the app runs");
+      h.eq(index.get('a')?.record.schemaArtifact, NOTES, 'and the record holds what that version declares');
+      h.eq(await codeReads('CODE 1', () => access.fork(v2)), 1, 'so does a copy of the version in use');
+      h.eq(await codeReads('CODE 2', () => access.fork(v2, 'g2')), 1, 'and a copy of a chosen one');
+    } finally {
+      disposeDeviceState(state);
+    }
+  });
+
   await h.test('saved-data: storage declared only by an older version still counts, so its data is found after a later version dropped storage', async () => {
     const state = newDeviceState();
     try {
