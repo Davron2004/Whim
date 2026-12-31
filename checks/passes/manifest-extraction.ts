@@ -235,6 +235,17 @@ export const manifestExtractionPass: Pass = (ctx: CheckContext) => {
   const warnings: Diagnostic[] = [];
   const tile = extractTileFields(sourceFile, argument, name.ok ? name.value : undefined, warnings);
 
+  // A warning, not an error: the person's app is worth one repair turn for its name, never the run.
+  // The device names an app that still arrives without one (`app-name.ts`).
+  if (name.ok && name.value.trim() === '') {
+    const { line, column } = lineOf(sourceFile, getProperty(argument, 'name') ?? argument);
+    warnings.push({
+      kind: 'blank_name', severity: 'warning', line, column, symbol: 'name',
+      message: 'Manifest field `name` is blank, so the app has no name on its tile.',
+      hint: 'Give `name` a short name for the app, one to three words.',
+    });
+  }
+
   for (const e of errors) ctx.report(e);
   for (const w of warnings) ctx.report(w);
 

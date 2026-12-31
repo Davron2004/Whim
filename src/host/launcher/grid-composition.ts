@@ -20,6 +20,7 @@ import type { InstalledApp } from './app-index';
 import type { PendingBuildRecord } from './pending-builds';
 import type { TileState } from '../ui/AppTile-states';
 import { stillNeedsUpdate } from './build-lifecycle';
+import { nameFromWords } from './app-name';
 
 /** An attempt this old or older has stopped being news. */
 export const ATTEMPT_RECENT_MS = 24 * 60 * 60 * 1000;
@@ -68,13 +69,9 @@ export interface ComposeOptions {
 }
 
 /** The name of a tile being made. The plan's proposed name is not carried by any record yet, so this
- *  is the description's first three words without a leading "a", "an" or "the", capitalised. */
+ *  is made from the description (`nameFromWords`). */
 export function attemptName(rec: Pick<PendingBuildRecord, 'prompt' | 'workingTitle'>): string {
-  const words = rec.prompt.trim().split(/\s+/).filter((w) => w !== '');
-  if (words.length > 1 && /^(?:a|an|the)$/i.test(words[0])) words.shift();
-  const name = words.slice(0, 3).join(' ');
-  if (name === '') return rec.workingTitle;
-  return name.charAt(0).toUpperCase() + name.slice(1);
+  return nameFromWords(rec.prompt) || rec.workingTitle;
 }
 
 function attemptState(rec: PendingBuildRecord, options: ComposeOptions): AttemptCellState {

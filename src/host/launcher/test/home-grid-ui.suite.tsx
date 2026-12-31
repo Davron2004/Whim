@@ -53,6 +53,10 @@ function app(id: string, createdAt: number, extra: Partial<InstalledApp> = {}): 
 }
 const TIMER = app('Timer', 1);
 
+/** What a generation delivers for an app called `name`. */
+const wireNamed = (name: string): WireAppRecord =>
+  ({ name, source: 'export default () => null;', bundle: 'var __WHIM_APP_MODULE__ = (() => ({}))();', manifest: { capabilities: [] }, schema: {} });
+
 type Spec = { id: string; prompt: string; state: 'building' | 'failed' | 'interrupted'; age?: number; editingAppId?: string; remedy?: boolean };
 
 /** Attempts as the store writes them, newest first as given, aged to `age` ms before now. */
@@ -405,6 +409,22 @@ export async function runHomeGridUiTests(h: Harness): Promise<void> {
     const tree = await renderHome({ apps: index.list() });
     try {
       h.eq(tileLabels(tree).sort((a, b) => a.localeCompare(b)), ['Water', 'Water, copy', 'Water, copy'], 'the original reads nothing; the copy and the continuation both read "Copy"');
+    } finally { await unmountScreen(tree); }
+  });
+
+  await h.test('home grid: an app delivered with a blank name has a name on its tile, for a screen reader and heading its menu, and keeps it through a change (#220)', async () => {
+    await resetPhone();
+    const index = new AppIndex(new MapKVBackend());
+    const access = new StoreAccess({ store: createMemoryStore({ autoCompact: false }), index });
+    const made = await deliverResult({ access, appId: 'p-1', text: 'a tea timer', wire: wireNamed('  ') });
+    await deliverResult({ access, appId: 'p-2', text: '  ', wire: wireNamed('') });
+    await deliverResult({ access, appId: made.id, editing: made, text: 'make it blue', wire: wireNamed('') });
+    h.eq(index.list().map((a) => [a.name, a.record.name]), [['Tea timer', 'Tea timer'], [COPY.appUnnamed, COPY.appUnnamed]], 'named from its description, or "Your app" without one, on the entry and on the record it runs with');
+    const tree = await renderHome({ apps: index.list() });
+    try {
+      h.eq(tileLabels(tree).sort((a, b) => a.localeCompare(b)), ['Tea timer', COPY.appUnnamed], 'each tile is announced by its name');
+      await longPress(tree, 'Tea timer');
+      h.ok(textOf(menuCard(tree)!).includes('Tea timer'), 'and its menu is headed by it');
     } finally { await unmountScreen(tree); }
   });
 

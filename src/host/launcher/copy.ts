@@ -72,6 +72,8 @@ export const COPY = {
   tileChanging: 'Changing…',
   tileChangeFailed: 'Change didn’t work',
   tileCopy: 'Copy',
+  /** An app delivered without a name, from a description with no words to make one from. */
+  appUnnamed: 'Your app',
   tileHintOpens: 'Opens the app',
   tileHintProgress: 'Shows progress',
   tileHintFailure: 'Shows what happened',
@@ -550,7 +552,7 @@ export const COPY_KINDS: Readonly<Record<keyof typeof COPY, CopyKind>> = {
   actionWhatHappened: 'control', actionTryAgain: 'control', actionDiscard: 'control', actionDiscardChange: 'control',
   actionDiscardAll: 'control', actionUpdateWhim: 'control', cancel: 'control',
   tileMaking: 'prose', tileStuck: 'prose', tileQueued: 'prose', tileFailed: 'prose', tileStopped: 'prose', tileNeedsUpdate: 'prose',
-  tileChanging: 'prose', tileChangeFailed: 'prose', tileCopy: 'prose', tileHintOpens: 'prose', tileHintProgress: 'prose',
+  tileChanging: 'prose', tileChangeFailed: 'prose', tileCopy: 'prose', appUnnamed: 'prose', tileHintOpens: 'prose', tileHintProgress: 'prose',
   tileHintFailure: 'prose', tileHintUpdate: 'prose', tileHintOlder: 'prose', tileMenuAction: 'control', olderTitle: 'prose',
   toastUndo: 'control', discardedToast: 'prose', undoTooLateToast: 'prose', copyMadeToast: 'prose', copyFailedToast: 'prose',
   copyQuestionTitle: 'prose', copyQuestionData: 'control', copyQuestionFresh: 'control', copyQuestionFreshSubtitle: 'prose',
