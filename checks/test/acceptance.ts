@@ -45,6 +45,7 @@ import { run as runOverlayModal } from './repo/overlay-modal.suite';
 import { run as runDependencyPins } from './repo/dependency-pins.suite';
 import { run as runDepsAudit } from './repo/deps-audit.suite';
 import { run as runNodeMajor } from './repo/node-major.suite';
+import { run as runWorkletConstants } from './repo/worklet-constants.suite';
 import {
   CheckReport,
   DIAGNOSTIC_KINDS,
@@ -1561,6 +1562,7 @@ async function main(): Promise<void> {
   await runDependencyPins();
   await runDepsAudit();
   await runNodeMajor();
+  await runWorkletConstants();
   await runOnlyFilter();
   await runRunSuiteTests();
   await runConsoleGuardTests();

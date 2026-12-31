@@ -21,7 +21,7 @@ import { useTokens } from '../../ui/tokens';
 import { emberLook, springConfig, timingOf } from '../../ui/tokens-pure';
 import { Platform, StyleSheet, accessibilitySettings, emitAccessibility, holdModalDismissals } from './native-host';
 import { pan } from './native-gesture-handler';
-import { animations, elapse, elapseSprings, frameStyles, holdAnimations, holdHops, holdWrites, isStep, jsThreadReads, measuredRect, measureWarnings, measuring, onUi, ReduceMotion, runningAnimations } from './native-reanimated';
+import { animations, elapse, elapseSprings, frameStyles, holdAnimations, holdHops, holdReactions, holdWrites, isStep, jsThreadReads, measuredRect, measureWarnings, measuring, onUi, ReduceMotion, runningAnimations } from './native-reanimated';
 import { androidBack, button, captureTimeouts, hostType, isHost, press, renderScreen, textOf, unmountScreen } from './react-screen';
 import { EXIT_CEILING_MS } from '../../ui/OverlayModal';
 
@@ -294,7 +294,262 @@ function stylesOnUi(tree: Tree): void {
   for (const node of [plate(tree), face(tree)]) if (node) frameStyles(node.props.style);
 }
 
+/** What the sheet over Home shows, as a test sets it: a page, and the place it grows out of. */
+interface Showing {
+  readonly page: string | null;
+  readonly anchor?: string;
+}
+const MAKING_PAGE: Showing = { page: 'making', anchor: tileAnchor(RUN) };
+const FAILURE_PAGE: Showing = { page: 'failure' };
+const PLAN_PAGE: Showing = { page: 'plan', anchor: COMPOSER_ANCHOR };
+
+/** Home's composer and tile (`tile` false: it has left Home), and the making sheet showing `showing`. */
+function Steered({ showing, tile, onClose }: Readonly<{ showing: Showing; tile: boolean; onClose: () => void }>) {
+  useTokens();
+  return (
+    <SheetAnchors>
+      {tile ? <AppTile layout={gridLayout(390, 1)} name="Tea" state="making" tint="slate" glyph="circle" activity={0.5} onPress={() => {}} onLongPress={() => {}} anchor={tileAnchor(RUN)} /> : null}
+      <ComposerBar onPress={() => {}} />
+      <MakingSheet content={showing.page === null ? null : { key: showing.page, node: <Text type="body">{showing.page}</Text> }} onClose={onClose} anchor={showing.anchor} />
+    </SheetAnchors>
+  );
+}
+
+/** Home with no sheet, steered by the test with motion held: what it shows, whether the tile is there,
+ *  and 16 ms frames. A close by any route takes the page away, as the shell does. */
+async function steered(reduced = false) {
+  measuring.rectOf = placeOf;
+  let showing: Showing = { page: null };
+  let tile = true;
+  let tree!: Tree;
+  const draw = () => <Steered showing={showing} tile={tile} onClose={() => { showing = { page: null }; tree.update(draw()); }} />;
+  const show = (next: Showing) => {
+    showing = next;
+    return TestRenderer.act(async () => tree.update(draw()));
+  };
+  tree = await renderScreen(draw(), { createNodeMock: nodeMock });
+  await reduceMotion(reduced);
+  const release = holdAnimations();
+  const reactions = holdReactions();
+  return {
+    tree,
+    show,
+    wanted: () => showing.page !== null,
+    tileThere: (there: boolean) => {
+      tile = there;
+      return TestRenderer.act(async () => tree.update(draw()));
+    },
+    pass: async (count: number) => {
+      for (let i = 0; i < count; i++) await run(() => { elapseSprings(16); elapse(16); reactions.frame(); });
+    },
+    leave: async () => {
+      await run(reactions.release);
+      await leave(tree, release);
+    },
+  };
+}
+type Steering = Awaited<ReturnType<typeof steered>>;
+
+/** What a person sees of the sheet at rest: its card whole at its place under a full scrim, or no
+ *  window at all. Anything else is a dimmed screen nobody can use. */
+function restOf(tree: Tree): 'open' | 'gone' | string {
+  if (modal(tree) === undefined) return 'gone';
+  const scrims = tree.root.findAll((n) => hostType(n) === 'Animated.View' && flat(n).backgroundColor !== undefined && flat(n).position === 'absolute' && flat(n).top === 0 && flat(n).right === 0);
+  const [opacity, y, scrim] = [seen(card(tree)).opacity, transformOf(card(tree)).translateY, seen(scrims[0]).opacity];
+  return opacity === 1 && Math.abs(y) < 1e-6 && scrim === 1 ? 'open' : `up with its card at opacity ${opacity}, ${y} from its place, the scrim at ${scrim}`;
+}
+/** Longer than any entrance or exit, in 16 ms frames. */
+const SETTLED = 150;
+
+/** A repeatable stream of numbers from 0 to 1 (Lehmer's generator). */
+function randomFrom(seed: number): () => number {
+  const modulus = 2 ** 31 - 1;
+  let state = seed * 7919;
+  return () => {
+    state = (state * 48271) % modulus;
+    return state / modulus;
+  };
+}
+
+/** A walk of `steps` random moves over the sheet, a random number of frames apart, told as it goes. */
+async function randomWalk(s: Steering, next: () => number, steps: number): Promise<string[]> {
+  const told: string[] = [];
+  const pick = <T,>(from: readonly T[]) => from[Math.floor(next() * from.length)];
+  let reduced = false;
+  const moves: Record<string, () => Promise<unknown>> = {
+    making: () => s.show(MAKING_PAGE),
+    failure: () => s.show(FAILURE_PAGE),
+    plan: () => s.show(PLAN_PAGE),
+    ready: () => s.show({ page: 'ready' }),
+    close: () => s.show({ page: null }),
+    'close and making in one go': async () => { await s.show({ page: null }); await s.show(MAKING_PAGE); },
+    'tile gone': () => s.tileThere(false),
+    'tile back': () => s.tileThere(true),
+    'Reduce Motion turned': () => {
+      reduced = !reduced;
+      return reduceMotion(reduced);
+    },
+    'plate dragged and let go': async () => {
+      const shape = modal(s.tree) && plate(s.tree);
+      if (!shape || !s.wanted()) return;
+      for (let up = shape.parent; up; up = up.parent) {
+        if (hostType(up) !== 'GestureDetector') continue;
+        const { gesture } = up.props;
+        const down = pick([30, 200]);
+        await TestRenderer.act(async () => pan(gesture, [15, down], pick([0, 1500])));
+        return;
+      }
+    },
+  };
+  for (let i = 0; i < steps; i++) {
+    const move = pick(Object.keys(moves));
+    const wait = Math.floor(next() * 30);
+    told.push(`${move}, ${wait} frames`);
+    await moves[move]();
+    await s.pass(wait);
+  }
+  return told;
+}
+
 export async function runSheetMorphUiTests(h: Harness): Promise<void> {
+  await h.test('a sheet that is up ends with its card seen whole: Making replaced by Failure while it still grows out of its tile (a retry refused at once) goes on growing out of the tile and shows the failure, on both platforms, at every moment of the growth', async () => {
+    const previousOs = Platform.OS;
+    try {
+      for (const os of ['android', 'ios'] as const) {
+        Platform.OS = os;
+        for (const after of [0, 1, 6, 15, 25, 45, 60]) {
+          const s = await steered();
+          try {
+            await s.show(MAKING_PAGE);
+            await cardLaidOut(s.tree);
+            await s.pass(after);
+            const drawn = frameOf(s.tree).drawn;
+            await s.show(FAILURE_PAGE);
+            h.eq(frameOf(s.tree).drawn, drawn, `${os}, ${after} frames in: the plate does not vanish with the page it grew for`);
+            await s.pass(SETTLED);
+            h.eq(restOf(s.tree), 'open', `${os}, ${after} frames in: the failure is seen`);
+            h.ok(textOf(card(s.tree)).includes('failure'), `${os}, ${after} frames in: on the card`);
+            await press(button(s.tree, COPY.sheetClose));
+            await s.pass(SETTLED);
+            h.eq(restOf(s.tree), 'gone', `${os}, ${after} frames in: and it closes`);
+          } finally { await s.leave(); }
+        }
+      }
+    } finally { Platform.OS = previousOs; }
+  });
+
+  await h.test('a sheet still growing for a page that was replaced closes back into the place it was growing from', async () => {
+    const s = await steered();
+    try {
+      await s.show(MAKING_PAGE);
+      await cardLaidOut(s.tree);
+      await s.pass(6);
+      await s.show(FAILURE_PAGE);
+      const was = grownOf(s.tree, TILE);
+      await press(button(s.tree, COPY.sheetClose));
+      await s.pass(2);
+      const now = grownOf(s.tree, TILE);
+      h.ok(was > 0 && was < 1 && now < was + 0.05 && springsTo(0, SMOOTH).length === 1, `back into the tile from where it was (${was.toFixed(2)} → ${now.toFixed(2)})`);
+      await s.pass(SETTLED);
+      h.eq(restOf(s.tree), 'gone', 'and it has left');
+    } finally { await s.leave(); }
+  });
+
+  await h.test('a sheet whose place leaves Home while it grows out of it (the tile went with its change), or before its first frame, shows its card at once, where it rests, and never waits unseen', async () => {
+    for (const after of [0, 6]) {
+      const s = await steered();
+      try {
+        await s.show(MAKING_PAGE);
+        await cardLaidOut(s.tree);
+        await s.pass(after);
+        h.eq(seen(card(s.tree)).opacity, 0, `${after} frames in, the card waits`);
+        await s.tileThere(false);
+        await s.pass(Math.ceil(timingOf('fadeIn').duration / 16) + 1);
+        h.eq(seen(card(s.tree)).opacity, 1, `${after} frames in: the tile gone, it has faded in`);
+        await s.pass(SETTLED);
+        h.eq(restOf(s.tree), 'open', `${after} frames in: and rests open`);
+      } finally { await s.leave(); }
+    }
+  });
+
+  await h.test('a sheet closed and reopened in quick turns, on a page with no place and then on one with a place, stays open, whatever the frame of each turn: a fade-out taken back never shrinks the plate after it', async () => {
+    for (const closed of [6, 7, 8, 9]) {
+      for (const open of [12, 18, 25]) {
+        for (const again of [2, 4, 6]) {
+          const s = await steered();
+          try {
+            await s.show(MAKING_PAGE);
+            await cardLaidOut(s.tree);
+            // The card shows whole, the growth's spring a hair past its end and still running.
+            await s.pass(48);
+            await s.show({ page: null });
+            await s.pass(closed);
+            await s.show({ page: 'ready' });
+            await s.pass(2);
+            await s.show(MAKING_PAGE);
+            await s.pass(open);
+            await s.show({ page: null });
+            await s.pass(again);
+            await s.show(MAKING_PAGE);
+            await s.pass(SETTLED);
+            h.eq(restOf(s.tree), 'open', `closed ${closed} frames, open ${open}, closed ${again}: open`);
+          } finally { await s.leave(); }
+        }
+      }
+    }
+  });
+
+  await h.test('a sheet reopened in the instant its close begins, before any frame has seen it leaving, stays open: the close’s fade does not run on under it', async () => {
+    const s = await steered();
+    try {
+      await s.show(MAKING_PAGE);
+      await cardLaidOut(s.tree);
+      await s.pass(SETTLED);
+      const writes = holdWrites();
+      await s.show({ page: null });
+      await s.show(MAKING_PAGE);
+      await run(writes.release);
+      await s.pass(SETTLED);
+      h.eq(restOf(s.tree), 'open', 'open');
+    } finally { await s.leave(); }
+  });
+
+  await h.test('a drag on the growing plate whose view goes before the finger lifts (its place left Home) lets the card back to its place', async () => {
+    const s = await steered();
+    try {
+      await s.show(MAKING_PAGE);
+      await cardLaidOut(s.tree);
+      await s.pass(6);
+      let detector: Node | null = null;
+      for (let up = plate(s.tree)!.parent; up && detector === null; up = up.parent) if (hostType(up) === 'GestureDetector') detector = up;
+      const at = (translationY: number) => ({ translationX: 0, translationY, velocityX: 0, velocityY: 0 });
+      await TestRenderer.act(async () => {
+        const { gesture } = detector!.props;
+        gesture.onBegin(at(0));
+        gesture.onActivate(at(10));
+        gesture.onUpdate(at(500));
+      });
+      await s.tileThere(false);
+      await s.pass(SETTLED);
+      h.eq(restOf(s.tree), 'open', 'open, at its place');
+    } finally { await s.leave(); }
+  });
+
+  await h.test('whatever the order of pages, places, closes, drags and Reduce Motion, however few frames apart, a sheet comes to rest open and seen, or gone (random walks from fixed seeds)', async () => {
+    const previousOs = Platform.OS;
+    try {
+      for (let seed = 1; seed <= 100; seed++) {
+        Platform.OS = seed % 2 ? 'ios' : 'android';
+        const s = await steered();
+        try {
+          const told = await randomWalk(s, randomFrom(seed), 8);
+          await s.pass(SETTLED);
+          h.eq(restOf(s.tree), s.wanted() ? 'open' : 'gone', `seed ${seed}, ${Platform.OS}: ${told.join('; ')}`);
+        } finally { await s.leave(); }
+      }
+    } finally { Platform.OS = previousOs; }
+  });
+
   await h.test('M6: tapping the composer grows the sheet out of the capsule on morph, from its measured rect to the card, the placeholder still where it was, the card fading in at the end', async () => {
     const { tree, release } = await rig(null);
     try {

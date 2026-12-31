@@ -46,7 +46,12 @@
  *   out on `fade-out` before the plate shrinks inside it, a turn mid-way included. A page's ember
  *   (`useSheetLead`) travels between its own place and the place's ember ahead of the card, one ember
  *   on every frame. The `Modal` stays up until the plate is back in the place. Under Reduce Motion it
- *   cross-fades as any sheet does.
+ *   cross-fades as any sheet does. A growth keeps the place it set out from until the card shows,
+ *   whatever page replaces the one it opened on; a place that leaves the screen meanwhile is no longer
+ *   waited for.
+ * - A sheet that is up and wanted always comes to rest with its card whole at its place, whatever
+ *   page, anchor, close, drag or setting changes on the way: nothing but `toward` decides whether the
+ *   card is to show, and every move is one step on the UI thread (`playEntrance`, `playExit`).
  */
 
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -56,7 +61,7 @@ import Animated, { useAnimatedReaction, useAnimatedStyle, useSharedValue, withSp
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { KeyboardController, KeyboardEvents } from 'react-native-keyboard-controller';
-import { scheduleOnRN } from 'react-native-worklets';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import { LAYOUT, RADII, SPACE } from '../../design/tokens';
 import { haptics } from '../haptics';
 import { COPY } from '../launcher/copy';
@@ -447,13 +452,23 @@ interface SheetMotion {
   shown: SharedValue<number>;
   /** Where the growth is headed: 1 out to the card, 0 back into the place. */
   toward: SharedValue<number>;
+  /** The card has been told to show (`revealCard`), and nothing has taken that back since. */
+  revealed: SharedValue<boolean>;
   /** The exit has ended, as the UI thread saw it (`exitEnded`), until the next entrance. */
   ended: SharedValue<boolean>;
+  /** A finger has the sheet. */
+  dragged: SharedValue<boolean>;
 }
 
-// Spring configs as module constants: a worklet never calls `springConfig` (motion.ts).
+// What the worklets animate with, worked out here on the JS thread: `springConfig` and `timing` are
+// not worklets, a call to one from a worklet throws, and that throw ends the app. Above every worklet
+// that uses one: a worklet takes the module's constants as they are where it is declared, so one
+// declared further down reaches it as undefined (checks/test/repo/worklet-constants.suite.ts).
 const MORPH = springConfig('morph');
 const SMOOTH = springConfig('smooth');
+const FLING = springConfig('fling');
+const FADE_OUT = timing('fadeOut', true);
+const FADE_IN = timing('fadeIn', true);
 
 /** How a sheet moves: cross-faded under Reduce Motion, else out of and back into its anchor when it
  *  has one, else up from and down to the bottom edge. */
@@ -462,46 +477,62 @@ interface SheetMoves {
   readonly anchored: boolean;
 }
 
+/** Shows the card, from however much of it shows; `grew` once it shows whole. */
+function revealCard({ shown, revealed }: SheetMotion, grew: () => void): void {
+  'worklet';
+  revealed.value = true;
+  shown.value = withTiming(1, FADE_IN, (finished?: boolean) => {
+    'worklet';
+    if (finished) scheduleOnRN(grew);
+  });
+}
+
 /** The entrance: from off screen (or, `fresh` false, from wherever a close has got to). Out of an
- *  anchor, the card fades in once the plate covers it (`useCardReveal`). */
-function playEntrance({ y, height, fade, grown, shown, toward, ended }: SheetMotion, { reduced, anchored }: SheetMoves, fresh: boolean): void {
+ *  anchor, the card shows once the plate covers it (`useCardReveal`); `grew` once it has. */
+function playEntrance(motion: SheetMotion, { reduced, anchored }: SheetMoves, fresh: boolean, grew: () => void): void {
+  'worklet';
+  const { y, height, fade, grown, shown, toward, revealed, ended } = motion;
   ended.value = false;
-  if (reduced || !anchored) {
-    shown.value = 1;
-    toward.value = 1;
-  }
   if (reduced) {
     y.value = 0;
     grown.value = 1;
-    fade.value = withTiming(1, timing('fadeIn', true));
-    return;
-  }
-  fade.value = 1;
-  if (!anchored) {
-    // A showing that last went back into a place starts again from the bottom edge.
-    if (fresh && grown.value < 1) y.value = height.value;
-    grown.value = 1;
+    shown.value = 1;
+    fade.value = withTiming(1, FADE_IN);
+  } else if (!fresh) {
+    // Every animation of the close is taken back here, however far each has got: no frame need have
+    // seen the sheet leave, so nothing that watches for one can be left to do it.
+    fade.value = 1;
     y.value = withSpring(0, SMOOTH);
-    return;
-  }
-  // Out of the place, or back out from wherever a close into it has got to.
-  if (fresh) {
+    grown.value = withSpring(1, MORPH);
+  } else if (anchored) {
+    fade.value = 1;
     y.value = 0;
-    grown.value = 0;
     shown.value = 0;
+    grown.value = 0;
+    grown.value = withSpring(1, MORPH);
   } else {
+    fade.value = 1;
+    // A showing that last went back into a place starts again from the bottom edge.
+    if (grown.value < 1) y.value = height.value;
+    grown.value = 1;
+    shown.value = 1;
     y.value = withSpring(0, SMOOTH);
   }
+  // Last, so `useCardReveal` never reads them beside where the last showing left the rest.
+  revealed.value = reduced || (fresh && !anchored);
   toward.value = 1;
-  grown.value = withSpring(1, MORPH);
+  // While any of the card shows the plate has not begun to shrink (`shrinkInto`), and the fade it is
+  // to shrink after must not run on.
+  if (!revealed.value && (shown.value > 0 || plateCovers(grown.value) || !anchored)) revealCard(motion, grew);
 }
 
 /** Back into the place from where the sheet is: the card fades out first if any of it shows, and the
  *  plate shrinks once it has gone, setting out at `velocity` (progress per second) when nothing had
  *  to fade; `done` once it is in the place. A turn back out cancels both. */
-function shrinkInto({ grown, shown, toward }: SheetMotion, velocity: number, done: (finished?: boolean) => void): void {
+function shrinkInto({ grown, shown, toward, revealed }: SheetMotion, velocity: number, done: (finished?: boolean) => void): void {
   'worklet';
   toward.value = 0;
+  revealed.value = false;
   if (shown.value <= 0) {
     grown.value = withSpring(0, { ...SMOOTH, velocity }, done);
     return;
@@ -545,31 +576,48 @@ function exitEnded(ended: SharedValue<boolean>, settled: () => void): void {
 
 /** The exit of a tapped close, from where the sheet is; `settled` once it has ended. */
 function playExit(motion: SheetMotion, { reduced, anchored }: SheetMoves, settled: () => void): void {
+  'worklet';
   const { y, height, fade } = motion;
   const done = (finished?: boolean) => {
     'worklet';
     if (finished) exitEnded(motion.ended, settled);
   };
-  if (reduced) fade.value = withTiming(0, timing('fadeOut', true), done);
+  if (reduced) fade.value = withTiming(0, FADE_OUT, done);
   else if (anchored) shrinkInto(motion, 0, done);
   else y.value = withSpring(height.value, SMOOTH, done);
 }
 
-/** Out of an anchor, the card fades in on `fade-in` from the frame the plate covers it, and the
- *  growth has ended (`grew`) once it shows. */
-function useCardReveal({ grown, shown, toward }: SheetMotion, anchored: boolean, grew: () => void): void {
+/** Lets a card whose drag has lost its view back to its place: the finger's release never comes. */
+function dropDrag({ y, dragged }: SheetMotion): void {
+  'worklet';
+  if (!dragged.value) return;
+  dragged.value = false;
+  y.value = withSpring(0, FLING);
+}
+
+/** Lets the card back to its place should the view a finger drags it by leave the tree. */
+function useDropDrag(motion: SheetMotion): void {
+  useEffect(
+    () => () => {
+      scheduleOnUI(dropDrag, motion);
+    },
+    [motion],
+  );
+}
+
+/** On its way out, the card shows from the frame nothing is left to wait for: the plate covers it, or
+ *  there is no plate to cover it (`anchored` false: the place it grew from has left the screen). */
+function useCardReveal(motion: SheetMotion, anchored: boolean, grew: () => void): void {
+  const { grown, toward, revealed } = motion;
   useAnimatedReaction(
     () => {
-      const out = toward.value === 1;
+      const waiting = toward.value === 1 && !revealed.value;
       const covered = plateCovers(grown.value);
-      return anchored && out && covered;
+      return waiting && (covered || !anchored);
     },
-    (covered, before) => {
-      if (!covered || before === true || shown.value >= 1) return;
-      shown.value = withTiming(1, FADE_IN, (finished?: boolean) => {
-        'worklet';
-        if (finished) scheduleOnRN(grew);
-      });
+    (due) => {
+      // What the sheet is now, never whether it has just changed: a frame can miss a change.
+      if (due) revealCard(motion, grew);
     },
   );
 }
@@ -596,23 +644,27 @@ export function Sheet({ visible, onClose, onClosed, title, detent = 'fit', close
   const grown = useSharedValue(1);
   const shown = useSharedValue(1);
   const toward = useSharedValue(1);
+  const revealed = useSharedValue(true);
   const ended = useSharedValue(false);
-  const motion = useMemo<SheetMotion>(() => ({ y, height, fade, grown, shown, toward, ended }), [y, height, fade, grown, shown, toward, ended]);
-  const entry = useAnchorEntry(anchor);
+  const dragged = useSharedValue(false);
+  const motion = useMemo<SheetMotion>(() => ({ y, height, fade, grown, shown, toward, revealed, ended, dragged }), [y, height, fade, grown, shown, toward, revealed, ended, dragged]);
+  // The place a growth or shrink is under way out of or into: it stays the sheet's until that ends,
+  // whatever page comes meanwhile. The sheet then draws its ember lead, measured on every frame.
+  const [movingBy, setMovingBy] = useState<string | undefined>(undefined);
+  const place = movingBy ?? anchor;
+  const entry = useAnchorEntry(place);
   const anchored = entry !== undefined && !t.reduceMotion;
-  // A growth or shrink is under way: the sheet draws its ember lead, measured on every frame.
-  const [moving, setMoving] = useState(false);
   useScrimCount(turn, () => {
     'worklet';
     return scrimOpacity(y.value, height.value, fade.value, grown.value);
   });
 
   const grew = useCallback(() => {
-    if (openRef.current) setMoving(false);
+    if (openRef.current) setMovingBy(undefined);
   }, []);
   const settled = useCallback(() => {
     if (!closingRef.current && openRef.current) return;
-    setMoving(false);
+    setMovingBy(undefined);
     closingRef.current = false;
     exited();
   }, [exited]);
@@ -637,8 +689,8 @@ export function Sheet({ visible, onClose, onClosed, title, detent = 'fit', close
       const fresh = !entered.current;
       entered.current = true;
       closingRef.current = false;
-      if (anchored) setMoving(true);
-      playEntrance(motion, how, fresh);
+      setMovingBy(anchored ? place : undefined);
+      scheduleOnUI(playEntrance, motion, how, fresh, grew);
       return;
     }
     // Its fields go with it, so the keyboard leaves as it starts to, not once its window has gone.
@@ -648,9 +700,9 @@ export function Sheet({ visible, onClose, onClosed, title, detent = 'fit', close
     else if (up) Keyboard.dismiss();
     // Off screen already (its own drag ended it, or the system refused it), or a drag is carrying it out.
     if (!up || closingRef.current) return;
-    if (anchored) setMoving(true);
-    playExit(motion, how, settled);
-  }, [open, up, t.reduceMotion, anchored, motion, settled, exited]);
+    if (anchored) setMovingBy(place);
+    scheduleOnUI(playExit, motion, how, settled);
+  }, [open, up, t.reduceMotion, anchored, place, motion, grew, settled, exited]);
 
   // A close that starts while the keyboard is still on its way (asked for, not yet risen) cannot
   // take the request back: the show comes after the close began. While leaving, any keyboard that
@@ -666,9 +718,9 @@ export function Sheet({ visible, onClose, onClosed, title, detent = 'fit', close
 
   const dragClosed = useCallback(() => {
     closingRef.current = true;
-    if (anchored) setMoving(true);
+    if (anchored) setMovingBy(place);
     onClose();
-  }, [onClose, anchored]);
+  }, [onClose, anchored, place]);
   const lead = useRef<Lead | null>(null);
 
   const backSlot = useRef<(() => void) | null>(null);
@@ -695,7 +747,7 @@ export function Sheet({ visible, onClose, onClosed, title, detent = 'fit', close
                   closing={!open}
                   motion={motion}
                   anchor={anchored ? entry : undefined}
-                  moving={moving}
+                  moving={movingBy !== undefined}
                   lead={lead}
                   reduceMotion={t.reduceMotion}
                   title={title}
@@ -741,13 +793,6 @@ interface SheetFrameProps {
 const prepareCommit = () => haptics.prepare('commit');
 const playCommit = () => haptics.play('commit');
 
-// What a released drag animates with, worked out here on the JS thread. The release runs on the UI
-// thread, where `springConfig` and `timing` cannot be called: they are not worklets, a call to one
-// from a worklet throws, and that throw ends the app (every drag of a sheet's header did, on release).
-const FLING = springConfig('fling');
-const FADE_OUT = timing('fadeOut', true);
-const FADE_IN = timing('fadeIn', true);
-
 function SheetFrame({ closing, motion, anchor, moving, lead, reduceMotion, title, detent, closeLabel, onClose, onBack, onDragClosed, onSettled, children }: Readonly<SheetFrameProps>) {
   const t = useTokens();
   const s = styles(t);
@@ -767,6 +812,7 @@ function SheetFrame({ closing, motion, anchor, moving, lead, reduceMotion, title
     if (node) AccessibilityInfo.sendAccessibilityEvent(node, 'focus');
   }, []);
 
+  useDropDrag(motion);
   const dragStart = useSharedValue(0);
   const slop = useSharedValue(0);
   const commit = useSharedValue<DragCommit>(startCommit(0));
@@ -778,6 +824,7 @@ function SheetFrame({ closing, motion, anchor, moving, lead, reduceMotion, title
     },
     onActivate: (e) => {
       'worklet';
+      motion.dragged.value = true;
       dragStart.value = y.value;
       slop.value = e.translationY;
       commit.value = startCommit(y.value);
@@ -791,6 +838,7 @@ function SheetFrame({ closing, motion, anchor, moving, lead, reduceMotion, title
     },
     onDeactivate: (e) => {
       'worklet';
+      motion.dragged.value = false;
       const done = (finished?: boolean) => {
         'worklet';
         if (finished) exitEnded(motion.ended, onSettled);
@@ -901,6 +949,7 @@ function SheetFrame({ closing, motion, anchor, moving, lead, reduceMotion, title
  *  mid-way off the UI thread, where nothing can be measured. */
 function AnchorMorph({ anchor, frame, motion, closing, drag }: Readonly<{ anchor: SheetAnchorEntry; frame: PlaceRef; motion: SheetMotion; closing: boolean; drag: ReturnType<typeof usePanGesture> }>) {
   const t = useTokens();
+  useDropDrag(motion);
   const { ref, look, size } = anchor;
   return (
     <>
@@ -937,7 +986,7 @@ const Plate = React.memo(function PlateView({ frame, place, radius, y, height, g
     if (k >= 1 && shown.value >= 1) return { opacity: 0, width: 0, height: 0 };
     const at = placeInSheet(ended, frame, place);
     if (at === null) return { opacity: 0, width: 0, height: 0 };
-    const r =Math.min(radius, at.height / 2, at.width / 2);
+    const r = Math.min(radius, at.height / 2, at.width / 2);
     const top = lerp(r, RADII.xl.radius, k);
     const bottom = lerp(r, 0, k);
     return {

@@ -686,7 +686,7 @@ Shell copy SHALL use the glossary of `system.md` §8 (app, make, change, History
 
 ### Requirement: Shell motion runs on Reanimated with the named springs
 
-Shell motion SHALL use Reanimated with the named springs and timings of the token module and the moments of `system.md` §4.4; RN `Animated`, `LayoutAnimation`, `useNativeDriver` and literal spring configs SHALL NOT appear in `src/host/`, enforced by a static check. Every animation SHALL start from the presentation value and SHALL NOT block input, except a sheet's native `Modal` while its exit is visible (#224). With the OS Reduce Motion setting on, every moment SHALL show its reduced form.
+Shell motion SHALL use Reanimated with the named springs and timings of the token module and the moments of `system.md` §4.4; RN `Animated`, `LayoutAnimation`, `useNativeDriver` and literal spring configs SHALL NOT appear in `src/host/`, enforced by a static check. Every animation SHALL start from the presentation value and SHALL NOT block input, except a sheet's native `Modal` while its exit is visible (#224). A sheet that is up SHALL come to rest with its card seen whole or be gone, whatever pages, places, closes and drags came while it moved. With the OS Reduce Motion setting on, every moment SHALL show its reduced form.
 
 #### Scenario: A sheet's visible exit is the one exception
 
@@ -697,6 +697,11 @@ Shell motion SHALL use Reanimated with the named springs and timings of the toke
 
 - **WHEN** a sheet closes (tapped close, drag release or Reduce Motion fade) and the user taps the screen under it on the first frame the sheet is seen to be gone
 - **THEN** the tap reaches what is under it: the sheet's window was dismissed on the frame the card came within half a point of off-screen (or faded past its last opacity step), not at the spring's later formal end
+
+#### Scenario: A page is replaced while its sheet still grows
+
+- **WHEN** Try again opens the Making page out of its tile and the server refuses the request before the sheet has finished growing
+- **THEN** the sheet goes on growing out of the tile and shows the failure, and its close, the scrim and Android back all work
 
 #### Scenario: A literal spring fails the check
 

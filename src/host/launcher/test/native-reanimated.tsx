@@ -725,9 +725,32 @@ function track<T>(prepare: () => T): [T, Set<SharedValue<unknown>>] {
   }
 }
 
-/** `prepare` runs once the component mounts and again, synchronously, each time a shared value it
- *  read is assigned; every run hands `react` its result and the previous one (null the first time),
- *  as Reanimated's mapper does. The latest `prepare` and `react` are used. On native Reanimated takes
+/** While a test holds them, the reactions whose values were assigned since the last frame. */
+let dirtyReactions: Set<() => void> | null = null;
+/** From now on a reaction to an assigned value waits for the frame, as on a phone, where Reanimated
+ *  runs each mapper once per frame however often its values were assigned since (mappers.ts,
+ *  `schedulingFunction`): a value that turned and turned back between two frames was never seen to.
+ *  `frame` runs the ones waiting; `release` runs them and stops holding. */
+export function holdReactions(): { frame: () => void; release: () => void } {
+  dirtyReactions = new Set();
+  const frame = () => {
+    const due = [...(dirtyReactions ?? [])];
+    dirtyReactions?.clear();
+    for (const react of due) react();
+  };
+  return {
+    frame,
+    release: () => {
+      const due = [...(dirtyReactions ?? [])];
+      dirtyReactions = null;
+      for (const react of due) react();
+    },
+  };
+}
+
+/** `prepare` runs once the component mounts and again, synchronously (`holdReactions`: on the next
+ *  frame), each time a shared value it read is assigned; every run hands `react` its result and the
+ *  previous one (null the first time), as Reanimated's mapper does. The latest `prepare` and `react` are used. On native Reanimated takes
  *  no deps (useAnimatedReaction.native.ts ignores them, with a warning): it keys the mapper by the
  *  worklets' closures, and starts a new one when a captured value changes
  *  (useAnimatedReactionCommon.ts), which first runs on the next frame, with the values that frame
@@ -743,7 +766,11 @@ export function useAnimatedReaction<T>(prepare: () => T, react: (current: T, pre
     let stops: (() => void)[] = [];
     const listen = (read: Set<SharedValue<unknown>>) => {
       for (const stop of stops) stop();
-      stops = [...read].map((value) => value.listen(run));
+      stops = [...read].map((value) => value.listen(assigned));
+    };
+    const assigned = () => {
+      if (dirtyReactions === null) run();
+      else dirtyReactions.add(run);
     };
     const run = () => {
       const [current, read] = onUi(() => track(latest.current.prepare));
@@ -752,10 +779,15 @@ export function useAnimatedReaction<T>(prepare: () => T, react: (current: T, pre
       previous.current = current;
       onUi(() => latest.current.react(current, before));
     };
-    if (started.current) listen(onUi(() => track(latest.current.prepare))[1]);
-    else run();
+    if (started.current) {
+      listen(onUi(() => track(latest.current.prepare))[1]);
+      dirtyReactions?.add(run);
+    } else run();
     started.current = true;
-    return () => { for (const stop of stops) stop(); };
+    return () => {
+      dirtyReactions?.delete(run);
+      for (const stop of stops) stop();
+    };
   });
 }
 
