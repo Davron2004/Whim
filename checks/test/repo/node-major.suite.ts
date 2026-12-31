@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { test, assert } from '../harness';
 import { readWorkspaces } from '../../../scripts/lib/dependency-pins.mjs';
@@ -130,5 +131,12 @@ export async function run(): Promise<void> {
     assert(bare.join() === 'server/package.json states no engines.node', JSON.stringify(bare));
     const moved = findingsFor({ 'deploy/deploy.sh': 'require_node "needs Node 26"\n' });
     assert(moved.join() === 'deploy/deploy.sh no longer compares the Node major where this check reads it', JSON.stringify(moved));
+  });
+
+  await test('node major: it is read from the checkout, whatever folder the command was started in', () => {
+    const file = pathToFileURL(path.join(ROOT, 'scripts/lib/node-major.mjs')).href;
+    const code = `const m = await import(${JSON.stringify(file)}); console.log(m.nodeTarget());`;
+    const elsewhere = execFileSync(process.execPath, ['--input-type=module', '-e', code], { cwd: os.tmpdir(), encoding: 'utf8' });
+    assert(elsewhere.trim() === `node${nodeMajor(ROOT)}`, `got ${JSON.stringify(elsewhere)}`);
   });
 }
