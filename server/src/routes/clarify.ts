@@ -24,7 +24,7 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import { ClarifyRequest, ClarifyResponse, type ApiError, type ClarifyLimit, type Usage } from '@whim/contract';
+import { ClarifyRequest, ClarifyResponse, type ApiError, type Usage } from '@whim/contract';
 import { isCreditExhaustedError, isInFlightBudgetError, type ModelClient, type ModelRoster } from '../generation/model';
 import type { FailureReason, UsageStore, RequestKind, RequestOutcome } from '../usage-store';
 import type { ServerConfig } from '../config';
@@ -36,6 +36,7 @@ import {
   budgetExhaustedRefusal,
   contentPolicyRefusal,
   dailyLimitRefusal,
+  nothingLeftRefusal,
   payloadTooLargeRefusal,
   providerUnavailableRefusal,
   serverBusyCeilingRefusal,
@@ -56,7 +57,7 @@ import {
   type ResolveTracker,
 } from '../usage/resolve';
 import { buildClarifyMessages } from '../generation/prompts';
-import { parseJsonBlock } from '../generation/json-block';
+import { readClarifyReply, type ClarifyReading } from '../generation/plan-replies';
 import { log as serverLog, type ServerLogger } from '../logger';
 import type { V1Env } from '../request-edge';
 import type { RequestDeps } from '../request-deps';
@@ -98,101 +99,6 @@ const STUB_QUESTIONS: ClarifyResponse = {
 function stubClarifyResponse(prompt: string): ClarifyResponse {
   if (prompt.includes(STUB_LIMIT_MARKER)) return STUB_LIMIT;
   return prompt.includes(STUB_NO_QUESTIONS_MARKER) ? { questions: [] } : STUB_QUESTIONS;
-}
-
-/** The longest `limit.reason` or `limit.alternative` clarify returns, in characters after trimming. */
-const LIMIT_FIELD_MAX_CHARS = 200;
-
-function limitField(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 && trimmed.length <= LIMIT_FIELD_MAX_CHARS ? trimmed : undefined;
-}
-
-/** A limit field's length after trimming, or `null` when it is not a string. */
-function limitFieldLength(value: unknown): number | null {
-  return typeof value === 'string' ? value.trim().length : null;
-}
-
-/** The model's `limit` (beta-1 D9), when both fields are usable. Anything else is no limit. A limit
- *  the model did write (anything but absent or `null`) that is unusable is logged by its field
- *  lengths, never its text, so a dropped "can't build" answer is visible. */
-function shapeLimit(raw: unknown, log: ServerLogger): ClarifyLimit | undefined {
-  if (raw === undefined || raw === null) return undefined;
-  const fields = typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  const reason = limitField(fields.reason);
-  const alternative = limitField(fields.alternative);
-  if (reason !== undefined && alternative !== undefined) return { reason, alternative };
-  log.info(
-    { reasonLength: limitFieldLength(fields.reason), alternativeLength: limitFieldLength(fields.alternative) },
-    'clarify limit dropped, unusable',
-  );
-  return undefined;
-}
-
-/** A field the model fills with a name, or `null` for none. */
-function isNamed(value: unknown): boolean {
-  return typeof value === 'string' && value.trim().length > 0;
-}
-
-/** Whether the request keeps something once its impossible parts are out: an ask an app can do, and
- *  that does not work on the result of one it can't ("summarise my messages" without the messages).
- *  The model lists the asks reliably, but answered `limit` for nearly any impossible extra when the
- *  verdict was its own (#125), so the verdict is made here. */
-function somethingCanBeDone(asks: unknown): boolean {
-  if (!Array.isArray(asks)) return false;
-  return asks.some((ask: unknown) => {
-    if (typeof ask !== 'object' || ask === null) return false;
-    const { can, feedsOn } = ask as Record<string, unknown>;
-    return can === true && !isNamed(feedsOn);
-  });
-}
-
-/**
- * Model output → a conforming `ClarifyResponse`, or `undefined` when it is unusable. Defensive
- * normalization only, never fabrication: a question past the third is dropped, as is one with no
- * options — both are the model exceeding a bound the contract sets, not content to invent. A
- * question the model gives no answer mode is single-select with no typed answer (`select: 'one'`,
- * `other: false`), the mode every question had before the model could choose one.
- *
- * The model writes a `limit` for any part an app can't do, so it counts only when nothing else is left
- * (`somethingCanBeDone`). Then it wins: it is returned with no questions, and questions the model sent
- * beside it are dropped and logged, since the contract refuses the pair. `limit: null` is the model
- * saying a mini-app can build the whole request, so it is no limit, and the body carries no `limit` key: the
- * contract's `limit` is optional, never null (a device reads a `null` there as absent too). A
- * malformed `limit` is logged and ignored, so the reply is read as questions exactly as it would be
- * without one. A question that `needs` something an app can't do (a reminder, sharing) is dropped, so
- * nobody is asked to choose what they can't have.
- */
-function shapeClarify(text: string, log: ServerLogger): ClarifyResponse | undefined {
-  const parsed = parseJsonBlock(text);
-  if (typeof parsed !== 'object' || parsed === null) return undefined;
-  const reply = parsed as Record<string, unknown>;
-  const raw = reply.questions;
-  const limit = somethingCanBeDone(reply.asks) ? undefined : shapeLimit(reply.limit, log);
-  if (limit !== undefined) {
-    if (Array.isArray(raw) && raw.length > 0) log.info({ droppedQuestions: raw.length }, 'clarify limit kept, questions dropped');
-    return { questions: [], limit };
-  }
-  if (!Array.isArray(raw)) return undefined;
-
-  const questions = raw
-    .filter((q): q is Record<string, unknown> => typeof q === 'object' && q !== null)
-    .filter((q) => !isNamed(q.needs))
-    .map((q, index) => ({
-      id: typeof q.id === 'string' && q.id.trim().length > 0 ? q.id.trim() : `q${index + 1}`,
-      question: typeof q.question === 'string' ? q.question.trim() : '',
-      options: Array.isArray(q.options)
-        ? q.options.filter((o): o is string => typeof o === 'string' && o.trim().length > 0).map((o) => o.trim())
-        : [],
-      select: q.select === 'many' ? ('many' as const) : ('one' as const),
-      other: q.other === true,
-    }))
-    .filter((q) => q.question.length > 0 && q.options.length > 0)
-    .slice(0, 3);
-
-  const result = ClarifyResponse.safeParse({ questions });
-  return result.success ? result.data : undefined;
 }
 
 /** Everything `admitUnaryRequest` needs to run the shared credit → slot → daily-unit → policy
@@ -566,6 +472,15 @@ interface ClarifyWork {
   readonly headers?: Readonly<Record<string, string>>;
 }
 
+/** The tokens of a request's model calls together. */
+export function addUsage(a: Usage, b: Usage): Usage {
+  return {
+    promptTokens: a.promptTokens + b.promptTokens,
+    completionTokens: a.completionTokens + b.completionTokens,
+    totalTokens: a.totalTokens + b.totalTokens,
+  };
+}
+
 /** What a failed clarify call is refused as, or `undefined` for the plain `502 model_failure`. */
 function refusalForFailedCall(err: unknown, signal: AbortSignal): ServiceRefusal | undefined {
   if (isCreditExhaustedError(err)) return budgetExhaustedRefusal();
@@ -580,23 +495,16 @@ async function stubClarifyWork(request: ClarifyRequest, finish: FinishFn): Promi
   return { body: stubbed satisfies ClarifyResponse, status: 200 };
 }
 
-/**
- * The route's actual work, once admission has allowed it through: the unconfigured-server refusal
- * (`deps` absent), or a real bounded model call — extracted so `makeClarifyRoute`'s
- * handler only orchestrates admission, never the model-call branching too. It returns the answer
- * rather than building a `Response`, so no branch can bypass `c.json`.
- */
-async function runClarifyWork(
-  deps: RequestDeps | undefined,
-  request: ClarifyRequest,
-  finish: FinishFn,
-  bounds: { signal: AbortSignal | undefined; timeoutMs: number },
-): Promise<ClarifyWork> {
-  if (!deps) {
-    await finish('error', undefined, [], true, 'internal_error');
-    return { body: NOT_CONFIGURED, status: 502 };
-  }
+type ClarifyAttempt = {
+  /** Every provider id this attempt used, given-up answers included. */
+  readonly ids: readonly string[];
+} & (
+  | { readonly ok: true; readonly reading: ClarifyReading; readonly usage: Usage; /** Its tokens were credited in-stream. */ readonly creditedId: string | undefined }
+  | { readonly ok: false; readonly refusal: ServiceRefusal | undefined }
+);
 
+/** One bounded clarify call, read into its `ClarifyReading` and metered. */
+async function askClarify(deps: RequestDeps, request: ClarifyRequest, bounds: { signal: AbortSignal | undefined; timeoutMs: number }): Promise<ClarifyAttempt> {
   const { model, roster, usageStore, deviceId, requestLog } = deps;
   const timeoutSignal = AbortSignal.timeout(bounds.timeoutMs);
   const combined = bounds.signal ? AbortSignal.any([bounds.signal, timeoutSignal]) : timeoutSignal;
@@ -620,31 +528,63 @@ async function runClarifyWork(
 
   let raw = '';
   let usage: Usage;
-  let completedGenerationId: string | undefined;
+  let creditedId: string | undefined;
   try {
     for await (const delta of stream.deltas) if (delta.kind === 'text') raw += delta.text;
     usage = await stream.usage;
-    completedGenerationId = await stream.id;
+    creditedId = await stream.id;
   } catch (err) {
     const generationId = await stream.id.catch(() => undefined);
     const ids = [...((await stream.abandonedIds) ?? []), ...(generationId ? [generationId] : [])];
     if (isCreditExhaustedError(err)) invalidateCreditCache();
-    const refusal = refusalForFailedCall(err, combined);
-    await finish('error', undefined, ids, false, refusal?.body.error ?? 'model_failure');
-    return refusal ?? { body: MODEL_FAILURE, status: 502 };
+    return { ok: false, refusal: refusalForFailedCall(err, combined), ids };
   }
 
   // Store failures must reach the app's 500 handler, not be retried as model failures.
   await usageStore.credit(deviceId, usage);
-  const credited = completedGenerationId ? [completedGenerationId] : [];
-  const abandoned = (await stream.abandonedIds) ?? [];
-  const ids = [...abandoned, ...credited];
-  const creditOwned = abandoned.length === 0 || new Set(credited);
-  const shaped = shapeClarify(raw, requestLog);
-  if (!shaped) {
-    await finish('error', usage, ids, creditOwned, 'model_failure');
-    return { body: MODEL_FAILURE, status: 502 };
+  const ids = [...((await stream.abandonedIds) ?? []), ...(creditedId ? [creditedId] : [])];
+  return { ok: true, reading: readClarifyReply(raw, requestLog), usage, creditedId, ids };
+}
+
+/** What a settled reading is answered with, and how its ledger row ends. */
+function clarifyAnswer(reading: ClarifyReading): { work: ClarifyWork; outcome: RequestOutcome; failureReason?: FailureReason } {
+  if (reading.kind === 'answer') return { work: { body: reading.response satisfies ClarifyResponse, status: 200 }, outcome: 'ok' };
+  if (reading.kind === 'nothing-left') return { work: nothingLeftRefusal(), outcome: 'refused', failureReason: 'nothing_left' };
+  return { work: { body: MODEL_FAILURE, status: 502 }, outcome: 'error', failureReason: 'model_failure' };
+}
+
+/**
+ * The route's actual work, once admission has allowed it through: the unconfigured-server refusal
+ * (`deps` absent), or a real bounded model call — extracted so `makeClarifyRoute`'s
+ * handler only orchestrates admission, never the model-call branching too. It returns the answer
+ * rather than building a `Response`, so no branch can bypass `c.json`.
+ *
+ * A reply that leaves nothing to make and has no usable limit is asked for once more, for the limit. When
+ * that fails or says the same, the person is told that nothing is left, never led on to a plan.
+ */
+async function runClarifyWork(
+  deps: RequestDeps | undefined,
+  request: ClarifyRequest,
+  finish: FinishFn,
+  bounds: { signal: AbortSignal | undefined; timeoutMs: number },
+): Promise<ClarifyWork> {
+  if (!deps) {
+    await finish('error', undefined, [], true, 'internal_error');
+    return { body: NOT_CONFIGURED, status: 502 };
   }
-  await finish('ok', usage, ids, creditOwned);
-  return { body: shaped satisfies ClarifyResponse, status: 200 };
+
+  const first = await askClarify(deps, request, bounds);
+  if (!first.ok) {
+    await finish('error', undefined, [...first.ids], false, first.refusal?.body.error ?? 'model_failure');
+    return first.refusal ?? { body: MODEL_FAILURE, status: 502 };
+  }
+  const second = first.reading.kind === 'nothing-left' && !bounds.signal?.aborted ? await askClarify(deps, request, bounds) : undefined;
+  const again = second?.ok ? second : undefined;
+
+  const reading = again?.reading.kind === 'answer' ? again.reading : first.reading;
+  const ids = [...first.ids, ...(second?.ids ?? [])];
+  const credited = new Set([first.creditedId, again?.creditedId].filter((id) => id !== undefined));
+  const { work, outcome, failureReason } = clarifyAnswer(reading);
+  await finish(outcome, again ? addUsage(first.usage, again.usage) : first.usage, ids, ids.every((id) => credited.has(id)) || credited, failureReason);
+  return work;
 }

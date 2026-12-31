@@ -30,20 +30,19 @@ import type { ServerConfig } from '../config';
 import type { SlotController } from '../admission/slots';
 import type { ProviderBreaker } from '../admission/provider-breaker';
 import { creditCheckOptions, invalidateCreditCache, type CreditTransport } from '../admission/credit';
-import { budgetExhaustedRefusal, payloadTooLargeRefusal, providerUnavailableRefusal, serverBusyRefusal } from '../admission/refusals';
+import { budgetExhaustedRefusal, nothingLeftRefusal, payloadTooLargeRefusal, providerUnavailableRefusal, serverBusyRefusal, type ServiceRefusal } from '../admission/refusals';
 import { modelFailureOf } from '../model-failure';
 import type { ContentPolicy } from '../policy';
 import { buildRewritePolicyInput } from '../policy/input';
 import { resolveRequestUsage, type ResolveBounds, type UsageAndCostTransport, type ResolveTracker } from '../usage/resolve';
 import { buildRewriteMessages } from '../generation/prompts';
-import { parseJsonBlock } from '../generation/json-block';
-import { admitUnaryRequest, settleFailedUnaryRequest } from './clarify';
+import { readRewriteReply, type RewriteReading } from '../generation/plan-replies';
+import { addUsage, admitUnaryRequest, settleFailedUnaryRequest } from './clarify';
 import type { RequestDeps } from '../request-deps';
 import type { V1Env } from '../request-edge';
 import { consentPractice } from '../consent-practices';
 import { log as serverLog } from '../logger';
 import { carriesStubPipelineMarker } from '../stub-markers';
-import { proposedNameFrom } from '../../../src/host/launcher/proposed-name';
 
 export const NOT_CONFIGURED: ApiError = {
   error: 'rewrite_not_configured',
@@ -87,42 +86,6 @@ function stubRewriteResponse(request: RewriteRequest): RewriteResponse {
   return { rewrittenPrompt: lines.join('\n'), ...(request.app ? {} : { name: STUB_NAME }), plan: [...STUB_PLAN] };
 }
 
-/** A plan row as the model wrote it, or `undefined` unless both fields are non-empty strings. */
-function planRow(raw: unknown): PlanRow | undefined {
-  if (typeof raw !== 'object' || raw === null) return undefined;
-  const { label, text } = raw as Record<string, unknown>;
-  if (typeof label !== 'string' || typeof text !== 'string') return undefined;
-  const row = { label: label.trim(), text: text.trim() };
-  return row.label.length > 0 && row.text.length > 0 ? row : undefined;
-}
-
-/**
- * The model is asked for `{ rewrittenPrompt, name, plan: [{label, text}] }` (design D10), without the
- * `name` for a change. A model that
- * answers with plain prose instead is NOT a failure: its whole reply becomes `rewrittenPrompt` with
- * no plan, and the device renders that single row. Rows are kept only when both fields are
- * non-empty strings; an empty row list is dropped entirely, since "no rows" and "zero rows" mean
- * the same thing to the device and the contract prefers the absent form. The same goes for a name that
- * can't be used (`proposedNameFrom`): no reply is asked for again over its name.
- *
- * What the app won't do comes back as its own field, `leftOut`, and is always the last row: left to the
- * model's `plan`, that row was sometimes forgotten (#125). Alone it is no plan.
- */
-function shapeRewrite(text: string): RewriteResponse {
-  const parsed = parseJsonBlock(text);
-  if (typeof parsed !== 'object' || parsed === null) return { rewrittenPrompt: text.trim() };
-  const v = parsed as Record<string, unknown>;
-  const rewrittenPrompt = typeof v.rewrittenPrompt === 'string' ? v.rewrittenPrompt.trim() : '';
-  if (rewrittenPrompt.length === 0) return { rewrittenPrompt: text.trim() };
-
-  const rows = Array.isArray(v.plan) ? v.plan.map(planRow).filter((row) => row !== undefined) : [];
-  const leftOut = planRow(v.leftOut);
-  if (rows.length > 0 && leftOut !== undefined) rows.push(leftOut);
-
-  const name = proposedNameFrom(v.name);
-  return { rewrittenPrompt, ...(name === undefined ? {} : { name }), ...(rows.length > 0 ? { plan: rows } : {}) };
-}
-
 /** The reply as `request` may have it: a change is asked for no name, and one the model gives anyway
  *  must not reach the device. */
 function responseFor(request: RewriteRequest, shaped: RewriteResponse): RewriteResponse {
@@ -136,28 +99,60 @@ interface AttemptState {
   /** The attempts whose tokens were credited in-stream, so a failed retry can still recover its own
    *  usage without crediting an earlier one twice. */
   readonly creditedGenerationIds: Set<string>;
-  readonly usage: Usage;
-  /** The best reply yet. Absent when every one so far was cut off. */
-  best?: RewriteResponse;
+  usage: Usage;
+  /** The best reply yet (`fitness`). Absent when every one so far was cut off. */
+  best?: RewriteReading;
+}
+
+/** How good an answer a reading makes, for keeping the better of two: a complete plan, one that lacks only its
+ *  left-out row, the rewritten prompt with none of the rows asked for, that nothing is left, nothing at all. */
+function fitness(reading: RewriteReading | undefined): number {
+  if (reading === undefined) return -1;
+  if (reading.kind === 'plan') {
+    if (reading.complete) return 4;
+    return reading.response.plan ? 3 : 2;
+  }
+  return reading.kind === 'nothing-left' ? 1 : 0;
+}
+
+/** What the best reading ends the rewrite as. No reading means every reply was cut off. One that can't be read is
+ *  a failed call, never an answer: its text is not shown to anyone. */
+function endingOf(best: RewriteReading | undefined): RewriteEnding {
+  if (best?.kind === 'plan') return { outcome: 'ok', response: best.response };
+  if (best?.kind === 'nothing-left') return { outcome: 'nothing_left' };
+  return { outcome: 'failed', upstream: false };
 }
 
 type RewriteEnding =
   | { outcome: 'ok'; response: RewriteResponse }
+  | { outcome: 'nothing_left' }
   | { outcome: 'budget_exhausted' }
   | { outcome: 'server_busy' }
   | { outcome: 'failed'; upstream: boolean };
 
 type RewriteOutcome = AttemptState & RewriteEnding;
 
+/** What a rewrite with no plan is answered with, and the reason its ledger row keeps. No refusal is the plain
+ *  `502 model_failure`. */
+function refusalFor(ending: Exclude<RewriteEnding, { outcome: 'ok' }>): { failureReason: FailureReason; refusal?: ServiceRefusal } {
+  switch (ending.outcome) {
+    case 'nothing_left':
+      return { failureReason: 'nothing_left', refusal: nothingLeftRefusal() };
+    case 'budget_exhausted':
+      return { failureReason: 'budget_exhausted', refusal: budgetExhaustedRefusal() };
+    case 'server_busy':
+      return { failureReason: 'server_busy', refusal: serverBusyRefusal() };
+    case 'failed':
+      return ending.upstream ? { failureReason: 'provider_unavailable', refusal: providerUnavailableRefusal() } : { failureReason: 'model_failure' };
+  }
+}
+
 /**
- * Runs the rewrite turn, re-asking once when the reply shapes to no plan. The plan step cannot
- * render without rows, so any reply with no usable `plan` — an empty stream, JSON truncated before
- * `rewrittenPrompt`/`plan` ever appear, or plain prose with no structured rows — costs one extra
- * model call BY DESIGN: that is cheaper than showing the device an empty or malformed plan screen.
- * A second such reply is still returned rather than tried a third time: retrying forever on a
- * model that keeps answering the same way just delays the response for no better outcome. A reply cut
- * off at its token limit (cost-guardrails D3) is re-asked the same once, but its text is never used:
- * with no other reply to return, the turn fails.
+ * Runs the rewrite turn, re-asking once when the reply can't be shown as it is (`RewriteReading`): it is not the
+ * JSON asked for, it has no rows, it names something an app can't do and no left-out row, or it says nothing is
+ * left. One extra model call is cheaper than an empty or misleading plan page. A third is never made: the better
+ * of the two is answered with, and when neither can be read the turn fails, since a reply's raw text is no plan.
+ * A reply cut off at its token limit (cost-guardrails D3) is re-asked the same once, and its text is never used.
  *
  * Each attempt is individually bounded by `timeoutMs` (spec "Unary model calls have a bounded
  * lifetime"). A `402` from the provider on either attempt ends the retry immediately — a repair
@@ -176,13 +171,11 @@ async function rewriteWithRetry(deps: RequestDeps, messages: ModelMessage[], sig
     if (step === 'done') break;
     if (step !== 'again') return ended(step);
   }
-  // No `best` means every reply was cut off: any other reply sets it, and any other failure returned.
-  if (!state.best) return ended({ outcome: 'failed', upstream: false });
-  return ended({ outcome: 'ok', response: state.best });
+  return ended(endingOf(state.best));
 }
 
 type RewriteAttempt =
-  | { ok: true; shaped: RewriteResponse; usage: Usage; generationId?: string; abandonedIds: readonly string[] }
+  | { ok: true; reading: RewriteReading; usage: Usage; generationId?: string; abandonedIds: readonly string[] }
   | { ok: false; refusedAs?: 'budget_exhausted' | 'server_busy'; upstream: boolean; cutOff: boolean; generationId?: string; abandonedIds: readonly string[] };
 
 /**
@@ -196,19 +189,19 @@ async function applyRewriteAttempt(deps: RequestDeps, messages: ModelMessage[], 
   if (result.generationId) state.generationIds.push(result.generationId);
 
   if (!result.ok) {
+    if (result.refusedAs === 'budget_exhausted') invalidateCreditCache();
+    // What the first try settled stands, without what the second was for.
+    if (state.best?.kind === 'nothing-left' || (state.best?.kind === 'plan' && state.best.response.plan)) return 'done';
     if (result.cutOff) return 'again';
     return result.refusedAs ? { outcome: result.refusedAs } : { outcome: 'failed', upstream: result.upstream };
   }
 
   await deps.usageStore.credit(deps.deviceId, result.usage);
   if (result.generationId) state.creditedGenerationIds.add(result.generationId);
-  state.usage.promptTokens += result.usage.promptTokens;
-  state.usage.completionTokens += result.usage.completionTokens;
-  state.usage.totalTokens += result.usage.totalTokens;
-  const { shaped } = result;
-  const hasPrompt = shaped.rewrittenPrompt.length > 0;
-  if (!state.best || hasPrompt) state.best = shaped;
-  return hasPrompt && shaped.plan ? 'done' : 'again';
+  state.usage = addUsage(state.usage, result.usage);
+  const { reading } = result;
+  if (fitness(reading) >= fitness(state.best)) state.best = reading;
+  return reading.kind === 'plan' && reading.complete ? 'done' : 'again';
 }
 
 /** One rewrite model call: streams the reply, shapes it, and reports its own generation id and
@@ -227,7 +220,7 @@ async function runRewriteAttempt({ model, roster, requestLog }: RequestDeps, mes
     for await (const delta of stream.deltas) if (delta.kind === 'text') raw += delta.text;
     const usage = await stream.usage;
     const generationId = await stream.id;
-    return { ok: true, shaped: shapeRewrite(raw), usage, generationId, abandonedIds: (await stream.abandonedIds) ?? [] };
+    return { ok: true, reading: readRewriteReply(raw, requestLog), usage, generationId, abandonedIds: (await stream.abandonedIds) ?? [] };
   } catch (err) {
     const generationId = await stream.id.catch(() => undefined);
     return {
@@ -366,25 +359,11 @@ export function makeRewriteRoute(
           config.unaryModelTimeoutMs,
         );
 
-        if (result.outcome === 'budget_exhausted') {
-          invalidateCreditCache();
-          await finish('error', result.generationIds, result.creditedGenerationIds, result.usage, 'budget_exhausted');
-          const r = budgetExhaustedRefusal();
-          return c.json(r.body, r.status, r.headers);
-        }
-        if (result.outcome === 'server_busy') {
-          await finish('error', result.generationIds, result.creditedGenerationIds, result.usage, 'server_busy');
-          const r = serverBusyRefusal();
-          return c.json(r.body, r.status, r.headers);
-        }
-        if (result.outcome === 'failed' && result.upstream) {
-          await finish('error', result.generationIds, result.creditedGenerationIds, result.usage, 'provider_unavailable');
-          const r = providerUnavailableRefusal();
-          return c.json(r.body, r.status, r.headers);
-        }
-        if (result.outcome === 'failed') {
-          await finish('error', result.generationIds, result.creditedGenerationIds, result.usage, 'model_failure');
-          return c.json(MODEL_FAILURE, 502);
+        if (result.outcome !== 'ok') {
+          const { failureReason, refusal } = refusalFor(result);
+          const outcome = result.outcome === 'nothing_left' ? 'refused' : 'error';
+          await finish(outcome, result.generationIds, result.creditedGenerationIds, result.usage, failureReason);
+          return refusal ? c.json(refusal.body, refusal.status, refusal.headers) : c.json(MODEL_FAILURE, 502);
         }
 
         await finish('ok', result.generationIds, result.creditedGenerationIds, result.usage);

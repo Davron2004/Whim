@@ -1071,14 +1071,15 @@ async function testClassifierCreditExhaustionIsBudgetExhausted(): Promise<void> 
 async function testCutOffRepliesAreNeverAnswers(): Promise<void> {
   section('Clarify and rewrite: a reply cut off at its token limit is not an answer');
   const cutOff = (role: 'clarify' | 'rewrite', text: string): ScriptedTurn => ({ role, deltas: [text], error: new OpenRouterOutputLimitError('cut off') });
-  // Each partial text would pass for a whole answer: valid JSON, and prose the rewrite takes as is.
+  // The partial JSON would pass for a whole answer.
   const questions = '{"questions":[]}';
   const plan = '{"rewrittenPrompt":"A counter","plan":[{"label":"Count","text":"Show the count"}]}';
   const cases: ReadonlyArray<{ name: string; route: 'clarify' | 'rewrite'; turns: ScriptedTurn[]; status: number; calls: number }> = [
     { name: 'clarify, cut off', route: 'clarify', turns: [cutOff('clarify', questions)], status: 502, calls: 1 },
     { name: 'rewrite, cut off twice', route: 'rewrite', turns: [cutOff('rewrite', 'A counter that'), cutOff('rewrite', plan)], status: 502, calls: 2 },
     { name: 'rewrite, cut off then whole', route: 'rewrite', turns: [cutOff('rewrite', 'A counter that'), { role: 'rewrite', deltas: [plan] }], status: 200, calls: 2 },
-    { name: 'rewrite, prose then cut off', route: 'rewrite', turns: [{ role: 'rewrite', deltas: ['A counter'] }, cutOff('rewrite', plan)], status: 200, calls: 2 },
+    { name: 'rewrite, no rows then cut off', route: 'rewrite', turns: [{ role: 'rewrite', deltas: ['{"rewrittenPrompt":"A counter"}'] }, cutOff('rewrite', plan)], status: 200, calls: 2 },
+    { name: 'rewrite, prose then cut off', route: 'rewrite', turns: [{ role: 'rewrite', deltas: ['A counter'] }, cutOff('rewrite', plan)], status: 502, calls: 2 },
   ];
   for (const { name, route, turns, status, calls } of cases) {
     invalidateCreditCache();

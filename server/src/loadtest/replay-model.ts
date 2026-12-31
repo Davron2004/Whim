@@ -12,8 +12,7 @@
  * wait `rewriteTurnMs`. Within a role, WHICH canned reply is returned is read from the turn's own system
  * message, which is stable, distinctive prompt text owned by `generation/prompts/index.ts` and
  * `policy/policy.ts` (not re-exported — matched as substrings; a rewording there is a class-A
- * follow-up here, not a contract break, since a class-B fallback — the raw text reply the shapers
- * accept below — still keeps every turn conforming).
+ * follow-up here, not a contract break).
  *
  * - The plan turn gets a fixed, minimal, always-valid plan (`plan.ts#validatePlan`: no screens
  *   dangle, no unknown capability, no orphaned storage key).
@@ -21,11 +20,9 @@
  * - Every other engineer-role turn (generate, repair) gets one of the top-level `fixtures/*.app.tsx`
  *   that pass `runStaticChecks` with no error diagnostic, rotating forward on every such call so a
  *   run's synthetic-run stage sees different screens and sweeps across the load test.
- * - `/v1/rewrite`, `/v1/clarify` and the post-run summariser all degrade gracefully on a reply that
- *   is not their expected JSON (`routes/rewrite.ts#shapeRewrite` falls back to plain prose;
- *   `routes/clarify.ts`/`summarise.ts#shapeSummary` simply produce nothing) — a load test's driver
- *   never calls `/v1/rewrite` or `/v1/clarify` anyway (design D26: it only posts `/v1/generate`), so
- *   these get the same empty reply.
+ * - Every other turn gets the same empty reply. The post-run summariser produces nothing from it, and
+ *   `/v1/rewrite` and `/v1/clarify` would answer `502`, but a load test's driver never calls them
+ *   (design D26: it only posts `/v1/generate`).
  */
 import fs from 'node:fs';
 import path from 'node:path';

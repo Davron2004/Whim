@@ -33,6 +33,7 @@ export const REFUSAL_HINTS = Object.freeze({
   server_busy_capacity: 'Whim is busy right now. Please try again in a few minutes.',
   server_busy_ceiling: 'Whim has reached today’s limit for making apps. Please try again after midnight UTC.',
   content_policy: 'Whim can’t make that kind of app. Try describing something else.',
+  nothing_left: 'Whim can’t make this as asked, because it needs something an app can’t do. Try describing something else.',
   policy_unavailable: 'We couldn’t check this request right now. Please try again in a moment.',
   budget_exhausted: 'Whim has used up its budget for making apps for now. Try again later.',
   update_required: 'Update Whim to the latest version to keep using its AI features.',
@@ -93,6 +94,13 @@ export function serverBusyCeilingRefusal(now: () => number): ServiceRefusal {
 /** `422` — the content policy refused the request. */
 export function contentPolicyRefusal(): ServiceRefusal {
   return refusal(422, 'content_policy', REFUSAL_HINTS.content_policy);
+}
+
+/** `422` — nothing the request asks for is something an app can do, and no reply came with a usable limit to
+ *  say so with (#125). It shares the code of the other refusal of the words themselves, which every build
+ *  answers by going back to them with the hint; the ledger row tells the two apart (`nothing_left`). */
+export function nothingLeftRefusal(): ServiceRefusal {
+  return refusal(422, 'content_policy', REFUSAL_HINTS.nothing_left);
 }
 
 /** `503` — the content policy check could not be made (fail closed). */

@@ -7,6 +7,7 @@
  * purpose, because the whole claim being tested is "tint and icon come from the ONE extraction that
  * already yields capabilities", which a fake check stage could not falsify.
  */
+import { REFUSAL_HINTS } from '../src/admission/refusals';
 import { check, deepEqual, eq, section } from './harness';
 import { readSseResponse } from './sse-reader';
 import { captureLogs, withMessage } from './log-capture';
@@ -263,10 +264,13 @@ interface ClarifyRead {
   logs: Record<string, unknown>[];
   /** "clarify limit dropped, unusable" lines. */
   droppedLimits: Record<string, unknown>[];
+  /** How many questions each "they need what an app cannot do" line says were dropped. */
+  droppedForNeeds: unknown[];
+  calls: number;
 }
 
-async function clarifyWith(reply: unknown): Promise<ClarifyRead> {
-  const { app } = appWithModel([{ role: 'clarify', deltas: ['```json\n', JSON.stringify(reply), '\n```'], usage: TURN_USAGE }]);
+async function clarifyWith(...replies: unknown[]): Promise<ClarifyRead> {
+  const { app, model } = appWithModel(replies.map((reply) => ({ role: 'clarify' as const, deltas: ['```json\n', JSON.stringify(reply), '\n```'], usage: TURN_USAGE })));
   const capture = captureLogs();
   let res: Response;
   try {
@@ -283,6 +287,8 @@ async function clarifyWith(reply: unknown): Promise<ClarifyRead> {
     requestId: res.headers.get(REQUEST_ID_HEADER),
     logs: withMessage(capture, 'clarify limit kept, questions dropped'),
     droppedLimits: withMessage(capture, 'clarify limit dropped, unusable'),
+    droppedForNeeds: withMessage(capture, 'clarify questions dropped, they need what an app cannot do').map((r) => r.droppedQuestions),
+    calls: model.requests.length,
   };
 }
 
@@ -339,9 +345,40 @@ async function testClarifyLimit(): Promise<void> {
     eq(`${name}: the wire body`, (await clarifyWith({ asks, limit, questions: [question] })).wire, wire);
   }
 
+  // A model writes "none" for null, or names the ask itself: neither is a reason to refuse. A real dependency
+  // counts through every step between it and what can't be had.
+  const totals = { ask: 'read the totals', can: true, feedsOn: 'Scan receipts.' };
+  const scan = { ask: 'scan receipts', can: false, feedsOn: null };
+  const feeding: ReadonlyArray<{ name: string; asks: unknown[]; wire: unknown }> = [
+    ...['none', 'null', 'N/A', '', 'Spin a wheel', 'something it never listed'].map((feedsOn) => ({
+      name: `an ask that feeds on ${JSON.stringify(feedsOn)}`, asks: [{ ...wheel, feedsOn }, ping], wire: { questions: [asked] },
+    })),
+    { name: 'an ask that feeds on one that can be done', asks: [wheel, { ask: 'keep the results', can: true, feedsOn: 'spin a wheel' }, ping], wire: { questions: [asked] } },
+    { name: 'a chart of totals of receipts that cannot be scanned', asks: [scan, totals, { ask: 'chart them', can: true, feedsOn: 'read the totals' }], wire: { questions: [], limit } },
+    { name: 'two asks that feed on each other', asks: [{ ...wheel, feedsOn: 'keep the results' }, { ask: 'keep the results', can: true, feedsOn: 'spin a wheel' }, ping], wire: { questions: [asked] } },
+    { name: 'impossible asks written without letters', asks: [wheel, { ask: '🔔', can: false, feedsOn: null }], wire: { questions: [asked] } },
+  ];
+  for (const { name, asks, wire } of feeding) {
+    eq(`${name}: the wire body`, (await clarifyWith({ asks, limit, questions: [question] })).wire, wire);
+  }
+
+  // Nothing is left, and no usable limit says so: asked once more, then said plainly, never led on to a plan.
+  const noLimit = { asks: [ping, readMine], limit: null, questions: [question] };
+  const longLimit = { ...noLimit, limit: { ...limit, reason: 'x'.repeat(201) } };
+  const recovered = await clarifyWith(noLimit, { ...noLimit, limit });
+  eq('nothing left and no limit: the second reply’s limit is the answer', [recovered.wire, recovered.calls], [{ questions: [], limit }, 2]);
+  const relisted = await clarifyWith(longLimit, { asks: [wheel, ping], limit: null, questions: [question] });
+  eq('nothing left and a limit too long to use: a second reply that finds something goes on to its questions', [relisted.wire, relisted.calls], [{ questions: [asked] }, 2]);
+  await testClarifyNothingLeft([noLimit, longLimit]);
+
   const reminder = { id: 'nudge', question: 'Do you want reminders?', options: ['Yes', 'No'], needs: 'reminders' };
   const filtered = await clarifyWith({ asks: [wheel], limit: null, questions: [reminder, reminder, reminder, { ...question, needs: null }] });
   eq('a question that needs what an app cannot do is dropped before the cap of three, one that needs nothing is kept', filtered.wire, { questions: [asked] });
+  eq('and the drop is logged, by count', filtered.droppedForNeeds, [3]);
+  for (const needs of ['none', 'None.', 'null', 'N/A', 'nothing', '']) {
+    const kept = await clarifyWith({ asks: [wheel], limit: null, questions: [{ ...question, needs }] });
+    eq(`a question that needs ${JSON.stringify(needs)} is kept`, [kept.wire, kept.droppedForNeeds], [{ questions: [asked] }, []]);
+  }
 
   // A limit the model wrote but that is unusable is dropped, and logged by its field lengths after
   // trimming (null when not a string) with the request id, never its text.
@@ -369,6 +406,23 @@ async function testClarifyLimit(): Promise<void> {
 
   const boundary = await clarifyWith({ questions: [], limit: { reason: 'r'.repeat(200), alternative: 'a'.repeat(200) } });
   eq('200 characters after trimming is still a limit', boundary.body?.limit, { reason: 'r'.repeat(200), alternative: 'a'.repeat(200) });
+}
+
+/** Both ways a second clarify reply can fail to help: it says the same, or it never comes. */
+async function testClarifyNothingLeft(replies: readonly unknown[]): Promise<void> {
+  const first = { role: 'clarify' as const, deltas: [JSON.stringify(replies[0])], usage: TURN_USAGE };
+  const seconds = [
+    { name: 'the second reply says the same', turn: { ...first, deltas: [JSON.stringify(replies[1])] }, credited: TURN_USAGE.totalTokens * 2 },
+    { name: 'the second reply is unreadable', turn: { ...first, deltas: ['Sorry!'] }, credited: TURN_USAGE.totalTokens * 2 },
+    { name: 'the second call fails', turn: { ...first, error: new Error('provider failed') }, credited: TURN_USAGE.totalTokens },
+  ];
+  for (const { name, turn, credited } of seconds) {
+    const { app, model, usageStore } = appWithModel([first, turn]);
+    const res = await withinDeadline(name, post(app, '/v1/clarify', { prompt: 'a chat with my friends' }, DEVICE_HEADER));
+    eq(`nothing left, ${name}: the person is told, on every build, where their words are`, [res.status, await res.json(), model.requests.length], [422, { error: 'content_policy', hint: REFUSAL_HINTS.nothing_left }, 2]);
+    eq(`nothing left, ${name}: the ledger row says why`, (await usageStore.deviceRecords(DEVICE_ID)).ledger.map((row) => [row.outcome, row.failureReason]), [['refused', 'nothing_left']]);
+    eq(`nothing left, ${name}: every answered call is credited`, (await usageStore.read(DEVICE_ID)).totalTokens, credited);
+  }
 }
 
 // ── §4 Rewrite: clarifications in, plan rows out (C8) ────────────────────────
@@ -412,11 +466,21 @@ async function testRewriteClarificationsAndPlan(): Promise<void> {
   // What the app won't do is a field of its own, so the plan always ends with it (#125).
   const rows = [{ label: 'Spinning', text: 'Spin to pick a name.' }];
   const leftOut = { label: 'Not included', text: "It can't ping your roommates." };
+  const marked = { ...leftOut, leftOut: true };
+  const can = { ask: 'spin a wheel', can: true };
+  const cannot = { ask: 'ping the roommates', can: false };
   const endings: ReadonlyArray<{ name: string; reply: object; plan: unknown; calls: number }> = [
-    { name: 'a left-out row', reply: { leftOut, plan: rows }, plan: [...rows, leftOut], calls: 1 },
+    { name: 'a left-out row', reply: { leftOut, plan: rows }, plan: [...rows, marked], calls: 1 },
+    { name: 'a left-out row its asks call for', reply: { asks: [can, cannot], leftOut, plan: rows }, plan: [...rows, marked], calls: 1 },
+    { name: 'a left-out row when every ask can be done', reply: { asks: [can], leftOut, plan: rows }, plan: rows, calls: 1 },
+    { name: 'the left-out row also among the rows', reply: { asks: [can, cannot], leftOut, plan: [...rows, leftOut] }, plan: [...rows, marked], calls: 1 },
+    { name: 'its label among the rows with other words', reply: { asks: [can, cannot], leftOut, plan: [{ label: 'not included', text: 'No pings.' }, ...rows] }, plan: [...rows, marked], calls: 1 },
+    { name: 'its words among the rows under another label', reply: { asks: [can, cannot], leftOut, plan: [...rows, { ...leftOut, label: 'Pings' }] }, plan: [...rows, marked], calls: 1 },
+    { name: 'an impossible ask and no left-out row, twice', reply: { asks: [can, cannot], leftOut: null, plan: rows }, plan: rows, calls: 2 },
+    { name: 'an impossible ask and a left-out row that is a string, twice', reply: { asks: [can, cannot], leftOut: leftOut.text, plan: rows }, plan: rows, calls: 2 },
     { name: 'nothing left out', reply: { leftOut: null, plan: rows }, plan: rows, calls: 1 },
     { name: 'a left-out row with no text', reply: { leftOut: { label: 'Not included', text: ' ' }, plan: rows }, plan: rows, calls: 1 },
-    { name: 'a left-out row and no other', reply: { leftOut, plan: [] }, plan: undefined, calls: 2 },
+    { name: 'a left-out row and no other', reply: { leftOut, plan: [] }, plan: [{ label: '', text: 'A dish wheel' }, marked], calls: 2 },
   ];
   for (const { name, reply, plan, calls } of endings) {
     const turn = { role: 'rewrite' as const, deltas: [JSON.stringify({ rewrittenPrompt: 'A dish wheel', ...reply })], usage: TURN_USAGE };
@@ -425,18 +489,62 @@ async function testRewriteClarificationsAndPlan(): Promise<void> {
     eq(`${name}: the plan and the model calls`, [body.plan, model.requests.length], [plan, calls]);
   }
 
-  // A model that answers in plain prose still conforms: no rows, the prose is the rewrite. A
-  // prose reply has no `plan`, so the route re-asks once (§rewrite retry) — two identical turns.
+  // A first reply that leaves out the row is asked for again, and the one that has it wins. When the second try
+  // can't be had, the plan in hand is still shown.
+  {
+    const reply = (over: object) => ({ role: 'rewrite' as const, deltas: [JSON.stringify({ rewrittenPrompt: 'A dish wheel', asks: [can, cannot], plan: rows, ...over })], usage: TURN_USAGE });
+    const forgot = reply({ leftOut: null });
+    const seconds = [
+      { name: 'the second reply has it', turn: reply({ leftOut }), plan: [...rows, marked] },
+      { name: 'the second call fails', turn: { ...forgot, error: new Error('provider failed') }, plan: rows },
+      { name: 'the second reply is unreadable', turn: { ...forgot, deltas: ['Sorry!'] }, plan: rows },
+    ];
+    for (const { name, turn, plan } of seconds) {
+      const { app } = appWithModel([forgot, turn]);
+      const res = await post(app, '/v1/rewrite', { prompt: 'a dish wheel that pings us' }, DEVICE_HEADER);
+      eq(`a forgotten left-out row, ${name}`, [res.status, ((await res.json()) as RewriteResponse).plan], [200, plan]);
+    }
+  }
+  await testRewriteNothingLeft();
+
+  // A reply that is not the JSON asked for is never shown as a plan, whatever it holds.
   {
     const { app } = appWithModel([
       { role: 'rewrite', deltas: ['A water tracker that counts glasses.'], usage: TURN_USAGE },
       { role: 'rewrite', deltas: ['A water tracker that counts glasses.'], usage: TURN_USAGE },
     ]);
     const res = await post(app, '/v1/rewrite', { prompt: 'a water tracker' }, DEVICE_HEADER);
-    const body = RewriteResponse.parse(await res.json());
-    eq('plain prose becomes the rewritten prompt', body.rewrittenPrompt, 'A water tracker that counts glasses.');
-    eq('plain prose yields no plan rows', body.plan, undefined);
+    eq('plain prose twice is a failed call, with none of its text', [res.status, ((await res.json()) as { error?: string }).error], [502, 'model_failure']);
   }
+}
+
+/** The request was only impossible things, and clarify let it through: no plan, and none of the reply's text. */
+async function testRewriteNothingLeft(): Promise<void> {
+  const cannot = { ask: 'chat with my friends', can: false };
+  const leftOut = { label: 'Not included', text: "It can't reach your friends." };
+  const plan = [{ label: 'Chat', text: 'Write to your friends.' }];
+  const turnOf = (reply: object) => ({ role: 'rewrite' as const, deltas: [JSON.stringify(reply)], usage: TURN_USAGE });
+  const emptied: ReadonlyArray<{ name: string; reply: object }> = [
+    { name: 'the rewritten prompt is empty', reply: { asks: [cannot], leftOut, rewrittenPrompt: '', plan: [] } },
+    { name: 'the rewritten prompt is missing, and so is the left-out row', reply: { asks: [cannot], leftOut: null } },
+    { name: 'a plan is written all the same', reply: { asks: [cannot], leftOut, rewrittenPrompt: 'A chat app', plan } },
+    { name: 'the asks are unreadable, and all that is written is the left-out row', reply: { asks: 'none', leftOut, rewrittenPrompt: ' ' } },
+  ];
+  for (const { name, reply } of emptied) {
+    const { app, model, usageStore } = appWithModel([turnOf(reply), turnOf(reply)]);
+    const res = await post(app, '/v1/rewrite', { prompt: 'a chat with my friends' }, DEVICE_HEADER);
+    eq(`nothing left, ${name}: asked twice, then said plainly`, [res.status, await res.json(), model.requests.length], [422, { error: 'content_policy', hint: REFUSAL_HINTS.nothing_left }, 2]);
+    eq(`nothing left, ${name}: the ledger row says why`, (await usageStore.deviceRecords(DEVICE_ID)).ledger.map((row) => [row.outcome, row.failureReason]), [['refused', 'nothing_left']]);
+  }
+
+  const { app } = appWithModel([turnOf(emptied[0]!.reply), turnOf({ asks: [{ ...cannot, can: true }], leftOut: null, rewrittenPrompt: 'A chat log', plan })]);
+  const found = await post(app, '/v1/rewrite', { prompt: 'a chat with my friends' }, DEVICE_HEADER);
+  eq('a second reply that finds something to make is the answer', ((await found.json()) as RewriteResponse).plan, plan);
+
+  // Something can be made, but the model wrote no prompt: a failed call, not a request that can't be made.
+  const unwritten = turnOf({ asks: [{ ask: 'a chat log', can: true }, cannot], leftOut, rewrittenPrompt: '' });
+  const failed = await post(appWithModel([unwritten, unwritten]).app, '/v1/rewrite', { prompt: 'a chat log' }, DEVICE_HEADER);
+  eq('an empty prompt for something that can be made is a failed call', [failed.status, ((await failed.json()) as { error?: string }).error], [502, 'model_failure']);
 }
 
 /** proposed-app-name: the name the plan proposes for a new app, and only for one. */
@@ -534,33 +642,33 @@ async function testRewriteRetry(): Promise<void> {
     eq('usage is credited for both calls', usage.totalTokens, TURN_USAGE.totalTokens * 2);
   }
 
-  // Two bad (plan-less) replies in a row: the route returns the LAST shaped reply rather than
-  // trying a third time — a third call would throw ScriptedModelClientExhaustedError, proving it
-  // never happens.
-  {
+  // Two replies in a row that are not the JSON asked for: a failed call, with none of their text, rather than a
+  // third try — a third call would throw ScriptedModelClientExhaustedError, proving it never happens. The last
+  // is a whole reply in every way but one missing brace.
+  for (const second of ['I still cannot help with that.', JSON.stringify(goodPlanned).slice(0, -1)]) {
     const { app, model } = appWithModel([
       { role: 'rewrite', deltas: ['I cannot help with that.'], usage: TURN_USAGE },
-      { role: 'rewrite', deltas: ['I still cannot help with that.'], usage: TURN_USAGE },
+      { role: 'rewrite', deltas: [second], usage: TURN_USAGE },
     ]);
     const res = await post(app, '/v1/rewrite', { prompt: 'a pomodoro timer' }, DEVICE_HEADER);
-    eq('two bad replies → still 200', res.status, 200);
-    const body = RewriteResponse.parse(await res.json());
-    eq('the LAST shaped reply is returned', body.rewrittenPrompt, 'I still cannot help with that.');
+    const text = await res.text();
+    eq('two unreadable replies → 502', res.status, 502);
+    check('the answer carries none of their text', !text.includes('cannot help') && !text.includes('rewrittenPrompt'), text);
     eq('exactly two model calls were made, no third', model.requests.length, 2);
   }
 
-  // Good prose first, then an empty stream on the retry: the retry is worse (empty), so the
+  // A prompt with no rows first, then an empty stream on the retry: the retry is worse, so the
   // BEST attempt (the first) wins rather than the last — regression guard for the "kept only the
   // last attempt" bug where a decent first reply was clobbered by a bad second one.
   {
     const { app, model } = appWithModel([
-      { role: 'rewrite', deltas: ['A pomodoro timer that tracks focus sessions.'], usage: TURN_USAGE },
+      { role: 'rewrite', deltas: [JSON.stringify({ rewrittenPrompt: goodPlanned.rewrittenPrompt })], usage: TURN_USAGE },
       { role: 'rewrite', deltas: [], usage: TURN_USAGE },
     ]);
     const res = await post(app, '/v1/rewrite', { prompt: 'a pomodoro timer' }, DEVICE_HEADER);
-    eq('good-prose-then-empty → 200', res.status, 200);
+    eq('prompt-without-rows-then-empty → 200', res.status, 200);
     const body = RewriteResponse.parse(await res.json());
-    eq('the first (best) reply is kept', body.rewrittenPrompt, 'A pomodoro timer that tracks focus sessions.');
+    eq('the first (best) reply is kept', body, { rewrittenPrompt: goodPlanned.rewrittenPrompt });
     eq('exactly two model calls were made', model.requests.length, 2);
   }
 

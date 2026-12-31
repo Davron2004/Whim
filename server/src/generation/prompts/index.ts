@@ -281,13 +281,18 @@ export const MINI_APP_LIMITS: readonly MiniAppLimit[] = [
  *  user reads back (a limit reason, a plan row) says "app", never "mini-app". */
 const MINI_APP_LIMITS_TEXT = `An app made here runs on this one phone only. It cannot ${MINI_APP_LIMITS.map((limit) => limit.words).join('; ')}.`;
 
+/** The most asks a reply lists. Without it the list grows with the request, and about 70 listed features ran
+ *  clarify past its output limit, which lost the answer. */
+export const ASKS_MAX = 12;
+
 /** The first step of a clarify and of a rewrite reply, stated after `MINI_APP_LIMITS_TEXT`: the request taken
  *  apart, each part marked as possible or not, before anything is decided or described (#125). */
 const ASKS_RULE = [
   'Fill the fields in order. "asks" lists each separate thing the request asks for, in a few words. What the app is for is',
   'an ask of its own, and never add one the user did not make: "a packing list that emails my friends" asks for a packing',
   'list and for emailing friends; "tell me when my train is late" is one ask. "can" is false when the ask needs any of',
-  'that.',
+  `that. "asks" never has more than ${ASKS_MAX} entries: a request for more than that gets one entry for all its small features`,
+  'together ("search, tags, sorting and the other small features") and an entry for each thing that cannot be done.',
 ].join(' ');
 
 /** What the rewrite turn is asked for beside the prompt and the plan of a NEW app: the name its tile has
@@ -314,7 +319,8 @@ const rewriteSystem = (newApp: boolean): string => [
   'app as if it were being built from nothing.',
   MINI_APP_LIMITS_TEXT,
   ASKS_RULE,
-  '"My calendar" or "my photos" means the one on the phone, which the app cannot reach.',
+  '"My calendar" or "my photos" means the one on the phone, which the app cannot reach, and "remind me" means while the',
+  'app is closed, which it cannot do.',
   '"leftOut" is null when every ask can be done. Otherwise it is the plan row that tells the user what the app will not',
   'do: "label" is two or three words in the language of the request meaning "Not included", and "text" names each ask that',
   'cannot be done as the user did, for the packing list "It can\'t email your friends."',
@@ -352,9 +358,9 @@ export const CLARIFY_OPTION_MAX_CHARS = 40;
 
 /** The model takes the request apart first (`ASKS_RULE`), and always writes both a `"limit"` for the parts
  *  that cannot be done and questions about the parts that can. Which of the two the person gets is decided
- *  in code (`routes/clarify.ts#somethingCanBeDone`): the model lists the asks reliably, but left to decide
+ *  in code (`../plan-replies.ts`): the model lists the asks reliably, but left to decide
  *  it refused almost every request with an impossible extra (#125). `"needs"` is the same idea for one
- *  question: the route drops a question that names something an app cannot do. */
+ *  question: the server drops a question that names something an app cannot do. */
 const CLARIFY_SYSTEM = [
   'A user asked for a tiny app. Reply with ONLY a JSON object (optionally inside a ```json fenced',
   'block) shaped exactly like:',

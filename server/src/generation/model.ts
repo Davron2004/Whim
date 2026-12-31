@@ -55,12 +55,13 @@ export interface CallLimits {
   readonly acceptsCutOff: boolean;
 }
 
-/** A rewrite states the request twice, as the rewritten prompt and as plan rows. The most tokens per
- *  byte measured in any language was 0.75, for Amharic (Russian 0.16, English 0.24, Khmer 0.46;
- *  DeepSeek-V3's published tokenizer, 2026-12-28), so a `WHIM_MAX_PROMPT_BYTES` prompt gets 26,576.
+/** A rewrite may state the request three times: taken apart into asks (the prompt caps them, `ASKS_MAX`, but the
+ *  model still listed all 71 parts of a long request), as the rewritten prompt and as plan rows. The most tokens
+ *  per byte measured in any language was 0.75, for Amharic (Russian 0.16, English 0.24, Khmer 0.46;
+ *  DeepSeek-V3's published tokenizer, 2026-12-28), so a `WHIM_MAX_PROMPT_BYTES` prompt gets 38,864.
  *  Sized per request because OpenRouter holds the whole `max_tokens` against the in-flight budget.
  *  The ceiling is for answers sent beside the prompt, which only the body cap bounds. */
-const rewriteMaxTokens = (inputBytes: number): number => Math.min(32_000, 2000 + Math.ceil(2 * 0.75 * inputBytes));
+const rewriteMaxTokens = (inputBytes: number): number => Math.min(40_000, 2000 + Math.ceil(3 * 0.75 * inputBytes));
 
 /** Every kind of call's limits. An exhaustive record, so a new `ModelCallLabel` can't be added
  *  without deciding them. The longest code answer measured by 2026-12-28 was 43.8k tokens; `repair`
