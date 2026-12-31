@@ -28,7 +28,8 @@ check() {
 
 # 2. Heavy / browser / bundler checks. gate.sh already ran the build, so src/runtime/generated/*
 #    is present and current for the invariant runners.
-check "dead code (knip)"  npx knip
+# knip and openspec are devDependencies: like CI, run the lockfile's versions, never npx or a global.
+check "dead code (knip)"  node_modules/.bin/knip
 check "metro-guard"       npm run -s guard:metro
 check "invariants"        npm run -s invariants
 check "bridge-invariants" npm run -s bridge:invariants
@@ -46,9 +47,7 @@ check "frame-policy"      npm run -s runtime:frame-policy-verify
 check "egress"            npm run -s runtime:egress-verify
 check "sdk-motion"        npm run -s sdk:motion-verify
 check "codex-sync"        node scripts/sync-codex.mjs --check
-# openspec is a required GLOBAL CLI (Homebrew) — NOT an npm package. Fail clearly if absent.
-command -v openspec >/dev/null 2>&1 || { echo "GATE: 'openspec' CLI not found on PATH — install it (e.g. brew install openspec)"; exit 2; }
-check "openspec"          npx openspec validate --all --strict
+check "openspec"          node_modules/.bin/openspec validate --all --strict
 
 if [[ ${#FAILED[@]} -gt 0 ]]; then
   printf '\nFULL GATE FAILED: %s\n' "${FAILED[*]}"
