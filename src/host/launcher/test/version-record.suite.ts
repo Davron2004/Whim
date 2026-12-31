@@ -435,7 +435,7 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
     }
   });
 
-  await h.test('version record: a change from an older version that reuses a never-opened version’s collection id is refused unless both versions can open, in either order', async () => {
+  await h.test('version record: a change made after going back that reuses a never-opened version’s collection id is refused unless both versions can open, in either order', async () => {
     type Field = { id: string; type: 'text' | 'int'; default?: string | number };
     const notes = (fields: Record<string, Field>): SchemaArtifact => {
       const schema = APP_RECORDS[WATER].schemaArtifact!;
@@ -447,20 +447,26 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
       if (!source.includes(at)) throw new Error('the water counter fixture no longer declares its collections as expected');
       return source.replace(at, `${at} Notes: ${JSON.stringify(notes(fields).collections.Notes)},`);
     };
-    /** Lands `fields` as the change made after going back from v2 (never opened), then opens both. */
+    /** Lands `fields` as the change asked for after going back from v2 (never opened), then opens both.
+     *  The change goes onto the newest version, as "Change the newest version" takes it: the app is
+     *  put back on v2, not launched, and the change follows it. One made from v1 itself lands on a
+     *  copy, with a store of its own that v2 never opens. */
     const openBoth = async (fields: Record<string, Field>, first: 'change' | 'skipped'): Promise<{ checked: string[]; opened: string }> => {
       const state = newDeviceState();
       try {
         const { access, index } = accessOver(state);
         const [v1, v2] = await waterCounterChanged(state, access, index, [waterWithNotesDelivery()]);
         await access.rollback(index.get(WATER)!, v1);
-        const request = await buildGenerateRequest(access, readApplied(state), index.get(WATER)!, 'add a mood');
-        const changed = await deliverResult({ access, appId: 'unused', editing: index.get(WATER)!, text: 'add a mood', wire: waterWith(notes(fields)) });
         await access.rollback(index.get(WATER)!, v2);
-        const order = first === 'change' ? [changed, index.get(WATER)!] : [index.get(WATER)!, changed];
+        const change = await changeFrom(access, index.get(WATER)!);
+        const request = await buildGenerateRequest(access, readApplied(state), change, 'add a mood');
+        const changed = await deliverResult({ access, appId: 'unused', change, text: 'add a mood', wire: waterWith(notes(fields)) });
+        h.eq(changed.id, WATER, 'setup: the change is the app’s own next version');
+        const v3 = (await access.activeId(changed))!;
         let opened = 'both open';
-        for (const entry of order) {
-          const refused = await within(state, access, entry, async () => null).catch((e: unknown) => e as Error);
+        for (const version of first === 'change' ? [v3, v2] : [v2, v3]) {
+          await access.rollback(index.get(WATER)!, version);
+          const refused = await within(state, access, index.get(WATER)!, async () => null).catch((e: unknown) => e as Error);
           if (refused) opened = refused.message;
         }
         return { checked: serverCheck(request, candidate(fields)), opened };
