@@ -100,7 +100,8 @@ DateInput         { value: number | null; onChange: (ms: number | null) => void;
 
 - `Button`: `primary` fills with the tint, so use at most one per screen; `secondary` is a neutral
   fill, `ghost` tint text only, `danger` a soft red button for deleting. Buttons in a `Row`
-  or `Grid` each take a whole line at large text sizes, so pairs stack by themselves.
+  or a two-column `Grid` each take a whole line at large text sizes, so pairs stack by themselves;
+  a `Grid` of three or more columns keeps them, so build a keypad as one `Grid`.
 - `NumberInput` turns an empty or unreadable entry into `0`. `Stepper` changes a value by `step`
   with minus and plus (holding one repeats); `Slider` shows its value beside the label.
 - `SegmentedControl` (2 to 4 short options) and `Picker` (longer lists) use each option string as

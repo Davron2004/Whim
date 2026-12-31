@@ -13,7 +13,7 @@ import { Glyph } from './icon';
 import { emitUiEvent } from './events';
 import { CONTROL_RESET, TAP_RESET, usePressed } from './press';
 import { chromeInsetContext } from './chrome-inset';
-import { inSheetContext, raisedShadow, stacks, tintSoft, touchTarget, typeStyle, useGroupSurface } from './kit';
+import { gridStacksButtonsContext, inSheetContext, raisedShadow, stacks, tintSoft, touchTarget, typeStyle, useGroupSurface } from './kit';
 import { LAYOUT, RADII, STATUS, type StatusName } from '../design/tokens';
 import {
   canAnimate,
@@ -119,7 +119,7 @@ export function Grid({ columns = 2, gap = 'md', children }: GridProps) {
         gap: space(gap),
       },
     },
-    children,
+    React.createElement(gridStacksButtonsContext().Provider, { value: columns < 3 }, children),
   );
 }
 

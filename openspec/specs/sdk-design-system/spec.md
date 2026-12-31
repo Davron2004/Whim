@@ -168,12 +168,17 @@ Every icon in the shell and the SDK SHALL come from one vendored Lucide subset (
 
 ### Requirement: SDK components follow the system's defaults
 
-SDK components SHALL take their sizes, radii, colours and states from `system.md` §7.2: capsule buttons 52 high; `Text` `color` limited to `text`, `text-muted`, `primary`, `positive`, `danger`, `warning`, each resolving to its readable text form; `Row` defaulting to `align="center"` and `justify="start"`; `Card` and `List` on `sheet-group` inside a `Modal`; status `Badge` tones carrying their icon; disabled shown as `fill` with `text-3`, never by opacity. Every control SHALL reach a 44 px (iOS) or 48 px (Android) target with real padding. Type tokens SHALL multiply by `fontScale`; from 1.35, a `Button` SHALL take a whole line of its `Row` or `Grid`, so paired buttons stack, and a `SegmentedControl` SHALL lay its options out one per line, its thumb moving vertically.
+SDK components SHALL take their sizes, radii, colours and states from `system.md` §7.2: capsule buttons 52 high; `Text` `color` limited to `text`, `text-muted`, `primary`, `positive`, `danger`, `warning`, each resolving to its readable text form; `Row` defaulting to `align="center"` and `justify="start"`; `Card` and `List` on `sheet-group` inside a `Modal`; status `Badge` tones carrying their icon; disabled shown as `fill` with `text-3`, never by opacity. Every control SHALL reach a 44 px (iOS) or 48 px (Android) target with real padding. Type tokens SHALL multiply by `fontScale`; from 1.35, a `Button` SHALL take a whole line of its `Row` or two-column `Grid`, so paired buttons stack, while a `Grid` of three or more columns SHALL keep them at every text size, and a `SegmentedControl` SHALL lay its options out one per line, its thumb moving vertically.
 
 #### Scenario: Buttons in a Grid stack at large text
 
 - **WHEN** two `Button`s render in a `Grid` with `columns={2}` and `fontScale: 1.35`
 - **THEN** they SHALL sit one above the other, each as wide as the grid, and a `Grid` without buttons SHALL keep its columns
+
+#### Scenario: A keypad keeps its columns
+
+- **WHEN** 16 `Button`s render in a `Grid` with `columns={4}` and `fontScale: 2` on a 360 px wide phone
+- **THEN** they SHALL sit in four rows of four, each at least 48 px wide and high with its label inside it
 
 #### Scenario: Long segment labels at large text
 

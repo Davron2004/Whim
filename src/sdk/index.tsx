@@ -37,7 +37,7 @@ import {
 } from './tokens';
 import { emitUiEvent } from './events';
 import { CONTROL_RESET } from './press';
-import { stacks, typeStyle } from './kit';
+import { gridStacksButtonsContext, stacks, typeStyle } from './kit';
 import { TextField } from './controls';
 import { chromeInsetContext } from './chrome-inset';
 import { navDepthContext, nav, screenLayerContext, layerStyle, playLayer, IDLE_LAYER, type LayerRole } from './navigation';
@@ -590,6 +590,7 @@ function buttonColors(variant: ButtonProps['variant'], disabled: boolean): { bac
 export function Button({ label, icon, variant = 'primary', disabled = false, onPress }: ButtonProps) {
   // Press feedback (M1); a disabled button has no pointer handlers.
   const { ref, ...press } = usePressMotion('button');
+  const gridLine = React.useContext(gridStacksButtonsContext()) ? { gridColumn: '1 / -1' } : {};
   return React.createElement(
     'button',
     {
@@ -620,9 +621,9 @@ export function Button({ label, icon, variant = 'primary', disabled = false, onP
         ...typeStyle('headline'),
         textAlign: 'center',
         cursor: disabled ? 'default' : 'pointer',
-        // From 135%, a button takes a line of its own in a Row or a Grid, so paired buttons stack
-        // (system.md §6).
-        ...(stacks() ? { flex: '1 1 100%', gridColumn: '1 / -1' } : {}),
+        // From 135%, a button takes a line of its own in a Row or a two-column Grid, so paired buttons
+        // stack (system.md §6).
+        ...(stacks() ? { flex: '1 1 100%', ...gridLine } : {}),
         ...CONTROL_RESET,
         ...buttonColors(variant, disabled),
       },

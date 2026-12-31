@@ -15,7 +15,7 @@
 // that the off Switch track and the empty Slider track hold 3:1 against `surface` (WCAG 1.4.11) in
 // both schemes on both platforms, and that a segmented control keeps every label inside its segment
 // up to 200% text on a 360-wide phone, one option per line from 135% (issues #200, #208), and that paired buttons
-// stack from there in a Row and in a Grid (issue #250), that a bar
+// stack from there in a Row and in a two-column Grid (issue #250) while a keypad keeps its columns, that a bar
 // chart's labels are never cut (issue #251), and that the last row of anything an app renders scrolls
 // clear of the orb (issue #327). Not part of `invariants/` (owner-authored); the invariant it
 // motivates is drafted in openspec/changes/design-system-v1/invariant-proposal.md.
@@ -161,6 +161,30 @@ export default defineApp({ name: 'Log', initial: 'Home', screens: { Home }, capa
 const SHORT_SCREEN = await bundleSource(`import { defineApp, Screen, Text } from 'vc-sdk';
 function Home() { return <Screen title="Log"><Text>Books</Text></Screen>; }
 export default defineApp({ name: 'Log', initial: 'Home', screens: { Home }, capabilities: [] });
+`);
+/** A calculator's 4 × 4 keypad, and a 3-column one whose keys come from a component of the app's own
+ *  with a pair of buttons under it, in a two-column Grid of the same screen. */
+const KEYS = ['7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '−', 'AC', '0', '=', '+'];
+const DICE = ['d4', 'd6', 'd8', 'd10', 'd12', 'd20'];
+const KEYPAD = await bundleSource(`import { defineApp, Screen, Stack, Grid, Card, Text, Button } from 'vc-sdk';
+const KEYS = ${JSON.stringify(KEYS)};
+const OPERATORS = ['÷', '×', '−', '+'];
+function Dice() { return <>{${JSON.stringify(DICE)}.map((d) => <Button key={d} label={d} variant="secondary" />)}</>; }
+function Home() {
+  return (
+    <Screen title="Calculator">
+      <Stack>
+        <Card><Text size="display" align="end">1,204</Text></Card>
+        <Grid columns={4} gap="sm">
+          {KEYS.map((k) => <Button key={k} label={k} variant={k === '=' ? 'primary' : OPERATORS.includes(k) ? 'ghost' : 'secondary'} />)}
+        </Grid>
+        <Grid columns={3} gap="sm"><Dice /></Grid>
+        <Grid columns={3}><Grid columns={2}><Button label="Save" /><Button label="Clear" /></Grid></Grid>
+      </Stack>
+    </Screen>
+  );
+}
+export default defineApp({ name: 'Calculator', initial: 'Home', screens: { Home }, capabilities: [] });
 `);
 const TIP_SPLITTER = await bundleSource(await readFile(join(ROOT, 'fixtures/tip-splitter.app.tsx'), 'utf8'));
 
@@ -622,6 +646,33 @@ async function clearsTheOrb(browser, fontScale) {
   await page.close();
 }
 
+/** Buttons in a Grid of three or more columns are a keypad: they keep its columns at every text size,
+ *  each a full target with its label inside it. */
+async function keypadAtScale(browser, fontScale) {
+  const tag = `android/light/${Math.round(fontScale * 100)}% keypad:`;
+  const theme = { platform: 'android', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale, increaseContrast: false };
+  const { page, realm, errors } = await openRealm(browser, theme, { app: KEYPAD, ready: 'Calculator', viewport: { width: 360, height: 1200 } });
+  const keys = await realm.evaluate(() => Object.fromEntries([...document.querySelectorAll('button')].map((button) => {
+    const box = button.getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(button);
+    const label = text.getBoundingClientRect();
+    const inside = label.left >= box.left && label.right <= box.right && label.top >= box.top && label.bottom <= box.bottom;
+    return [button.textContent.trim(), { left: Math.round(box.left), top: Math.round(box.top), bottom: Math.round(box.bottom), inside, target: box.width >= 48 && box.height >= 48 }];
+  })));
+  for (const [labels, columns] of [[KEYS, 4], [DICE, 3]]) {
+    const boxes = labels.map((label) => keys[label]);
+    const inPlace = boxes.every((box, i) => box.top === boxes[i - (i % columns)].top && box.left === boxes[i % columns].left && (i < columns || box.top >= boxes[i - columns].bottom));
+    check(`${tag} ${labels.length} buttons keep their ${columns} columns`, inPlace && new Set(boxes.map((box) => box.left)).size === columns, JSON.stringify(boxes));
+    check(`${tag} each of the ${labels.length} is a full target with its label inside`, boxes.every((box) => box.inside && box.target), JSON.stringify(labels.filter((label) => !keys[label].inside || !keys[label].target)));
+  }
+  const stacked = keys.Clear.top >= keys.Save.bottom;
+  check(`${tag} a pair in a two-column Grid inside one of three ${fontScale >= 1.35 ? 'stacks' : 'sits side by side'}`, stacked === fontScale >= 1.35, JSON.stringify({ save: keys.Save, clear: keys.Clear }));
+  check(`${tag} no page error`, errors.length === 0, errors.join('; '));
+  if (process.env.WHIM_SDK_SHOTS) await page.screenshot({ path: join(process.env.WHIM_SDK_SHOTS, `keypad-${Math.round(fontScale * 100)}.png`) });
+  await page.close();
+}
+
 /** One theme: every moment, and the facts about this realm. */
 async function runTheme(browser, theme) {
   const tag = `${theme.platform}/${theme.scheme}/${theme.reduceMotion ? 'reduced' : 'full'}`;
@@ -674,6 +725,7 @@ try {
   for (const fontScale of [1, 1.35, 2]) await segmentsAtScale(browser, fontScale, TIPS);
   for (const fontScale of [1, 1.35, 2]) await segmentsAtScale(browser, fontScale, PARTS);
   for (const fontScale of [1.3, 1.35, 2]) await buttonPairsAtScale(browser, fontScale);
+  for (const fontScale of [1, 1.35, 2]) await keypadAtScale(browser, fontScale);
   for (const fontScale of [1, 2]) await clearsTheOrb(browser, fontScale);
   const all = (name) => CHART_LABELS[name].map((_, i) => i);
   const narrow = { short: all('short'), phrases: all('phrases'), words: [0, 2, 4] };
