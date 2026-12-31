@@ -375,12 +375,16 @@ While a run streams the Making page SHALL show the 128 pt ember (working, stuck 
 
 ### Requirement: Leaving the making sheet keeps the run and the draft
 
-Closing the sheet (close button, back, drag or scrim) SHALL never cancel a run: on Making it SHALL collapse into the run's tile, which keeps its ember and reopens the page. Closing on Describe or Plan SHALL abort any in-flight clarify or rewrite request and keep the draft: the composer SHALL read "Continue "<start of the text>"" and reopening SHALL restore the text, the answers and any plan edits. Once the app being changed has gone to another version, its draft SHALL be the words alone: the plan was written for the other one.
+Closing the sheet (close button, back, drag or scrim) SHALL never cancel a run: on Making it SHALL collapse into the run's tile, which keeps its ember and reopens the page. Closing on Describe or Plan SHALL abort any in-flight clarify or rewrite request and keep the draft: the composer SHALL read "Continue "<start of the text>"" and reopening SHALL restore the text, the answers and any plan edits. Closed over a running app, the sheet SHALL give the app back, with words that were not sent yet in its Whim sheet. Once the app being changed has gone to another version, its draft SHALL be the words alone: the plan was written for the other one.
 
 #### Scenario: A closed plan comes back
 
 - **WHEN** the user answers two questions, closes the sheet and taps the composer again
 - **THEN** the Plan page returns with the same text and answers, and the abandoned rewrite was aborted
+
+#### Scenario: Closed over the running app
+- **WHEN** the person closes the older-version page of a change asked for inside an app
+- **THEN** the app shows as it was, and its Whim sheet opens with the same words in the field
 
 #### Scenario: The app went back since the plan was left
 - **WHEN** the person closes the sheet on a change's plan, uses an older version in History and chooses Change it
@@ -462,7 +466,7 @@ On a `result` terminal event the generated app SHALL be delivered as a new launc
 - **THEN** the next launch shows no copy and keeps none of its data, and the attempt reads stopped, with Try again making the same change on the same copy
 
 ### Requirement: A change asked for on an older version says so before anything is sent
-When the person asks for a change while the app is on a version that is not its newest, the making sheet SHALL show a page before any request about the change is sent: "You're on an older version", the words quoted, which version of how many the app is on, and two choices as rows that act at once. "Change the newest version" SHALL put the app on its newest version, reopening it there when it is running, and continue with a plan for that version. "Change a copy of this one" SHALL continue with a plan for a new app made from the version the app is on. When the app has saved data the copy SHALL ask "Copy the data, or start fresh?" once, as the next page of the same sheet, never as a sheet over it. The words SHALL be kept whichever is chosen, one step back and when the sheet is closed. The page SHALL come first from every place a change starts: the tile menu, History, the Whim sheet, "Ask Whim to fix it", and Try again on a change that failed. On the newest version nothing SHALL be asked.
+When the person asks for a change while the app is on a version that is not its newest, the making sheet SHALL show a page before any request about the change is sent: "You're on an older version", the words quoted, which version of how many the app is on, and two choices as rows that act at once. "Change the newest version" SHALL put the app on its newest version, reopening it there when it is running, and continue with a plan for that version. "Change a copy of this one" SHALL continue with a plan for a new app made from the version the app is on. When the app has saved data the copy SHALL ask "Copy the data, or start fresh?" once, as the next page of the same sheet, never as a sheet over it. The words SHALL be kept whichever is chosen, one step back and when the sheet is closed. The page SHALL come first from every place a change starts: the tile menu, History, the Whim sheet, "Ask Whim to fix it", and Try again on a change that failed. On the newest version nothing SHALL be asked. Where permission is due as well, the first-run sheet SHALL come first (`ai-data-consent`) and this page after it, so nothing about the change is sent before both are answered.
 
 While a change is made on a copy, the copy SHALL be a tile of its own named as the app, the app's own tile SHALL read as ever, and the plan and Making pages SHALL say "Changing a copy of <name>". When it lands with the sheet closed, on Home or over the app it was asked for on, a toast "Your copy of <name> is ready" SHALL offer Open. A copy that cannot be made SHALL say why on the Failure page, without advising to reword.
 
@@ -485,6 +489,10 @@ While a change is made on a copy, the copy SHALL be a tile of its own named as t
 #### Scenario: Try again after going back
 - **WHEN** a change failed, the person has gone back to an older version since, and taps Try again
 - **THEN** the page asks where the change should go, over its words
+
+#### Scenario: Permission is due too
+- **WHEN** a change is sent from a running app that is on an older version, and the terms or consent are due
+- **THEN** the first-run sheet asks over the app, agreeing opens the older-version page over the same app, and the first request leaves only after its answer
 
 #### Scenario: Nothing to ask
 - **WHEN** a running app still shows an older version because a change landed and was not reloaded, and the person asks for another change
