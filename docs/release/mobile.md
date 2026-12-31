@@ -305,6 +305,11 @@ fastlane ios privacy       # App Privacy upload — needs an interactive Apple I
 fastlane android metadata  # supply: no binary
 ```
 
+`fastlane android metadata` needs a Play service account that may edit the store listing. Ours holds release
+permissions only, so Play refuses the edit at its last step (`The caller does not have permission`, 2026-12-31).
+Either grant it "Manage store presence" for the app, or change the listing in Play Console → Grow users → Store
+presence → Store listings, then send it from Publishing overview. Pictures from a refused run stay in the asset library.
+
 `fastlane ios metadata`'s summary table prints `review-contact.json`'s reviewer name, phone number
 and email address to the terminal (deliver masks only `demo_password`; there's no option to hide
 the rest — checked `deliver/lib/deliver/runner.rb` on the installed 2.237.0). Run it somewhere

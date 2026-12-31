@@ -274,10 +274,16 @@ platform :android do
   desc "Push Play listing metadata (no binary)"
   lane :metadata do
     config = native_config
+    json_key = File.join(CONFIG_HOME, "play-publisher.json")
     supply(
       package_name: config["WHIM_APP_ID"],
-      json_key: File.join(CONFIG_HOME, "play-publisher.json"),
+      json_key: json_key,
       metadata_path: root("release/store/play"),
+      # supply looks up one release even when it sends only texts and pictures; without its track and
+      # version code it stops. Release notes go with a build, so the release itself is left alone.
+      track: "alpha",
+      version_code: android_store_latest_build_number(config["WHIM_APP_ID"], json_key),
+      skip_upload_changelogs: true,
       skip_upload_aab: true,
       skip_upload_apk: true
     )
