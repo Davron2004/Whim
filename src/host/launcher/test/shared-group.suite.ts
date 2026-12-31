@@ -257,6 +257,31 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
     }
   });
 
+  await h.test('index authority: a rebuild takes only the build from its caller, every other field from the index', async () => {
+    const state = newDeviceState();
+    try {
+      const rig = accessOver(state);
+      const { b } = await group(state, rig.access);
+      await installApp(rig.access, 'x', NOTES);
+      const held = rig.index.get(b.id)!;
+      const wrong: Required<InstalledApp> = {
+        id: b.id, name: 'Another name', example: true, createdAt: 1, record: { ...b.record, name: 'Another name' },
+        storeId: 'x', lineageId: 'main', forkedFrom: { id: 'x', name: 'x' }, storageGroupId: 'x',
+        tint: held.tint === 'violet' ? 'ocean' : 'violet', icon: 'music', tileOverride: { tint: 'violet', icon: 'music' },
+      };
+      const record = { ...b.record, manifest: { capabilities: ['storage', 'cues'] } };
+      const written = await rig.access.update(wrong, { record, bundleSource: 'B2', prompt: 'a change' });
+
+      h.eq(written, { ...held, record }, 'the record written is the one the index held, with the new build\'s record');
+      h.eq(rig.index.get(b.id), { ...held, record }, 'and that is what the index holds');
+      h.eq(await rig.access.activeBundle(held), 'B2', 'the version landed on the app\'s own line');
+      h.eq((await state.store.lineages('x')).length, 1, 'and the repo the caller named gained nothing');
+      h.eq((await rig.access.history(rig.index.get('x')!)).length, 1, 'neither a line nor a version');
+    } finally {
+      disposeDeviceState(state);
+    }
+  });
+
   await h.test('index authority: going back, a tile change and delete-then-Undo leave a sharer\'s group and data alone', async () => {
     const state = newDeviceState();
     try {

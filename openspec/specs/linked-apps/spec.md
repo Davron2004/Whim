@@ -161,7 +161,7 @@ The launcher SHALL NOT take an existing entry out of its storage group or move a
 - **THEN** every entry's storage group is what it was before the launch, and the only database files removed are those of a delete the person had already started and of copies that never got an entry
 
 ### Requirement: No operation on an existing entry changes its storage group
-An existing entry's storage group SHALL stay what the app index recorded when the entry was created, through every launcher operation short of deleting the entry: a rebuild, a rewind continuation's first build, going back to a version, a tile change, and a delete followed by Undo. An operation that rewrites the entry's record, or that reads its group to place a copy or a continuation, SHALL take the group from the index's current record for that entry, not from the entry object its caller holds. An entry that shares a group before such an operation MUST read the same database file after it, and an entry with its own store MUST still have its own.
+An existing entry's storage group SHALL stay what the app index recorded when the entry was created, through every launcher operation short of deleting the entry: a rebuild, a rewind continuation's first build, going back to a version, a tile change, and a delete followed by Undo. An operation that rewrites the entry's record, or that reads its group to place a copy or a continuation, SHALL take the group, and every other field the operation does not itself change, from the index's current record for that entry, not from the entry object its caller holds. An entry that shares a group before such an operation MUST read the same database file after it, and an entry with its own store MUST still have its own.
 
 #### Scenario: A rebuild keeps a sharer in its group
 - **WHEN** B shares founder A's group, A has saved records, and a change to B is delivered
@@ -174,6 +174,10 @@ An existing entry's storage group SHALL stay what the app index recorded when th
 #### Scenario: The caller's object cannot move an app between stores
 - **WHEN** a rebuild is delivered with an entry object whose storage group differs from the index's record for that entry (a sharer's object with the group removed or replaced, or an ungrouped app's object with a group added)
 - **THEN** the written record carries the group the index held, and the app opens the same database file as before
+
+#### Scenario: A rebuild takes only the build from its caller
+- **WHEN** a rebuild is delivered with an entry object whose name, version line, provenance, tile or creation time differs from the index's record
+- **THEN** the written record differs from the index's only in what the build delivered, and the new version lands on the line the index names
 
 #### Scenario: Going back, a tile change and Undo leave the group alone
 - **WHEN** B shares founder A's group and the person goes back to an older version of B, changes B's tile, and deletes B and then taps Undo
