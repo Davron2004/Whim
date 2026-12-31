@@ -54,6 +54,7 @@ import {
   journalStreamEvent,
   refusedGenerateOutcome,
   retryBuildScreen,
+  settleDeliveredAttempts,
   startPendingBuild,
   stillNeedsUpdate,
 } from './build-lifecycle';
@@ -1290,7 +1291,9 @@ function LauncherShell({
     // Before the first grid render, and exactly once per process (`pending-builds` "A live
     // building record is demoted to interrupted at launch"): the process that owned any surviving
     // `building` stream is gone, so that state can no longer be truthful. The grid is gated on
-    // `ready`, which this effect sets at its end — so nothing has rendered a record yet.
+    // `ready`, which this effect sets at its end — so nothing has rendered a record yet. An attempt
+    // whose app was already installed is no interruption: it delivered, and only its record is left.
+    settleDeliveredAttempts(pending, journal, index);
     pending.demoteBuildingToInterrupted();
     (async () => {
       // Before any app can open: a data copy a closed process left unfinished becomes no copy, or

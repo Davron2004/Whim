@@ -218,6 +218,31 @@ export async function runAttemptLifecycleUiTests(h: Harness): Promise<void> {
     });
   });
 
+  await h.test('ghosts: Whim closed between installing a new app and settling its run: the next launch shows the app, not a stopped tile', async () => {
+    const streams: ReturnType<typeof sseStream>[] = [];
+    await withLauncher({ server: streamingServer(streams) }, async ({ tree, kv }) => {
+      await startBuild(tree, 'A tea timer');
+      const { id } = ghosts(tree)[0];
+      const recordOnDisk = kv.getString(`pending:${id}`) ?? '';
+      streams[0].push(resultEvent('Tea Timer'));
+      streams[0].end();
+      await waitFor(() => on(tree, ReadyPage), 'the done step');
+      await unmountScreen(tree);
+      // What the dead process had on disk: the installed app, and the record and journal it had not
+      // settled yet.
+      new PendingBuildStore(kv).create({ id, prompt: 'A tea timer', workingTitle: 'Tea timer' });
+      kv.set(`pending:${id}`, recordOnDisk);
+      kv.set(JOURNAL_KEY(id), kv.getString(LAST_RUN_KEY(id))!);
+      kv.delete(LAST_RUN_KEY(id));
+
+      await afterRelaunch(async (next) => {
+        h.eq(tileLabels(next), ['Tea Timer'], 'the finished app is on Home, once, and nothing reads stopped');
+        h.eq(new PendingBuildStore(kv).list(), [], 'its attempt’s record is gone');
+        h.eq([kv.getString(JOURNAL_KEY(id)) ?? null, kv.getString(LAST_RUN_KEY(id)) != null], [null, true], 'and its journal is the app’s last-run report');
+      });
+    });
+  });
+
   await h.test('ghosts: an interrupted build’s failure screen says its last stage didn’t finish, and offers no rewording advice', async () => {
     await withLauncher({
       prepare: (kv) => {

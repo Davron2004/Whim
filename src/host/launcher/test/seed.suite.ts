@@ -77,6 +77,17 @@ export async function runSeedTests(h: Harness): Promise<void> {
     h.eq(index2.list().map(a => a.id), ['tip-splitter'], 'only the un-deleted example remains');
   });
 
+  await h.test('seed: a later seed set passes over an example deleted while its copy lives, and installs the rest', async () => {
+    const { index, access } = rig();
+    await seedFirstRun(index, access, SEEDS, 1);
+    const copy = await access.fork(index.get('water-counter')!);
+    await access.remove(index.get('water-counter')!);
+    await seedFirstRun(index, access, SEEDS3, 2);
+    h.eq(index.list().map((a) => a.id), ['tip-splitter', copy.id, 'style-gallery'], 'the new example is installed, and none under the id the copy’s history lives in');
+    h.eq((await access.history(copy)).length, 1, 'the copy’s history gained no version');
+    h.eq(index.seedVersion(), 2, 'and seeding is done');
+  });
+
   await h.test('seed: seeding at SEED_VERSION 2 installs all three examples, gallery included + labeled', async () => {
     const { store, index, access } = rig();
     await seedFirstRun(index, access, SEEDS3);

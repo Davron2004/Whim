@@ -12,7 +12,9 @@
 
 import type { AppRecord } from '../bridge/contract';
 import { AppIndex } from './app-index';
-import { StoreAccess } from './store-access';
+import { AppIdTakenError, StoreAccess, type InstallSpec } from './store-access';
+import { log } from '../logging';
+import { CHANNELS } from '../logging/channels';
 import { bundleDefinesApp } from './bundle-validity';
 import { EXAMPLE_TILES } from './tile-identity';
 
@@ -34,7 +36,8 @@ export interface SeedSpec {
  * Seed the examples once. No-op when the marker already records this seed version (idempotent;
  * deleted examples stay deleted). Each example is store-first, index-second via `StoreAccess`, and
  * gets its fixed tile from `EXAMPLE_TILES` rather than an assignment (a seed id it lacks is
- * assigned like any install).
+ * assigned like any install). An example the person deleted while a copy of it lives on keeps its id
+ * for that copy, so it is passed over.
  */
 export async function seedFirstRun(
   index: AppIndex,
@@ -51,7 +54,7 @@ export async function seedFirstRun(
     if (!bundleDefinesApp(s.bundleSource)) {
       throw new Error(`seed fixture "${s.id}" defines no app (bundle is ${s.bundleSource.length} bytes)`);
     }
-    await access.install({
+    const spec: InstallSpec = {
       id: s.id,
       name: s.name,
       record: s.record,
@@ -59,7 +62,13 @@ export async function seedFirstRun(
       prompt: s.prompt,
       example: true,
       ...(Object.hasOwn(EXAMPLE_TILES, s.id) ? { tile: { kind: 'fixed', tile: EXAMPLE_TILES[s.id] } as const } : {}),
-    });
+    };
+    try {
+      await access.install(spec);
+    } catch (e) {
+      if (!(e instanceof AppIdTakenError)) throw e;
+      log.info(CHANNELS.app, 'example not installed: a copy of it keeps its id', { appId: s.id });
+    }
   }
   index.markSeeded(seedVersion);
 }

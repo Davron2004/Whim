@@ -9,7 +9,7 @@
 import { Harness } from './harness';
 import { createMemoryStore, MapKVBackend } from '../../version-store';
 import { AppIndex } from '../app-index';
-import { StoreAccess, storeIdOf } from '../store-access';
+import { AppIdTakenError, StoreAccess, storeIdOf } from '../store-access';
 import { promptEnvelope } from '../prompt-envelope';
 import type { AppManifest, AppRecord } from '../../bridge/contract';
 import type { InstalledApp } from '../app-index';
@@ -355,6 +355,37 @@ export async function runStoreAccessTests(h: Harness): Promise<void> {
     const pins2 = await access.listPins(orig);
     h.eq(pins2.length, 1, 'still exactly one pin under that label (moved, not duplicated)');
     h.eq(pins2[0].snapshotId, g2, 're-pinning moved the label to the new snapshot');
+  });
+
+  await h.test('ids: an install under an id an app uses is refused, and that app keeps its record, its version and its code', async () => {
+    const { store, index, access } = harnessAccess();
+    const orig = await access.install({ id: 'wc', name: 'Water Counter', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
+    const again = { id: 'wc', name: 'Another', record: REC('other'), bundleSource: 'OTHER', prompt: 'p2' };
+    const refused = async (what: string) => {
+      const err = await access.install(again).then(() => null, (e: unknown) => e);
+      h.ok(err instanceof AppIdTakenError && err.appId === 'wc', `${what} (got ${String(err)})`);
+    };
+
+    await refused('installing over an installed app is refused with AppIdTakenError');
+    h.eq(index.get('wc')?.name, 'Water Counter', 'the installed app’s record is untouched');
+    h.eq([(await access.history(orig)).map((v) => v.prompt), await access.activeBundle(orig)], [['p1'], 'V1'], 'no version was added to it');
+
+    const copy = await access.fork(orig);
+    await access.remove(orig);
+    await refused('so is one over a deleted app whose version history a copy keeps alive');
+    h.eq([index.has('wc'), (await store.history('wc')).map((v) => v.prompt)], [false, ['p1']], 'and nothing was written to that history');
+    h.eq(await access.activeBundle(copy), 'V1', 'the copy still runs its own code');
+  });
+
+  await h.test('ids: a continuation whose id an app already uses is refused, and that app is not overwritten', async () => {
+    const { index, access } = harnessAccess();
+    const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
+    const squatter: InstalledApp = { id: 'wc__fork-1', name: 'Squatter', createdAt: 5, lineageId: 'main', record: REC('squatter') };
+    index.put(squatter);
+    const err = await access.continueSharingData(orig).then(() => null, (e: unknown) => e);
+    h.ok(err instanceof AppIdTakenError, `refused with AppIdTakenError (got ${String(err)})`);
+    h.eq(index.get('wc__fork-1'), squatter, 'the app that holds the id is untouched');
+    h.eq(index.list().map((a) => a.id), ['wc', 'wc__fork-1'], 'and no entry was added');
   });
 
   // §27-28 engineAppId resolves the storage group, and a continuation joins its parent’s (linked-apps-data-model D1)

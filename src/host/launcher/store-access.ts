@@ -114,6 +114,20 @@ export class AppGoneError extends Error {
   }
 }
 
+/**
+ * A new entry was to be created under an id an installed app already uses: as its own id, or as the
+ * version history or saved data it shares. `install` and `continueSharingData` reject with it, the
+ * app and its data as they were.
+ */
+export class AppIdTakenError extends Error {
+  readonly appId: string;
+  constructor(appId: string) {
+    super(`an app already uses "${appId}"`);
+    this.name = 'AppIdTakenError';
+    this.appId = appId;
+  }
+}
+
 /** The files a version is saved as: its code, its original source when there is one, and the
  *  manifest and schema the bridge runs it with (`manifest.json`, `schema.json`: decision #36's repo
  *  contents). Both come from the record the version was built with and nowhere else, so the schema
@@ -322,6 +336,12 @@ export class StoreAccess {
     return this.serial(repo, async () => op(this.indexed(entry), repo));
   }
 
+  /** Whether an installed app uses `id`: as its own, or as the repo or storage group it resolves to
+   *  (a deleted original's, kept alive by a copy or a sharer). A new entry never takes such an id. */
+  private idInUse(id: string): boolean {
+    return this.index.has(id) || this.index.refCount(id) > 0 || this.index.storageRefCount(id) > 0;
+  }
+
   /** Switch the repo to the entry's lineage only if it is not already there (D2 "checks first"). */
   private async ensureLineage(entry: InstalledApp): Promise<void> {
     const repo = storeIdOf(entry);
@@ -333,10 +353,13 @@ export class StoreAccess {
   /**
    * Install a brand-new app: snapshot the bundle into the store as snapshot #1 (so #6 has
    * history from day one), then write the index entry. Store first, index second (D1: the store
-   * is the source of truth). Used by first-run seeding (D7) and, later, #7's generation flow.
+   * is the source of truth). Used by first-run seeding (D7) and the generation flow. An id an app
+   * already uses is refused with `AppIdTakenError` before anything is written: a second install would
+   * add its code to that app's history and replace its record.
    */
   async install(spec: InstallSpec): Promise<InstalledApp> {
     return this.serial(spec.id, async () => {
+      if (this.idInUse(spec.id)) throw new AppIdTakenError(spec.id);
       await this.store.snapshot(spec.id, versionFiles(spec), spec.prompt);
       this.repoLineage.set(spec.id, 'main');
       // Assigned against the index as it is NOW, with no await before the write below, so two
@@ -728,7 +751,7 @@ export class StoreAccess {
     return this.onIndexed(entry, async (source, repo) => {
       const forked = await this.forkLineage(source, repo, versionId);
       const copyAppId = `${repo}__${forked.lineageId}`;
-      if (this.index.has(copyAppId) || this.index.storageRefCount(copyAppId) > 0) {
+      if (this.idInUse(copyAppId)) {
         // Fork ids are never reused while their repo lives; an entry here is a broken invariant,
         // and both that entry and its store must stay as they are.
         throw new DataCopyError('io', `cannot make a copy: an app already uses "${copyAppId}"`);
@@ -798,10 +821,13 @@ export class StoreAccess {
    * re-rooted at an intermediate member. The only creation path that can share a store; "Make a
    * copy" goes through `fork`, which cannot. The group is read from the index's record for `entry`,
    * and an app the index no longer holds is refused with `AppGoneError` before anything is written.
+   * Like `fork`, it never overwrites an entry: an id already in use is refused (`AppIdTakenError`).
    */
   async continueSharingData(entry: InstalledApp): Promise<InstalledApp> {
     return this.onIndexed(entry, async (source, repo) => {
       const forked = await this.forkLineage(source, repo, undefined);
+      const id = `${repo}__${forked.lineageId}`;
+      if (this.idInUse(id)) throw new AppIdTakenError(id);
       const continuation = this.lineageEntry(source, repo, forked, this.engineAppId(source));
       this.index.put(continuation);
       return continuation;

@@ -184,7 +184,7 @@ An existing entry's storage group SHALL stay what the app index recorded when th
 - **THEN** after each of these B's record still names A's group and B reads the same data as before
 
 ### Requirement: A launcher record is never written for an entry the index no longer holds
-A rebuild, a rewind continuation, a copy, going back to a version and pinning one SHALL be refused when the app index no longer holds the entry they were asked to act on. The check SHALL run inside the same serialized section as the operation's writes and before any of them, and a refused operation MUST write no launcher record, no version and no database file. A new entry's record SHALL become visible through one write: a process death while an entry is being added MUST leave either the whole entry or none.
+A rebuild, a rewind continuation, a copy, going back to a version and pinning one SHALL be refused when the app index no longer holds the entry they were asked to act on. The check SHALL run inside the same serialized section as the operation's writes and before any of them, and a refused operation MUST write no launcher record, no version and no database file. An install or a continuation whose id an installed app already uses, as its own id or as the version history or storage group it resolves to, SHALL be refused, and the app that uses it MUST keep its record, versions and data. A new entry's record SHALL become visible through one write: a process death while an entry is being added MUST leave either the whole entry or none.
 
 #### Scenario: A build lands after its app was deleted
 - **WHEN** a change to B is being made, another entry keeps B's version history alive, B is deleted and its delete completes, and the build is then delivered
@@ -201,6 +201,10 @@ A rebuild, a rewind continuation, a copy, going back to a version and pinning on
 #### Scenario: A deleted app's versions stay where they were
 - **WHEN** going back to a version, or pinning one, is asked for with an entry object for a deleted app whose version history a copy keeps alive
 - **THEN** the request is refused, the deleted app's line stays at the version it was on, and no pin is written
+
+#### Scenario: A new entry never overwrites one
+- **WHEN** an install, or a rewind continuation, would create an entry under an id an installed app already uses
+- **THEN** it is refused, that app's record, active version and data are unchanged, and no entry is added
 
 #### Scenario: Killed while a new entry is being added
 - **WHEN** the process is killed between the writes that add a new entry to the index

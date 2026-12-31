@@ -149,7 +149,12 @@ When a generation is started by re-prompting an existing installed app, its pend
 
 ### Requirement: A crash inside delivery degrades to interrupted, never a lost app
 
-The pending-build record for an attempt SHALL be deleted only after its delivery (install/update to `AppIndex` and the version store) completes successfully, except that a record whose app was deleted before delivery SHALL be removed without a delivery (`AppGoneError`). If the process dies after delivery begins but before it completes, the record MUST remain and, per the launch-time demotion rule, surface as `interrupted` — the attempt is never silently lost.
+The pending-build record for an attempt SHALL be deleted only after its delivery (install/update to `AppIndex` and the version store) completes successfully, except that a record whose app was deleted before delivery SHALL be removed without a delivery (`AppGoneError`). If the process dies after delivery begins but before it completes, the record MUST remain and, per the launch-time demotion rule, surface as `interrupted` — the attempt is never silently lost. At launch, before that demotion, a record that names no `editingAppId` and whose launcher id the app index holds SHALL be settled as delivered: the record is deleted, its journal becomes the app's last-run report, and the installed app is left as it is.
+
+#### Scenario: Death between the install and the settling shows the app
+
+- **WHEN** the host process dies after a new app was written to the index and before its pending-build record was deleted, and the host relaunches
+- **THEN** Home shows the installed app, no tile reads stopped, and the record is gone
 
 #### Scenario: Death mid-delivery leaves a recoverable trace
 
