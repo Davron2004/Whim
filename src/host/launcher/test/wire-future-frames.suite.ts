@@ -604,6 +604,11 @@ export async function runWireFutureFramesTests(h: Harness): Promise<void> {
     }
     const valid = await bounded(rewritePrompt(answering({ rewrittenPrompt, plan: rows }), 'p'), 'rewrite');
     h.eq(planRowsFrom(valid), rows, 'a well-formed plan is shown row for row');
+    const marked = [...rows, { label: 'Not included', text: 'It can’t text your friends.', leftOut: true }];
+    const limited = await bounded(rewritePrompt(answering({ rewrittenPrompt, plan: marked }), 'p'), 'rewrite');
+    h.eq(planRowsFrom(limited), marked, 'the left-out row keeps its marker from the wire to the page');
+    const odd = [rows[0], { ...rows[1], leftOut: 'yes' }];
+    h.eq(planRowsFrom(await bounded(rewritePrompt(answering({ rewrittenPrompt, plan: odd }), 'p'), 'rewrite')), rows, 'a marker of another kind marks nothing, and costs no plan');
   });
 
   await h.test('oldest reader: a dropped summary or plan is logged at warn on the generation channel by route and field, with none of its content', async () => {

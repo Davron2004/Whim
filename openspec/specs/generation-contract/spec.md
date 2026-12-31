@@ -69,7 +69,7 @@ diffs) and `RewriteRequest`/`RewriteResponse` (`prompt` plus optional `clarifica
 
 `RewriteRequest.app` SHALL be an optional context object `{ name, collections? }`, where `name` is the app's current display name and `collections` is an optional list of `{ name, fields }` carrying collection and field **display names only**. Its presence means "this rewrite describes a change to an existing app"; its absence means a new app. It SHALL NOT carry source, bundle text, burned ids, applied schemas, record contents, or any device-side identity — the rewrite turn answers in the user's own words and needs no more than names, and the payload stays small enough to ride the unary request.
 
-`RewriteResponse.plan` SHALL be an optional ordered list of `{ label, text }` rows — the plan the device renders as its approval gate. When it is absent the device renders `rewrittenPrompt` as a single row, so a server that returns no rows stays conforming.
+`RewriteResponse.plan` SHALL be an optional ordered list of `{ label, text }` rows — the plan the device renders as its approval gate. When it is absent the device renders `rewrittenPrompt` as a single row, so a server that returns no rows stays conforming. A row MAY carry the optional boolean `leftOut`: `true` marks the row that says what the app won't do. It needs no new protocol level: a client that doesn't know it shows the row as any other, and a client that does SHALL read any other value as no marker.
 
 Within `app`, `source` SHALL be **optional**: it carries the app's original TypeScript when the device has
 it, and is absent for a pre-existing install whose snapshots predate source tracking. Its absence means
@@ -146,6 +146,10 @@ and log one warning, so the app can still be changed.
 #### Scenario: A rewrite without app context still validates
 - **WHEN** a `RewriteRequest` carrying only `prompt` is parsed
 - **THEN** it validates, and the server treats it as a new-app rewrite
+
+#### Scenario: The left-out row is marked
+- **WHEN** a `RewriteResponse` whose last plan row carries `leftOut: true` is parsed
+- **THEN** it validates with the marker kept, and a row without one validates as before
 
 #### Scenario: A rewrite without plan rows still validates
 - **WHEN** a `RewriteResponse` carrying only `rewrittenPrompt` is parsed

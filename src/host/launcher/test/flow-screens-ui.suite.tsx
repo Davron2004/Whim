@@ -338,6 +338,19 @@ export async function runFlowScreensUiTests(h: Harness): Promise<void> {
     });
   });
 
+  await h.test('plan: the row that says what the app won’t do is read, not edited', async () => {
+    const plan = [...ROWS, { label: 'Not included', text: 'It can’t ping your roommates.', leftOut: true }];
+    const screen = withPlan(planStep(describeStep(undefined, 'A tea timer')), { rewrittenPrompt: 'A tea timer', plan });
+    await rendered(planPage(screen), async (tree) => {
+      const words = 'Not included, It can’t ping your roommates.';
+      const [row] = tree.root.findAll((n) => typeof n.type === 'string' && n.props.accessibilityLabel === words);
+      h.eq([row?.props.accessible, row?.props.accessibilityRole, row?.props.accessibilityHint], [true, undefined, undefined], 'a screen reader reads it whole, as text and not as a button');
+      h.ok(textOf(row).includes('Not included') && textOf(row).includes('It can’t ping your roommates.'), 'its label and words show');
+      h.eq([labelled(tree, words).length, row.findAll((n) => n.props.name === 'pencil').length], [0, 0], 'nothing on it can be pressed, and it has no pencil');
+      h.eq(labelled(tree, 'Alert, Buzzes at zero').length, 1, 'the other rows still edit');
+    });
+  });
+
   await h.test('plan: a new app’s name is the first row, plain text, and edits in place as one line; Save waits for a name that can be used', async () => {
     const named = withPlan(planStep(describeStep(undefined, 'A tea timer')), { rewrittenPrompt: 'A tea timer', name: 'Tea *Timer*', plan: ROWS });
     await rendered(<HeldPlan initial={named} s={spies()} />, async (tree) => {

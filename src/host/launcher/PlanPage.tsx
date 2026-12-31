@@ -11,7 +11,8 @@
  * here: the rows are the model's own plain words, rendered through the shared Whim Syntax renderer
  * when not being edited. A new app's proposed name is the first row, edited like the others but in one
  * line, and drawn as plain text: it is a name, not prose. Answers never appear in the rows — they
- * travel to making as `clarifications`.
+ * travel to making as `clarifications`. The row that says what the app won't do (`leftOut`) is not edited: its
+ * words changed into a promise would go to the build.
  *
  * M9 (system.md §4.4): `Make it` is where the making ember sets out from (`TravelLayer`): it appears
  * over the button, as large as fits in it, and travels to the Making page's 128 as this page fades
@@ -423,11 +424,28 @@ function RowEditor({ row, isName, onSave, onCancel }: Readonly<Pick<PlanRowViewP
   );
 }
 
-/** A row at rest, which a tap opens for editing. */
+/** A row at rest, which a tap opens for editing; the row that says what the app won't do is plain text. */
 function RowShown({ row, isName, onStart }: Readonly<Pick<PlanRowViewProps, 'row' | 'isName' | 'onStart'>>) {
   const t = useTokens();
   const s = styles(t);
   const label = [row.label, row.text, row.edited ? COPY.planRowEdited : ''].filter((part) => part.length > 0).join(', ');
+  const words = (
+    <View style={s.grow}>
+      {row.label.length > 0 ? (
+        <Text type="footnote" header color="text-2">
+          {row.label}
+        </Text>
+      ) : null}
+      {row.edited || isName ? <Text>{row.text}</Text> : <WhimProse text={row.text} style={{ ...wrappingType(t, 'body'), color: t.colors.text }} />}
+    </View>
+  );
+  if (row.leftOut) {
+    return (
+      <View style={s.row} accessible accessibilityLabel={label}>
+        {words}
+      </View>
+    );
+  }
   return (
     <Pressable
       onPress={onStart}
@@ -437,14 +455,7 @@ function RowShown({ row, isName, onStart }: Readonly<Pick<PlanRowViewProps, 'row
       accessibilityLabel={label}
       accessibilityHint={COPY.planRowEditHint}
     >
-      <View style={s.grow}>
-        {row.label.length > 0 ? (
-          <Text type="footnote" header color="text-2">
-            {row.label}
-          </Text>
-        ) : null}
-        {row.edited || isName ? <Text>{row.text}</Text> : <WhimProse text={row.text} style={{ ...wrappingType(t, 'body'), color: t.colors.text }} />}
-      </View>
+      {words}
       {row.edited ? (
         <Text type="footnote" color="text-2">
           {COPY.planRowEdited}
