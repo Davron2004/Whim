@@ -622,6 +622,32 @@ Opening a ready tile SHALL grow a `bg` container from the tile to the screen whi
 - **WHEN** an app opens in dark mode
 - **THEN** no frame shows the tint across the full screen
 
+### Requirement: Below the oldest supported WebView no app runs
+
+On Android, the launcher SHALL open an app only when the WebView the phone would run it in is at least the Chromium version of one constant, `MIN_WEBVIEW_CHROMIUM`; below it, or when the phone's WebView can't be loaded at all, every way of opening an app SHALL show a page instead and the launcher SHALL create no WebView, not even the one kept warm.
+
+The version is the installed provider's (Android System WebView, Chrome or a phone maker's build), read without loading WebView code; a version name that isn't Chromium's own SHALL NOT be compared, and the WebView's user agent decides then. A WebView that loads and names no version SHALL open apps: nobody is locked out for a version Whim can't read. The page names what to update, opens its Google Play page, leaves by `Back to your apps` and system back, and SHALL read or change nothing of the app. When the person comes back to Whim with the update installed, the app they had opened SHALL open.
+
+#### Scenario: A phone with an old WebView
+
+- **WHEN** the phone's Android System WebView is version 91 and the person taps an app's tile or follows its link
+- **THEN** the page says it is too old to run apps safely and offers its Google Play page and the way back, and no WebView was created
+
+#### Scenario: The update is in
+
+- **WHEN** the person updates Android System WebView from that page and returns to Whim
+- **THEN** the app they had tapped opens with everything it had saved
+
+#### Scenario: A phone maker's own WebView
+
+- **WHEN** the provider's version name is `14.0.0.331` and its user agent says `Chrome/114`
+- **THEN** apps open
+
+#### Scenario: A version nobody can read
+
+- **WHEN** neither the provider's version name nor the WebView's user agent names a Chromium version
+- **THEN** apps open
+
 ### Requirement: A crashed app keeps the orb and offers a way forward
 
 When a running app fails, the container SHALL show "<name> ran into a problem", "It stopped and can't carry on right now. Your saved data is safe.", Reload, "Ask Whim to fix it" (opening the change field prefilled with "Fix the error that stops this app." and the error text attached) and Back to your apps, and the orb SHALL stay. When the crashed launch is behind its app's current version (a change landed and was not reloaded, or an Undo moved the app after it opened), the body SHALL say a newer version is ready and the screen SHALL offer only Reload and Back to your apps: the error belongs to code that is no longer current, and a change is made from the current version, so the fix is offered once Reload runs that version (decision #82). When the launch failed because its WebView got no bridge token (`webview-message-provenance`), the failure is the host's, not the app's code: the screen SHALL offer only Reload and Back to your apps, and no error is attached anywhere.

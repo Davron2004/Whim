@@ -9,6 +9,7 @@ export type ScreenKind =
   | 'report'
   | 'link-missing'
   | 'update-required'
+  | 'webview-too-old'
   | 'age'
   | 'terms'
   | 'consent'
@@ -29,6 +30,7 @@ export const SCREEN_EXITS: Readonly<Record<ScreenKind, { back: 'root' | 'mini-ap
   'report': { back: 'screen' },
   'link-missing': { back: 'screen' },
   'update-required': { back: 'screen' },
+  'webview-too-old': { back: 'screen' },
   'age': { back: 'screen' },
   'terms': { back: 'screen' },
   'consent': { back: 'screen' },

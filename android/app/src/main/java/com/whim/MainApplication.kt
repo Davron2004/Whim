@@ -32,12 +32,13 @@ class MainApplication : Application(), ReactApplication {
           // WhimTone audio cues (effects-and-cues D6), WhimAppInfo (request-envelope D2) and
           // WhimAgeSignal (legal-surface-v2 D11); WhimHaptics (design-system-v1 D11);
           // WhimLaunchScreen (design-system-v1 D12); WhimKeyboard (design-system-v1 F1);
-          // WhimRandom (webview-bridge-provenance D1).
+          // WhimRandom (webview-bridge-provenance D1); WhimWebView (the oldest WebView allowed).
           add(com.whim.tone.WhimTonePackage())
           add(com.whim.haptics.WhimHapticsPackage())
           add(com.whim.launch.WhimLaunchScreenPackage())
           add(com.whim.keyboard.WhimKeyboardPackage())
           add(com.whim.random.WhimRandomPackage())
+          add(com.whim.webview.WhimWebViewPackage())
         },
     )
   }

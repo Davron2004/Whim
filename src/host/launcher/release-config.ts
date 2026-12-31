@@ -51,15 +51,20 @@ export interface StoreListing {
   readonly web: string;
 }
 
+/** An Android package's Google Play listing. */
+export function playListing(packageName: string): StoreListing {
+  return Object.freeze({
+    store: `market://details?id=${packageName}`,
+    web: `https://play.google.com/store/apps/details?id=${packageName}`,
+  });
+}
+
 export const STORE_LISTINGS: Readonly<Record<AppPlatform, StoreListing>> = Object.freeze({
   ios: Object.freeze({
     store: `itms-apps://apps.apple.com/app/id${STORE_IDS.appStoreId}`,
     web: `https://apps.apple.com/app/id${STORE_IDS.appStoreId}`,
   }),
-  android: Object.freeze({
-    store: `market://details?id=${STORE_IDS.playPackage}`,
-    web: `https://play.google.com/store/apps/details?id=${STORE_IDS.playPackage}`,
-  }),
+  android: playListing(STORE_IDS.playPackage),
 });
 
 /**
