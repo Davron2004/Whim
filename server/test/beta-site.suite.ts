@@ -463,13 +463,27 @@ function privacyTests(): void {
   const shorter = renderLegalSite({ sources: { ...sources, 'privacy.html': sources['privacy.html'].replace('Deleted 730 days after', 'Deleted 365 days after') }, identity });
   check('  red: a policy stating another waitlist period fails the legal-pages check', shorter.findings.some((finding) => finding.includes('waitlist')), shorter.findings.join(' / '));
 
+  const moved = renderLegalSite({ sources, identity: { ...(identity as { effectiveDates: object }), effectiveDates: { privacy: '2031-02-03', terms: '2026-09-27', providerList: '2026-11-03' } } });
+  for (const page of ['privacy.html', 'fr/privacy.html'] as const) {
+    eq(`${page}: moving the effective date moves the "Effective" line alone, never the date of an earlier change`, moved.pages[page].split('2031-02-03').length - 1, 1);
+    eq(
+      `${page} gives the Android testers group the manifest's keep-period, and links the group`,
+      [statedKeepPeriods(pages[page]).get('beta-testers'), pages[page].includes('href="https://groups.google.com/g/whim-beta-testers"')],
+      [[keepLimit(MANIFESTS[latestVersion()], 'beta-testers')?.days], true],
+    );
+    const korean = pageText(pages[page].slice(pages[page].indexOf('id="ko-transfer"'), pages[page].indexOf('</section>')));
+    check(`  ... and its Korean section names the group and the same period`, korean.includes('Android 테스터 그룹') && korean.includes('가입 후 730일'), korean);
+  }
+
   const releasedDir = path.join(ROOT, RELEASED_SNAPSHOT_DIR);
   const released = fs.readdirSync(releasedDir).map((file) => Number(/^v(\d+)\.json$/.exec(file)?.[1])).filter((v) => !Number.isNaN(v));
   const newestReleased = Math.max(...released);
   const snapshot = JSON.parse(fs.readFileSync(path.join(releasedDir, `v${newestReleased}.json`), 'utf8')) as DisclosureManifest;
   eq('the app consent version is still the newest released one', [AI_CONSENT_VERSION, latestVersion()], [newestReleased, newestReleased]);
-  eq('adding the waitlist widens nothing against that released snapshot', diffManifests(snapshot, MANIFESTS[newestReleased]), []);
-  check('  ... although the manifest now lists the waitlist', MANIFESTS[newestReleased].categories.some((category) => category.id === 'waitlist') && !snapshot.categories.some((category) => category.id === 'waitlist'));
+  eq('adding the waitlist and the testers group widens nothing against that released snapshot', diffManifests(snapshot, MANIFESTS[newestReleased]), []);
+  for (const id of ['waitlist', 'beta-testers']) {
+    check(`  ... although the manifest now lists ${id}, as a website category`, MANIFESTS[newestReleased].categories.some((category) => category.id === id && category.surface === 'website') && !snapshot.categories.some((category) => category.id === id));
+  }
 }
 
 export async function runBetaSiteTests(): Promise<void> {

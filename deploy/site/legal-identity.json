@@ -9,9 +9,9 @@
     "fr": "responsable de la protection des renseignements personnels"
   },
   "effectiveDates": {
-    "privacy": "2026-11-03",
+    "privacy": "2027-01-05",
     "terms": "2026-09-27",
-    "providerList": "2026-11-03"
+    "providerList": "2027-01-05"
   },
   "representatives": {
     "eu": "",
@@ -103,9 +103,9 @@
         "ko": "support@ 메일함 호스팅"
       },
       "receives": {
-        "en": "What you write to us by email, and anything you include, such as your phone ID, and the beta invitations and news we email you",
-        "fr": "Ce que vous nous écrivez par courriel, et tout ce que vous y joignez, comme l’identifiant de votre téléphone, ainsi que les invitations à la bêta et les nouvelles que nous vous envoyons par courriel",
-        "ko": "이메일로 보낸 내용과 함께 보낸 정보(예: 휴대폰 ID), 그리고 Whim이 이메일로 보내는 베타 초대와 소식"
+        "en": "What you write to us by email, and anything you include, such as your phone ID, and the news about Whim we email you",
+        "fr": "Ce que vous nous écrivez par courriel, et tout ce que vous y joignez, comme l’identifiant de votre téléphone, ainsi que les nouvelles de Whim que nous vous envoyons par courriel",
+        "ko": "이메일로 보낸 내용과 함께 보낸 정보(예: 휴대폰 ID), 그리고 Whim이 이메일로 보내는 소식"
       },
       "country": {
         "en": "United States",

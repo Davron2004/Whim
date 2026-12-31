@@ -737,6 +737,10 @@ string the deploy scripts use, from `deploy/lib.sh`).
   **Testers don't come from this list.** `/beta` gives the open ways in: the public TestFlight link on
   iPhone; on Android, joining the Google group `whim-beta-testers` (the closed test's tester list in
   Play Console → Testing → Closed testing → the track → Testers) and then opening the Play test page.
+  The policy limits what we do with that group: its member list is used only to run the test and
+  copied nowhere, a request to be removed is done within 10 business days, a member goes 730 days
+  after joining at the latest (Google Groups shows the joining date; no job does this), and the group
+  is deleted once the test no longer needs it. Only the group's owners and managers may view members.
   Nobody is emailed for signing up. The form is for news and for people with another phone. Rows are
   deleted 730 days after their last signup (the purge runs at boot and hourly), the period the
   privacy policy publishes. In dev, `node server/waitlist.mjs …` runs the same command

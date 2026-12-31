@@ -187,8 +187,10 @@ person's news consent off or on (`updates <email> off|on`), and lift a removal f
 
 ### Requirement: Privacy policy covers the waitlist
 The privacy policy, in English and French, SHALL describe the waitlist data (email, platform, news consent with its time and wording, notice id, removal fingerprint), its purpose, the 730-day retention of rows and of fingerprints, how to stop news emails and how to leave the list, and the app's AI-consent version MUST NOT change because of it.
-The provider list SHALL name the waitlist among what Google Cloud receives and the beta emails
-Whim sends among what Zoho receives, in every language the provider rows carry.
+It SHALL say that the list is only for news, that nobody is invited from it, and that its addresses
+are given to neither Google Play nor TestFlight.
+The provider list SHALL name the waitlist among what Google Cloud receives and the news emails
+Whim sends, and no invitations, among what Zoho receives, in every language the provider rows carry.
 
 #### Scenario: Policy and retention agree
 - **WHEN** the site is built
@@ -200,7 +202,21 @@ Whim sends among what Zoho receives, in every language the provider rows carry.
 
 #### Scenario: Provider rows cover the website and the emails
 - **WHEN** the privacy page is built
-- **THEN** the Google Cloud row's "receives" names the beta sign-up, and the Zoho row's names the beta emails, in English, French and Korean
+- **THEN** the Google Cloud row's "receives" names the beta sign-up, and the Zoho row's names the news emails and no beta invitation, in English, French and Korean
+
+### Requirement: Privacy policy covers the Android testers group
+The privacy policy, in English, French and its Korean section, SHALL say what the owners of the Android testers group see (Google address, profile name, joining date), why, that a member is on the list until they leave and at most 730 days after joining, and how to leave.
+The disclosure manifest SHALL list it as a category of the website, consented to by joining, and the
+app's AI-consent version MUST NOT change because of it. `/beta` SHALL say what joining shows us beside
+the link to the group.
+
+#### Scenario: The group is disclosed
+- **WHEN** the site is built
+- **THEN** the legal-pages checks pass with the testers group disclosed in both policies at the manifest's keep-period, and the Korean section names the group
+
+#### Scenario: A dated change keeps its date
+- **WHEN** the policy's effective date moves
+- **THEN** only the "Effective" line at the top of each policy moves with it, and every dated change below keeps the date it was written with
 
 ### Requirement: News emails need express consent, and a withdrawal is sticky
 The waitlist store SHALL record news consent only from a ticked `updates_opt_in` or an operator `updates <email> on`, SHALL keep for each row whether it has consent, when it was given and under which notice id (or `written-request`), and SHALL never let a web signup turn consent back on once it was withdrawn.

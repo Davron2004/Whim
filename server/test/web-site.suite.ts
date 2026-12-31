@@ -346,13 +346,13 @@ function providerNameTests(): void {
 }
 
 /** Each rendering of the provider rows: the page, which list, its "receives" column label, and how
- *  that language names the beta sign-up page and the beta emails (beta-waitlist "Provider rows
+ *  that language names the beta sign-up page and the news emails (beta-waitlist "Provider rows
  *  cover the website and the emails"). */
 const BETA_RECEIVES = POLICIES.flatMap((page) => [
   page.startsWith('fr/')
-    ? ({ page, list: 'list', label: 'Ce qu’elle reçoit', signup: 'inscription à la bêta', emails: 'invitations à la bêta' } as const)
-    : ({ page, list: 'list', label: 'What it receives', signup: 'beta sign-up', emails: 'beta invitations' } as const),
-  { page, list: 'korean', label: '이전 항목', signup: '베타 신청', emails: '베타 초대' } as const,
+    ? ({ page, list: 'list', label: 'Ce qu’elle reçoit', signup: 'inscription à la bêta', emails: 'nouvelles de Whim' } as const)
+    : ({ page, list: 'list', label: 'What it receives', signup: 'beta sign-up', emails: 'news about Whim' } as const),
+  { page, list: 'korean', label: '이전 항목', signup: '베타 신청', emails: '보내는 소식' } as const,
 ]);
 
 /** The text of the "receives" cell in the row naming `provider`, or undefined with no such row. */
@@ -364,7 +364,8 @@ function receivesCell(list: string, provider: string, label: string): string | u
   return pageText(row.slice(start + open.length, row.indexOf('</td>', start)));
 }
 
-/** Where the Google Cloud row doesn't name the beta sign-up, or the Zoho row the beta emails. */
+/** Where the Google Cloud row doesn't name the beta sign-up, or the Zoho row the news
+ *  emails, or where it still names a beta invitation. */
 function betaReceivesProblems(pages: Readonly<Record<LegalPage, string>>): string[] {
   return BETA_RECEIVES.flatMap(({ page, list, label, signup, emails }) => {
     const rendered = providerLists(pages[page])[list];
@@ -373,15 +374,16 @@ function betaReceivesProblems(pages: Readonly<Record<LegalPage, string>>): strin
       ['Zoho', emails],
     ].flatMap(([provider, names]) => {
       const cell = receivesCell(rendered, provider, label);
+      if (cell !== undefined && /invitation|초대/i.test(cell)) return [`${page} ${list}: ${provider} receives ${JSON.stringify(cell)}, naming an invitation nobody is sent`];
       return cell?.includes(names) === true ? [] : [`${page} ${list}: ${provider} receives ${JSON.stringify(cell)}, not naming "${names}"`];
     });
   });
 }
 
 function providerReceivesTests(): void {
-  section('Web site: the provider rows cover the beta sign-up page and the beta emails');
+  section('Web site: the provider rows cover the beta sign-up page and the news emails');
 
-  eq('Google Cloud names the beta sign-up, and Zoho the beta emails, in English, French and Korean', betaReceivesProblems(renderLegal(REAL_IDENTITY).pages), []);
+  eq('Google Cloud names the beta sign-up, and Zoho the news emails, in English, French and Korean', betaReceivesProblems(renderLegal(REAL_IDENTITY).pages), []);
   const providers = (REAL_IDENTITY as { providers: Array<{ name: unknown }> }).providers;
   const indexOf = (name: string): number => providers.findIndex((row) => typeof row.name === 'string' && row.name.startsWith(name));
   const appOnly = [
@@ -393,6 +395,12 @@ function providerReceivesTests(): void {
     betaReceivesProblems(renderLegal(appOnly).pages).length,
     BETA_RECEIVES.length * 2,
   );
+  const inviting = withField(REAL_IDENTITY, `providers[${indexOf('Zoho')}].receives`, {
+    en: 'The beta invitations and news about Whim we email you',
+    fr: 'Les invitations à la bêta et les nouvelles de Whim que nous vous envoyons',
+    ko: 'Whim이 이메일로 보내는 소식과 베타 초대',
+  });
+  eq('  red: a Zoho row that still names beta invitations is caught in every rendering', betaReceivesProblems(renderLegal(inviting).pages).length, BETA_RECEIVES.length);
 }
 
 /** A key-value store in memory, for the age-check module the policy describes. */
