@@ -98,7 +98,7 @@ The mechanical layer. Protected paths split by blast radius:
 - **Class 2 — the control plane (NEVER agent-editable, never grantable):** `scripts/gate.sh`,
   `scripts/gate-full.sh`, `scripts/fixloop.sh`, `scripts/git-cleanup-check.sh`,
   `scripts/sync-codex.mjs`, `scripts/worktree.sh` (the gate runs its `check`), and what runs or splits
-  the checks (`gate-parallel.mjs`, `lib/gate-check.sh`, `lib/only-filter.mjs`, `lib/run-suite.mjs`, `removal-ratchet.mjs`),
+  the checks (`gate-parallel.mjs`, `lib/gate-check.sh`, `lib/only-filter.mjs`, `lib/run-suite.mjs`, `lib/console-guard.mjs`, `removal-ratchet.mjs`),
   `.claude/**` (hooks, settings, agents, commands, grants),
   `.codex/**` (the Codex mirror — its hooks are symlinks into `.claude/hooks/`, so an edit via
   the `.codex` path IS a control-plane edit), `invariants/`, `build/`. These *do the verifying*;

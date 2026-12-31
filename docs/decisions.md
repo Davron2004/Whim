@@ -2168,3 +2168,13 @@ instance the contention is all in one process, so the store runs its admissions 
 - **Every npm override is registered** with a reason and a condition to lift it (#290). **OpenSpec stays on 1.x (#285):** requirement length is not a rule here.
 - **Joining the waitlist needs the news box.** The list is only for news now, so a signup without it would be kept and never used. Nothing is stored without it.
 - **The waitlist's opt-out shadow is gone (#268).** Consent has one stored source; older code refuses the file rather than guess.
+
+### 104. The plan names the app, and the harness keeps the name `[BUILT — openspec: proposed-app-name; issues #170, #226]`
+
+A tile being made read "Timer for my" and turned into "Pour Timer" at the end. The rewrite of a new app now proposes a name of at most 24 characters. It is the plan's first row,
+which the person can change, and it goes back with the build. The app is delivered under it whatever name the generator declared.
+
+- **An optional field, no new protocol level.** An older client strips it and sends none, and its app is named by the generator as before.
+- **A name that can't be used is no name.** One rule on both sides reads it; it refuses no request and costs no model call. A long one isn't cut: half a name reads as a mistake.
+- **A change proposes none.** ***Rejected:*** refusing a wrong `defineApp` name with a repair, a paid call for a label; sending the installed names to avoid a double, which tells
+  the server more than it needs, when two apps may share a name already.
