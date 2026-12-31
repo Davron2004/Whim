@@ -1721,6 +1721,8 @@ rejected option was the right one.
   version is ready" with Reload and Back only; the fix is offered once Reload runs the current version.
   *Rejected:* sending the request without the error (it describes nothing the person saw), or with it
   (it blames the active code for an error it never raised).
+- **A change on a copy that starts fresh (2026-12-31).** The request sends what the base version makes of an empty store as the applied schema and, as declared fields, only what
+  older versions of that line add: nothing else can ever open that store.
 - **A failed switch does not cost an older Undo.** An Undo whose newer switch is still running waits
   for it; it is dropped only if that switch lands.
 
@@ -2079,6 +2081,14 @@ Reasoning settings and throughput routing are as in #69.
 - **A change from a version that is no longer the newest** (two landings of one change) becomes a copy with the app's data, never a version on top of another change.
 - **A landed change is recognised by its base,** so one that landed just before Whim was killed is the app's new version at the next launch, not a failure.
 - **Entries that already share data keep doing so.** "Shares data" is computed from the stores the installed apps resolve to, so both say it, and the last one left stops.
+- **A copy's line begins with the versions up to the one it was copied from,** recorded when the copy is made. "Newest" and "older" are judged on that line, and nothing
+  the original gains later is on it. A copy an older build made records the version it is on before it first goes back.
+- **The app moves last.** A change is saved on the version it follows and the app moves to it in one write, so a save that fails or is cut short leaves the app where it was.
+- **A copy made with its change starts from what the change was written for (#333).** While the change is made, the app can gain a field under the id the change gave to one
+  of its own. So the attempt keeps what its request said is stored and declared, and when the change lands on a copy with the app's data, collections and fields outside that
+  are left out of the new store and its `_meta` before the entry is written. This is the one place a column is removed. #38 and #40's additive-only rule protects stores code has
+  opened; no code has opened this one, and only the store the same copy has just written can be reached. ***Rejected:*** renumbering the change's field (the schema would
+  disagree with the saved source); failing the landing (a paid run lost).
 
 ### 96. A new entry never takes an id in use; a delivered app outranks its attempt's record `[BUILT — issues #187, #220, #244–#248, #254, #255; extends #85, amends #84]`
 
