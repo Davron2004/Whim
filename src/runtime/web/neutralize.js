@@ -211,3 +211,67 @@
 
   window.__WHIM_NEUTRALIZE_REPORT__ = report;
 })();
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Uncaught errors keep their class name (runs before React captures `reportError`).
+// ─────────────────────────────────────────────────────────────────────────────
+// WebKit mutes every uncaught error of an opaque-origin document, which is what the sandboxed iframe
+// is: the window's `error` event arrives as "Script error." with a null `error`. So everything app
+// code can throw uncaught goes through one `reportError`, which holds the thrown value's class name
+// while the engine dispatches the event. React hands it the errors of event handlers, the timers below
+// hand it their callback's, and the loader's bundle wrapper hands it an error while loading. The
+// loader takes the two functions from a transient global and erases it before any app code runs.
+// Only the name is held, never the value: its message can carry what a person typed.
+(function nameUncaughtErrors() {
+  'use strict';
+  const apply = Reflect.apply;
+  const nativeReportError = window.reportError;
+  let reporting = null;
+
+  function errorName(x) {
+    try {
+      const n = x !== null && typeof x === 'object' ? x.name : undefined;
+      return typeof n === 'string' && n ? n : 'NonError';
+    } catch {
+      // deliberately silent: x is a hostile thrown value from the mini-app realm, so reading
+      // `.name` off it (e.g. via a throwing getter) must never throw out of an error report.
+      return 'NonError';
+    }
+  }
+
+  Object.defineProperty(window, '__WHIM_ERROR_NAMES__', {
+    value: Object.freeze({ errorName: errorName, reporting: function () { return reporting; } }),
+    writable: false, enumerable: false, configurable: true,
+  });
+  if (typeof nativeReportError !== 'function') return; // iOS before 15.4: the names stay unknown there
+
+  function reportError(error) {
+    const outer = reporting;
+    reporting = errorName(error);
+    try {
+      apply(nativeReportError, window, arguments);
+    } finally {
+      reporting = outer;
+    }
+  }
+  Object.defineProperty(window, 'reportError', {
+    value: reportError, writable: false, enumerable: true, configurable: false,
+  });
+
+  function reportingCallback(callback) {
+    return function () {
+      try {
+        apply(callback, this, arguments);
+      } catch (e) {
+        reportError(e);
+      }
+    };
+  }
+  ['setTimeout', 'setInterval', 'requestAnimationFrame'].forEach(function (name) {
+    const schedule = window[name];
+    window[name] = function (callback) {
+      if (typeof callback === 'function') arguments[0] = reportingCallback(callback);
+      return apply(schedule, window, arguments);
+    };
+  });
+})();

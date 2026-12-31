@@ -122,6 +122,8 @@ and a launch failure SHALL each emit an `error`-level record through the seam, i
 driving the failure screen. Inside the sandbox realm, the loader SHALL listen for `error` and
 `unhandledrejection` on the realm's window and SHALL report each as the existing
 nonce-authenticated `error` frame with `where` of `runtime` or `rejection` and the error's name.
+Where the engine withholds the error object from the listener (WebKit, for the sandbox's opaque
+origin), the name SHALL still be that of the error thrown, and nothing else of the error is read.
 This SHALL add no frame kind, no capability, no global and no CSP change; a frame failing the nonce
 check SHALL still be rejected.
 
@@ -132,6 +134,11 @@ check SHALL still be rejected.
 #### Scenario: A throw in an event handler is captured
 - **WHEN** a mini-app's button handler throws after the app has painted
 - **THEN** the host receives a trusted `error` frame with `where: "runtime"` and emits a record
+
+#### Scenario: The class of an error is known on iPhone too
+- **WHEN** a `TypeError` escapes a button handler, an `interval` callback or the app's loading code on
+  an engine whose `error` event carries no error object
+- **THEN** the `error` frame's name is `TypeError`, as on Android, and its message is in no frame
 
 #### Scenario: A forged error frame is still rejected
 - **WHEN** a bundle posts an `error` frame without the realm nonce

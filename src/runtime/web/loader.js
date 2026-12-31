@@ -110,6 +110,12 @@
   ) ? bridgeRecordDescriptor.value : null;
   try { delete window.__WHIM_BRIDGE_RECORD__; } catch (e) {}
 
+  // How neutralize.js names a thrown value, and the name of the one being reported right now (null
+  // when none is). Captured before app code runs, then the transient global is erased.
+  const errorName = window.__WHIM_ERROR_NAMES__.errorName;
+  const reportedName = window.__WHIM_ERROR_NAMES__.reporting;
+  delete window.__WHIM_ERROR_NAMES__;
+
   // CONSTRAINT #4: the head of every authenticated frame, `{"__whimHarness":true,"nonce":"…","kind":`,
   // built once from the host's init frame (which arrives before any app code runs) and kept ONLY
   // in this closure. The nonce exists nowhere else, and frames are assembled by concatenation, so
@@ -197,16 +203,6 @@
   // the message and stack can carry user data and never leave the realm. Installed before any
   // bundle runs; the listener refs live in this closure, so a bundle cannot remove them. A
   // render error that escapes the app is reported by the root instead (below), as `render`.
-  function errorName(x) {
-    try {
-      const n = x !== null && typeof x === 'object' ? x.name : undefined;
-      return typeof n === 'string' && n ? n : 'NonError';
-    } catch {
-      // deliberately silent: x is a hostile thrown value from the mini-app realm, so reading
-      // `.name` off it (e.g. via a throwing getter) must never throw out of this listener.
-      return 'NonError';
-    }
-  }
   // A thrown value's name and message as strings, whatever its own accessors do.
   function describeThrown(x) {
     let message;
@@ -237,7 +233,8 @@
   }
   window.addEventListener('error', function (ev) {
     if (forwardingRenderError || isResizeNotice(ev)) return;
-    lastErrorName = errorName(ev.error);
+    // `reportedName` answers where the engine withholds the error object (WebKit, neutralize.js).
+    lastErrorName = ev.error === null && reportedName() !== null ? reportedName() : errorName(ev.error);
     post('error', { where: 'runtime', name: lastErrorName });
   });
   window.addEventListener('unhandledrejection', function (ev) {
@@ -495,8 +492,10 @@
     // Function are NOT shadowed: `eval` is a reserved binding in strict mode and `Function`
     // is reachable via constructor-walk regardless — the CSP neutralizes those.
     // The seal call shares the wrapper's first line: source-map line offsets count these lines.
+    // An error while loading ends the script as an uncaught one does, but goes through `reportError`,
+    // where it keeps its name (neutralize.js).
     return (
-      'window.__whimSealScripts();(function(){ "use strict";\n' +
+      'window.__whimSealScripts();try{(function(){ "use strict";\n' +
       '  var fetch=void 0, XMLHttpRequest=void 0, WebSocket=void 0, EventSource=void 0,\n' +
       '      Worker=void 0, SharedWorker=void 0, localStorage=void 0, sessionStorage=void 0,\n' +
       '      indexedDB=void 0, caches=void 0, RTCPeerConnection=void 0, importScripts=void 0;\n' +
@@ -507,7 +506,8 @@
       bundle + '\n' +
       '  if (typeof __WHIM_APP_MODULE__ !== "undefined") window.__WHIM_APP_MODULE__ = __WHIM_APP_MODULE__;\n' +
       '})();\n' +
-      'window.__whimAfterBundle && window.__whimAfterBundle();'
+      'window.__whimAfterBundle && window.__whimAfterBundle();\n' +
+      '}catch(e){ if (!window.reportError) throw e; window.reportError(e); }'
     );
   }
 
