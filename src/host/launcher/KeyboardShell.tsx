@@ -79,8 +79,10 @@ import {
   sheetBottomPadding,
   showsDoneBar,
   topFadeOpacity,
+  type FocusedSpans,
   type KeyboardShellHost,
   type ScrollMetrics,
+  type Span,
 } from './keyboard-shell';
 
 export interface KeyboardShellProps {
@@ -110,10 +112,18 @@ export interface KeyboardShellProps {
 /** A view the shell can measure inside its scroll view: a field, or the block a field names. */
 type RevealTarget = React.RefObject<ViewInstance | TextInputInstance | null>;
 
-/** How a shell's fields tell it which block to keep in view. */
+/** What a focused field gives its shell to keep in view: the block it names (or itself), itself, and
+ *  whether the caret is on its last line when it stands `height` tall (`FocusedSpans`). */
+interface FocusedField {
+  readonly block: RevealTarget;
+  readonly field: RevealTarget;
+  readonly caretLast: (height: number) => boolean;
+}
+
+/** How a shell's fields tell it what to keep in view. */
 interface RevealRegistry {
-  focused: (target: RevealTarget) => void;
-  blurred: (target: RevealTarget) => void;
+  focused: (field: FocusedField) => void;
+  blurred: (field: FocusedField) => void;
 }
 
 const KeyboardShellContext = createContext<RevealRegistry | null>(null);
@@ -382,10 +392,9 @@ function assignRef<T>(ref: React.Ref<T> | undefined, node: T | null): void {
   else if (ref) (ref as React.MutableRefObject<T | null>).current = node;
 }
 
-/** The focused block's place in the scroll content, for the UI thread. */
-interface BlockSpan {
-  readonly top: number;
-  readonly bottom: number;
+/** Where `target` sits in the view `content`; `done` is not called when it cannot be measured. */
+function measureSpan(target: ViewInstance | TextInputInstance, content: ViewInstance, done: (span: Span) => void): void {
+  target.measureLayout(content, (_x, top, _width, height) => done({ top, bottom: top + height }), () => {});
 }
 
 /** A keyboard setting off: whether the focused block follows it; the scroll view's height, offset
@@ -427,7 +436,7 @@ function useRevealingScroll(
   const scrollOnUI = useAnimatedRef<ScrollView>();
   const inner = useRef<ViewInstance>(null);
   const metrics = useRef<ScrollMetrics>({ offset: 0, viewport: 0, content: 0 });
-  const focusedTarget = useRef<RevealTarget | null>(null);
+  const focusedField = useRef<FocusedField | null>(null);
   const [below, setBelow] = useState(false);
   const pendingReveal = useRef<number | null>(null);
   const revealVersion = useRef(0);
@@ -437,7 +446,7 @@ function useRevealingScroll(
   // dragged the content while the keyboard rose.
   const shown = useSharedValue<ScrollMetrics>({ offset: 0, viewport: 0, content: 0 });
   const offset = useSharedValue(0);
-  const block = useSharedValue<BlockSpan | null>(null);
+  const block = useSharedValue<FocusedSpans | null>(null);
   const rise = useSharedValue<Rise>({ following: false, viewport: 0, offset: 0, shrink: 0, end: 0, hidden: -1 });
   const dragged = useSharedValue(false);
 
@@ -453,39 +462,43 @@ function useRevealingScroll(
     setBelow(contentBelow(metrics.current));
   }, [shown]);
 
-  /** Measures the focused block in the content and hands it to the UI thread; `then` gets it. */
-  const place = useCallback((then?: (top: number, bottom: number) => void) => {
-    const target = focusedTarget.current?.current;
+  /** Measures the focused field and its block in the content and hands them to the UI thread; `then`
+   *  gets them. */
+  const place = useCallback((then?: (spans: FocusedSpans) => void) => {
+    const focused = focusedField.current;
     const content = inner.current;
-    if (!target || !content) return;
-    target.measureLayout(
-      content,
-      (_x, top, _width, height) => {
-        if (focusedTarget.current?.current !== target) return;
-        block.value = { top, bottom: top + height };
-        then?.(top, top + height);
-      },
-      () => {},
-    );
+    const blockView = focused?.block.current;
+    const fieldView = focused?.field.current;
+    if (!focused || !content || !blockView || !fieldView) return;
+    measureSpan(blockView, content, (blockSpan) => {
+      const measured = (field: Span) => {
+        if (focusedField.current !== focused || focused.block.current !== blockView) return;
+        const spans = { block: blockSpan, field, caretLast: focused.caretLast(field.bottom - field.top) };
+        block.value = spans;
+        then?.(spans);
+      };
+      if (fieldView === blockView) measured(blockSpan);
+      else measureSpan(fieldView, content, measured);
+    });
   }, [block]);
 
   /** On the next frame, scrolls the focused block into view of the scroll view as it is. */
   const reveal = useCallback(() => {
     cancelReveal();
-    if (!focusedTarget.current) return;
+    if (!focusedField.current) return;
     const version = revealVersion.current;
     // onLayout reports Yoga's destination while the native scroll view can still have its old
     // bounds. Measuring on the next frame lets that commit land before UIKit clamps scrollTo.
     pendingReveal.current = requestAnimationFrame(() => {
       pendingReveal.current = null;
-      place((top, bottom) => {
+      place((spans) => {
         const { content, viewport, offset: at } = metrics.current;
         // Not before the content's size is known (`onContentSizeChange` reveals again), and never
         // past its end: a screen's scroll view does not clamp a scroll (below). One already past
         // it is pulled back.
         if (version !== revealVersion.current || content === 0) return;
         const end = Math.max(0, content - viewport);
-        const next = Math.min(revealOffset(metrics.current, top, bottom, REVEAL_MARGIN) ?? at, end);
+        const next = Math.min(revealOffset(metrics.current, spans, REVEAL_MARGIN) ?? at, end);
         if (Math.abs(next - at) > 0.5) scroll.current?.scrollTo({ y: next, animated: true });
       });
     });
@@ -517,7 +530,7 @@ function useRevealingScroll(
         const at = block.value;
         if (!rising || event.duration !== 0 || at == null) return;
         const frame = { offset: offset.value, viewport: set.viewport - (set.end - set.shrink), content: shown.value.content };
-        const next = followOffset(frame, at.top, at.bottom, REVEAL_MARGIN);
+        const next = followOffset(frame, at, REVEAL_MARGIN);
         if (next != null) scrollTo(scrollOnUI, 0, next, false);
         rise.value = { ...set, following: false };
       },
@@ -528,13 +541,13 @@ function useRevealingScroll(
         if (!set.following || at == null) return;
         let hidden = set.hidden;
         if (hidden < 0) {
-          hidden = hiddenAtRest(set, at.top, at.bottom, REVEAL_MARGIN);
+          hidden = hiddenAtRest(set, at, REVEAL_MARGIN);
           rise.value = { ...set, hidden };
         }
         const now = shrinkAt(coveredBy(event, bar));
         const frame = { offset: offset.value, viewport: set.viewport - (now - set.shrink), content: shown.value.content };
         const left = hidden * (1 - riseProgress(set.shrink, set.end, now));
-        const next = followOffset(frame, at.top, at.bottom, REVEAL_MARGIN, left);
+        const next = followOffset(frame, at, REVEAL_MARGIN, left);
         if (next != null) scrollTo(scrollOnUI, 0, next, false);
       },
       onEnd: () => {
@@ -589,7 +602,7 @@ function useRevealingScroll(
     return () => {
       for (const subscription of subscriptions) subscription.remove();
       cancelReveal();
-      focusedTarget.current = null;
+      focusedField.current = null;
       block.value = null;
     };
   }, [block, cancelReveal, dragged, reveal]);
@@ -603,13 +616,13 @@ function useRevealingScroll(
 
   const registry = useMemo<RevealRegistry>(
     () => ({
-      focused: (target) => {
-        focusedTarget.current = target;
+      focused: (field) => {
+        focusedField.current = field;
         refresh();
       },
-      blurred: (target) => {
-        if (focusedTarget.current === target) {
-          focusedTarget.current = null;
+      blurred: (field) => {
+        if (focusedField.current === field) {
+          focusedField.current = null;
           block.value = null;
           cancelReveal();
         }
@@ -880,8 +893,8 @@ function askForKeyboard(input: React.RefObject<TextInputInstance | null>, blurre
 }
 
 export interface KeyboardTextInputProps extends TextInputProps {
-  /** The block to keep in view while this field is focused (a plan row with its Save and Cancel);
-   *  the field itself when left out. */
+  /** The block to keep in view while this field is focused (a plan row with its Save and Cancel), as
+   *  long as it fits above the keyboard; the field itself when left out. */
   revealTarget?: React.RefObject<ViewInstance | null>;
 }
 
@@ -898,6 +911,7 @@ export function KeyboardTextInput({
   autoFocus,
   onFocus,
   onBlur,
+  onSelectionChange,
   style,
   ...props
 }: Readonly<KeyboardTextInputProps>) {
@@ -906,7 +920,17 @@ export function KeyboardTextInput({
   const shell = useContext(KeyboardShellContext);
   const doneBar = useContext(DoneBarContext);
   const leaveDoneBar = doneBar?.blurred;
-  const target = revealTarget ?? input;
+  // Where the caret is in the words, at their end until the field says otherwise. The words reach the
+  // field's last line only once they have grown it past its least height.
+  const caret = useRef(Infinity);
+  const caretLast = (height: number) => caret.current >= (props.value?.length ?? 0) && height > Number(StyleSheet.flatten(style)?.minHeight ?? 0) + 0.5;
+  const latest = useRef({ revealTarget, caretLast });
+  latest.current = { revealTarget, caretLast };
+  const [focusedAs] = useState<FocusedField>(() => ({
+    get block() { return latest.current.revealTarget ?? input; },
+    field: input,
+    caretLast: (height) => latest.current.caretLast(height),
+  }));
   const autoFocusOnMount = useRef(autoFocus === true);
   const overlayShown = useContext(OverlayShownContext);
   // The field is not focused after it asked for the keyboard (the person put it away, or a blur it
@@ -933,15 +957,19 @@ export function KeyboardTextInput({
       style={[style, Platform.OS === 'ios' && props.multiline !== true && styles.naturalLineHeight]}
       onFocus={(event) => {
         blurred.current = false;
-        shell?.focused(target);
+        shell?.focused(focusedAs);
         doneBar?.focused(input, wantsDoneBar);
         onFocus?.(event);
       }}
       onBlur={(event) => {
         blurred.current = true;
-        shell?.blurred(target);
+        shell?.blurred(focusedAs);
         doneBar?.blurred(input);
         onBlur?.(event);
+      }}
+      onSelectionChange={(event) => {
+        caret.current = event.nativeEvent.selection.end;
+        onSelectionChange?.(event);
       }}
     />
   );
