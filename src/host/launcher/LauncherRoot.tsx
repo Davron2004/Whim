@@ -3816,7 +3816,7 @@ function LauncherShell({
           newVersion={runningBehind}
           finished={runningChange.finished?.title}
           onOpenFinished={() => {
-            if (runningChange.finished) onOpen(runningChange.finished.app);
+            if (runningChange.finished) onOpen(runningChange.finished.app).catch(() => undefined);
           }}
           changing={runningChange.changing !== undefined}
           copying={runningChange.changing?.copyOf !== undefined}
