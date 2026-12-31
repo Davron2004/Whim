@@ -310,6 +310,22 @@ export async function runAgeSignalUiTests(h: Harness): Promise<void> {
     });
   });
 
+  await h.test('age signal: a second tap while the store is asked starts over from Home, so Not now goes Home and stays there', async () => {
+    const answers: ((signal: string) => void)[] = [];
+    const ageSignal = () => new Promise<unknown>((resolve) => { answers.push(resolve); });
+    await withLauncher({ terms: false, consent: false, ageSignal, server: clarifyServer }, async ({ tree }) => {
+      await describeAnApp(tree);
+      await describeAnApp(tree);
+      await TestRenderer.act(async () => answers.forEach((answer) => answer('adult')));
+      await waitFor(() => termsShown(tree), 'the terms step');
+      const asked = answers.length;
+      await press(button(tree, COPY.consentDecline));
+      await settle();
+      h.ok(onHome(tree), 'declining is on Home');
+      h.eq(answers.length, asked, 'and asks the store nothing more');
+    });
+  });
+
   await h.test('age signal: nothing about age leaves the phone — requests after an age check carry no age field or value', async () => {
     await withLauncher({ terms: false, consent: false, ageSignal: () => Promise.resolve('minor-approved'), server: clarifyServer }, async ({ tree, kv, sent, probes }) => {
       await describeAnApp(tree);
