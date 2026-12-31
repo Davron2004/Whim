@@ -427,6 +427,50 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
     }
   });
 
+  await h.test('version record: a change from an older version that reuses a never-opened version’s collection id is refused unless both versions can open, in either order', async () => {
+    type Field = { id: string; type: 'text' | 'int'; default?: string | number };
+    const notes = (fields: Record<string, Field>): SchemaArtifact => {
+      const schema = APP_RECORDS[WATER].schemaArtifact!;
+      return { ...schema, collections: { ...schema.collections, Notes: { id: 'c2', tombstones: [], fields } } };
+    };
+    const candidate = (fields: Record<string, Field>): string => {
+      const at = 'collections: {';
+      const source = fs.readFileSync(path.join(process.cwd(), 'fixtures/water-counter.app.tsx'), 'utf8');
+      if (!source.includes(at)) throw new Error('the water counter fixture no longer declares its collections as expected');
+      return source.replace(at, `${at} Notes: ${JSON.stringify(notes(fields).collections.Notes)},`);
+    };
+    /** Lands `fields` as the change made after going back from v2 (never opened), then opens both. */
+    const openBoth = async (fields: Record<string, Field>, first: 'change' | 'skipped'): Promise<{ checked: string[]; opened: string }> => {
+      const state = newDeviceState();
+      try {
+        const { access, index } = accessOver(state);
+        const [v1, v2] = await waterCounterChanged(state, access, index, [waterWithNotesDelivery()]);
+        await access.rollback(index.get(WATER)!, v1);
+        const request = await buildGenerateRequest(access, readApplied(state), index.get(WATER)!, 'add a mood');
+        const changed = await deliverResult({ access, appId: 'unused', editing: index.get(WATER)!, text: 'add a mood', wire: waterWith(notes(fields)) });
+        await access.rollback(index.get(WATER)!, v2);
+        const order = first === 'change' ? [changed, index.get(WATER)!] : [index.get(WATER)!, changed];
+        let opened = 'both open';
+        for (const entry of order) {
+          const refused = await within(state, access, entry, async () => null).catch((e: unknown) => e as Error);
+          if (refused) opened = refused.message;
+        }
+        return { checked: serverCheck(request, candidate(fields)), opened };
+      } finally {
+        disposeDeviceState(state);
+      }
+    };
+    // v2 declares Notes (c2) with one field, f2: text, without a default.
+    const mood: Field = { id: 'f3', type: 'int', default: 0 };
+    const body: Field = { id: 'f2', type: 'text', default: '' };
+    const refusal = 'launch refused: missing_default';
+    h.eq(await openBoth({ mood }, 'change'), { checked: ['id_reuse'], opened: refusal }, 'another collection under c2 would lock v2 out');
+    h.eq(await openBoth({ body, mood: { id: 'f3', type: 'int' } }, 'skipped'), { checked: ['missing_default'], opened: refusal }, 'a field without a default would lock the change out once v2 has opened');
+    for (const first of ['change', 'skipped'] as const) {
+      h.eq(await openBoth({ body, mood }, first), { checked: [], opened: 'both open' }, `the same collection with defaults is accepted, and both open (${first} first)`);
+    }
+  });
+
   await h.test('version record: a change made after an Undo from Home describes the code it sends, with that version’s manifest and schema, never the copy Home holds', async () => {
     const state = newDeviceState();
     try {
@@ -496,7 +540,7 @@ function serverCheck(request: GenerateRequest, source: string): string[] {
   return report.diagnostics.map((d) => d.kind).filter((kind) => SCHEMA_KINDS.has(kind));
 }
 
-const SCHEMA_KINDS = new Set(['type_change', 'tombstone_violation', 'missing_default', 'id_below_floor', 'schema_identity_drift']);
+const SCHEMA_KINDS = new Set(['id_reuse', 'type_change', 'tombstone_violation', 'missing_default', 'id_below_floor', 'schema_identity_drift']);
 
 /** The Water Counter's source with `extra` Drinks fields (name → id, type, default literal). */
 function waterSource(extra: Record<string, { id: string; type: string; default?: string }>): string {

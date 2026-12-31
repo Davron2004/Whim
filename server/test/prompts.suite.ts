@@ -553,7 +553,7 @@ async function testDeclaredFieldsThreading(): Promise<void> {
     clock: { now: () => 0 },
     bounds: { repairAttempts: 0 },
   });
-  const declaredFields = [{ collection: 'c1', id: 'f9', type: 'int' as const }];
+  const declaredFields = [{ collection: 'c1', id: 'f9', type: 'int' as const }, { collection: 'c4', id: 'f1', type: 'text' as const }];
   const request: GenerateRequest = { ...EDIT_WITH_SOURCE, app: { ...EDIT_WITH_SOURCE.app!, declaredFields } };
 
   const capture = captureLogs();
@@ -567,6 +567,11 @@ async function testDeclaredFieldsThreading(): Promise<void> {
   const generateUser = userContent((scripted.requests as CapturedRequest[])[1]?.request.messages ?? []);
   check('machine: the stated floor counts a declared field above the applied schema’s', generateUser.includes('collection "c1": new field IDs start above 9'));
   check('machine: the declared fields are named to the model', generateUser.includes('"id":"f9"'));
+  check('machine: a new collection is sent past the one only a saved version declares', generateUser.includes('a new collection takes the next free collection ID, "c5"'));
+  check(
+    'machine: only that collection may be reused as itself, with all its fields and defaults',
+    generateUser.includes('- collection "c4" is declared by a saved version') && !generateUser.includes('- collection "c1" is declared by a saved version'),
+  );
 }
 
 // ── §Tripwire 1: every vc-sdk runtime value export is documented ─────────────

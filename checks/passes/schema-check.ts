@@ -43,6 +43,12 @@
  * needs a default, exactly as it will on the device. Identity continuity ignores them (no rows live
  * under them). Folding them into the applied schema as retired columns would read a reuse as a
  * rollback across a tombstone and skip that default — the version would then refuse to open.
+ *
+ * A COLLECTION only declared fields name is burned too. Its table may be created by the saved version
+ * or by the candidate, whichever opens first, and the other must still open on it. The checker knows
+ * the saved version's fields but not their defaults, so a candidate that reuses the id must declare
+ * them all (then the saved version finds every column) and give each of its fields there a default
+ * (then the candidate can add what the saved version left out). Otherwise it takes a fresh id.
  */
 
 import { Diagnostic, DiagnosticKind } from '../contract';
@@ -277,13 +283,89 @@ function declaredTypeDiagnostics(
   return diagnostics;
 }
 
+/** The declared fields of each collection the applied schema does not hold (field id → its field),
+ *  keyed by collection id: collections that are burned though no table exists. */
+export function declaredOnlyCollections(
+  applied: AppliedSchema | undefined,
+  declared: readonly DeclaredField[] | undefined,
+): Map<string, Map<string, DeclaredField>> {
+  const held = new Set((applied?.collections ?? []).map((c) => c.id));
+  const collections = new Map<string, Map<string, DeclaredField>>();
+  for (const field of declared ?? []) {
+    if (held.has(field.collection)) continue;
+    const fields = collections.get(field.collection) ?? new Map<string, DeclaredField>();
+    collections.set(field.collection, fields.set(field.id, field));
+  }
+  return collections;
+}
+
+/** The next free collection id past every collection in `burned` (`c1` when there is none). */
+export function nextCollectionId(burned: AppliedSchema): string {
+  return `c${burned.collections.reduce((max, c) => Math.max(max, Number(c.id.slice(1))), 0) + 1}`;
+}
+
+/** Diagnoses a candidate collection that reuses an id only a saved version declares, unless both
+ *  versions can open in either order: every declared field is there, and every field has a default. */
+function declaredCollectionDiagnostics(
+  ctx: CheckContext,
+  burned: AppliedSchema,
+  incoming: SchemaArtifact,
+  anchor: { line: number; column: number },
+): Diagnostic[] {
+  const declaredOnly = declaredOnlyCollections(ctx.appliedSchema, ctx.declaredFields);
+  if (declaredOnly.size === 0) return [];
+  // Past the candidate's own collections as well, so the hint never names an id it already uses.
+  const freeId = nextCollectionId({
+    collections: [...burned.collections, ...Object.values(incoming.collections).map((c) => ({ id: c.id, active: [], retired: [] }))],
+  });
+  const diagnostics: Diagnostic[] = [];
+  for (const [collName, coll] of Object.entries(incoming.collections)) {
+    const declared = declaredOnly.get(coll.id);
+    if (!declared) continue;
+    const fields = Object.entries(coll.fields);
+    const present = new Set(fields.map(([, f]) => f.id));
+    const absent = [...declared.values()].filter((f) => !present.has(f.id));
+    if (absent.length > 0) {
+      const list = absent.map((f) => `\`${f.id}\` (${f.type})`).join(', ');
+      const hint = `Collection \`${collName}\` reuses ID \`${coll.id}\`, which a saved version of this app declares with fields this one leaves out: ${list}. If it is the same collection, declare them too, each with its type and a default; if it is a different one, use the next free collection ID \`${freeId}\`.`;
+      diagnostics.push({
+        kind: 'id_reuse',
+        severity: 'error',
+        line: anchor.line,
+        column: anchor.column,
+        symbol: coll.id,
+        message: `Schema id_reuse (${collName}): ${hint}`,
+        hint,
+      });
+      continue;
+    }
+    for (const [fieldName, field] of fields) {
+      if (field.default !== undefined) continue;
+      const hint = `Field \`${fieldName}\` in \`${collName}\` needs a default: a saved version of this app also declares collection \`${coll.id}\` and may already have stored rows without this field.`;
+      diagnostics.push({
+        kind: 'missing_default',
+        severity: 'error',
+        line: anchor.line,
+        column: anchor.column,
+        symbol: fieldName,
+        message: `Schema missing_default (${collName}.${fieldName}): ${hint}`,
+        hint,
+      });
+    }
+  }
+  return diagnostics;
+}
+
 /** The rules only an edit turn's inputs switch on: identity continuity against the applied schema,
- *  the allocation floor over the burned-id view, and the declared fields' fixed types. */
+ *  the allocation floor over the burned-id view, and what the declared fields burn. */
 function editTurnDiagnostics(ctx: CheckContext, incoming: SchemaArtifact, anchor: { line: number; column: number }): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   if (ctx.appliedSchema) diagnostics.push(...identityContinuityDiagnostics(ctx.appliedSchema, incoming, anchor));
   const burned = burnedSchema(ctx.appliedSchema, ctx.declaredFields);
-  if (burned) diagnostics.push(...allocationFloorDiagnostics(burned, incoming, anchor));
+  if (burned) {
+    diagnostics.push(...allocationFloorDiagnostics(burned, incoming, anchor));
+    diagnostics.push(...declaredCollectionDiagnostics(ctx, burned, incoming, anchor));
+  }
   if (ctx.declaredFields) diagnostics.push(...declaredTypeDiagnostics(ctx.appliedSchema, ctx.declaredFields, incoming, anchor));
   return diagnostics;
 }

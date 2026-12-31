@@ -91,6 +91,7 @@ the app (or of an app sharing its store) declares that `appliedSchema` does not 
 and never opened, or one a rollback left behind (decision #82). Each is a burned id with a fixed type: the
 allocation floor counts it and a candidate reusing it with another type is refused, while a candidate that
 names it still needs a default (the database has no column for it) and none is required to keep it. A
+collection only these fields name is burned as well (static-checks says when its id may be reused). A
 server built before the field strips it, since `app` is not strict, and checks against `appliedSchema` alone.
 Each `collection` and `id` SHALL be a burned id in the storage engine's alphabet (one lowercase letter, then
 digits) and each `type` one of the engine's closed field types, both taken from the engine's own contract,

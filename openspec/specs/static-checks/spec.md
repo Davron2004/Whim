@@ -229,7 +229,14 @@ maximum ordinal among that collection's active **and** retired columns. A field 
 below that floor SHALL produce an `id_below_floor` error diagnostic whose hint names the
 next free ID, even when `diffSchemas` alone would have classified the artifact as additive
 (reusing a never-allocated gap below the maximum is invisible to a diff but violates the
-allocation contract). Collections absent from the applied schema have no floor.
+allocation contract). Collections absent from the applied schema have no floor there.
+
+A collection that only the supplied declared fields name (a saved version declares it, the store never
+created it) SHALL count as burned: a candidate MAY reuse its id only when it declares every one of that
+collection's declared fields and gives every field in the collection a default, so that this version and
+the saved one can both open, whichever opens first. A missing declared field SHALL be an `id_reuse` error
+diagnostic on the collection whose hint names the missing fields and the next free collection id, and a
+field without a default SHALL be a `missing_default` error diagnostic.
 
 #### Scenario: Generation-time conflict caught before any run
 
@@ -261,6 +268,17 @@ allocation contract). Collections absent from the applied schema have no floor.
   source introduces `f5`
 - **THEN** the report contains an `id_below_floor` diagnostic — a tombstoned ID is burned and
   the floor counts it
+
+#### Scenario: A never-opened version's collection id is not reused for another collection
+
+- **WHEN** the declared fields name collection `c2` with `f1` and `f2`, the applied schema has no `c2`, and
+  the candidate declares `c2` without `f2`
+- **THEN** the report contains an `id_reuse` error diagnostic for `c2` naming `f2` and hinting at `c3`
+
+#### Scenario: The same never-opened collection may be kept
+
+- **WHEN** the candidate declares `c2` with `f1` and `f2`, each with its declared type and a default
+- **THEN** the report contains no schema diagnostic for `c2`
 
 ### Requirement: The kind vocabulary grows additively for the generation loop
 

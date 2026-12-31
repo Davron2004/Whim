@@ -989,6 +989,37 @@ async function testSchemaCheck(): Promise<void> {
     assertHasKind(other, 'type_change', 'a collection only a saved version declares still fixes its field types');
   });
 
+  /** The kinds the checker reports for `fields` under collection c2, which only a saved version declares. */
+  const DECLARED_C2 = [
+    { collection: 'c2', id: 'f1', type: 'text' },
+    { collection: 'c2', id: 'f2', type: 'int' },
+  ];
+  const reuseOfC2 = (fields: Record<string, { id: string; type: string; default?: string }>, collectionId = 'c2'): CheckReport =>
+    runStaticChecks(typedSource(fields, collectionId), { appliedSchema: { collections: [] }, declaredFields: DECLARED_C2 });
+  const SCHEMA_REFUSALS: DiagnosticKind[] = ['id_reuse', 'missing_default', 'type_change', 'id_below_floor'];
+
+  await test('schema (declared fields): a collection id only a saved version declares is refused for a collection without its fields, naming them and the next free id', () => {
+    const d = assertHasKind(reuseOfC2({ label: { id: 'f1', type: 'text', default: "''" } }), 'id_reuse', 'f2 is missing, so the saved version could not open on this table');
+    assert(d.symbol === 'c2' && d.hint.includes('`f2` (int)') && !d.hint.includes('`f1`') && d.hint.includes('`c3`'), `expected c2, the missing f2 and the free c3, got ${String(d.symbol)}: ${d.hint}`);
+    // The fields a different collection mints above the floor don't make the reuse safe either.
+    assertHasKind(reuseOfC2({ mood: { id: 'f3', type: 'text', default: "''" } }), 'id_reuse');
+  });
+
+  await test('schema (declared fields): reusing such a collection id needs a default on every field, its own additions included', () => {
+    const r = reuseOfC2({ label: { id: 'f1', type: 'text', default: "''" }, amount: { id: 'f2', type: 'int' }, note: { id: 'f3', type: 'text' } });
+    const symbols = r.diagnostics.filter((d) => d.kind === 'missing_default').map((d) => d.symbol);
+    assert(symbols.join(',') === 'amount,note', `expected amount and note, got ${symbols.join(',')}`);
+  });
+
+  await test('schema (declared fields): the same collection with every declared field and defaults is clean, and so is a fresh collection id', () => {
+    const same = reuseOfC2({ label: { id: 'f1', type: 'text', default: "''" }, amount: { id: 'f2', type: 'int', default: '0' }, note: { id: 'f3', type: 'text', default: "''" } });
+    const fresh = reuseOfC2({ label: { id: 'f1', type: 'int' } }, 'c3');
+    for (const kind of SCHEMA_REFUSALS) {
+      assertNoKind(same, kind);
+      assertNoKind(fresh, kind);
+    }
+  });
+
   await test('schema (declared fields): the burned view looks each declared field up once, not by scanning (linear in the request)', () => {
     // Every id the applied schema holds is a counting getter: a scan per declared field reads them
     // n² times; keyed lookups read each once.

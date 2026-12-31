@@ -19,7 +19,7 @@ import type {
   Usage,
   WireAppRecord,
 } from '@whim/contract';
-import { burnedSchema, scanStorageSurface } from '../../../checks/index';
+import { burnedSchema, declaredOnlyCollections, nextCollectionId, scanStorageSurface } from '../../../checks/index';
 import type { DeclaredField, StorageSurface } from '../../../checks/index';
 import type { DiagnosticKind } from '../../../checks/contract';
 import type { UnobservedPhase } from '../../../synthrun/contract';
@@ -439,7 +439,8 @@ async function failedAttempt(
  * The burned-ID context both code-writing turns carry (spec "Generation allocates burned field IDs
  * above the accumulated floor"). The floor is STATED numerically per collection and computed with
  * the storage engine's exported `burnedIdFloor` — the checker's own definition, never re-derived
- * here, so the prompt cannot teach a floor the check would not enforce.
+ * here, so the prompt cannot teach a floor the check would not enforce. The collections only a saved
+ * version declares, and the next free collection ID, come from the checker the same way.
  *
  * It asks the model to KEEP the existing IDs and to allocate above the floor; it deliberately does
  * NOT say "do not reuse these IDs", which read as "avoid c1/f1" — the precise opposite of what
@@ -461,6 +462,12 @@ function schemaContextFor(request: GenerateRequest): string {
     ...Object.entries(floors).map(
       ([collectionId, floor]) =>
         `- collection "${collectionId}": new field IDs start above ${floor} (the next free ID is "f${floor + 1}").`,
+    ),
+    ...(burned && burned.collections.length > 0 ? [`- a new collection takes the next free collection ID, "${nextCollectionId(burned)}".`] : []),
+    ...[...declaredOnlyCollections(appliedSchema, declared).keys()].map(
+      (collectionId) =>
+        `- collection "${collectionId}" is declared by a saved version and holds no data yet: reuse its ID only for that same collection, ` +
+        'declaring every one of its fields listed above and giving every field in it a default.',
     ),
     'Keep the existing collection and field IDs for every concept that already has one — the ' +
       "user's rows are stored under those IDs, and a different ID is a different, empty column. " +
