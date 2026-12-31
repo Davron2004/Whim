@@ -41,13 +41,14 @@ Launch the `git-cleaner` subagent (foreground, so any unexpected prompt surfaces
 
 - **cwd does not persist for subagents** (re-pinned to repo root on every Bash call), so every git command must be the verbatim form `git -C <absolute lane path> <subcommand> ...` — `cleanup_lane()` in bash-policy accepts exactly that path as in-lane. `cd` is unreliable; don't build the flow on it.
 - **Index-only rebuild** (`git reset --soft <base>` once, then per group boundary: `git read-tree <B>` + `git commit -m "<title>"`): never `reset --hard` / `checkout -- <path>` / `read-tree -u` — they materialize historical `.claude/` copies into the worktree and die on the sandbox. The final boundary MUST be TARGET_SHA itself, which makes tree identity true by construction.
+- **`Check-removal:` trailers survive.** `git log --format='%h %(trailers:key=Check-removal)' main..<TARGET>` lists them; put that list in the dispatch message.
 - One simple command at a time; no `;` `&` `|` `>` `<` backticks `$(` or newlines anywhere, including inside quoted commit messages.
 
 If the agent reports STATUS: blocked, fix the cause and `SendMessage` the SAME agent (its owners marker is bound to its agent id; a fresh agent needs the marker removed first). Never improvise history surgery yourself.
 
 ## Adjudicate (trust the gate, not the report)
 
-Run `./scripts/git-cleanup-check.sh` yourself. It verifies: branch tip tree == TARGET_TREE, TARGET still == TARGET_SHA (retroactive catch for anything that slipped the ref fence), backup ref intact. PASS prints the human apply + teardown commands. FAIL exit codes: 3 = grant/plumbing problem (incl. a target branch that doesn't exist), 4 = shared-state breach (target moved or backup gone — investigate before ANYTHING else), 5 = tree drift (not mergeable — send the agent back or abandon the branch; TARGET is untouched either way).
+Run `./scripts/git-cleanup-check.sh` yourself. It verifies: branch tip tree == TARGET_TREE, TARGET still == TARGET_SHA (retroactive catch for anything that slipped the ref fence), backup ref intact, and the removal ratchet passes over `merge-base main`..branch. PASS prints the human apply + teardown commands. FAIL exit codes: 3 = grant/plumbing problem (incl. a target branch that doesn't exist), 4 = shared-state breach (target moved or backup gone — investigate before ANYTHING else), 5 = tree drift (not mergeable — send the agent back or abandon the branch; TARGET is untouched either way), 6 = a lost `Check-removal:` trailer (send the agent back).
 
 On PASS, show the user `git log --oneline cleanup/<ID>-squashed` (the squash map is the deliverable they review) plus the agent's old→new mapping, then the ORCHESTRATOR itself applies the ref move and force-push:
 

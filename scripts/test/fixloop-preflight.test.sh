@@ -406,12 +406,14 @@ case_gatefull_picks_the_gate() {
 # have reproduced exactly the mistake being fixed.
 # ================================================================================================
 
-# new_cleanup_fixture <target-in-worktree: yes|no> -> prints fixture path
+# new_cleanup_fixture <target-in-worktree: yes|no> [drops-check] [squash message] -> prints fixture path
 # Lane names derive from target_branch=integration/run, so id=integration-run:
 #   cleanup branch  cleanup/integration-run-squashed   (single commit, tree identical to target)
 #   backup ref      backup/pre-cleanup-integration-run
+# With `drops-check`, the target removes an assertion and explains it in a Check-removal trailer;
+# <squash message> is the message of the single commit the rewrite leaves.
 new_cleanup_fixture() {
-  local in_worktree="$1" fx target_sha target_tree squashed
+  local in_worktree="$1" drops_check="${2:-}" squash_message="${3:-squashed}" fx target_sha target_tree squashed
   fx="$(mktemp -d "${TMPDIR:-/tmp}/whim-cleanup.XXXXXX")" || return 1
   # Resolve symlinks: on macOS $TMPDIR lives under /tmp -> /private/tmp, and `git worktree list`
   # reports the real path. The assertions compare full absolute paths, so both sides must agree.
@@ -420,6 +422,11 @@ new_cleanup_fixture() {
   fgit init -q -b main "$fx" >/dev/null 2>&1 || return 1
   mkdir -p "$fx/scripts" "$fx/.claude/fixloop/grants" || return 1
   cp "$REAL_CLEANUP" "$fx/scripts/git-cleanup-check.sh" || return 1
+  cp "$REPO/scripts/removal-ratchet.mjs" "$fx/scripts/" || return 1
+  ln -s "$REPO/node_modules" "$fx/node_modules" || return 1   # the ratchet parses with typescript
+  printf 'node_modules\n.claude/\n' > "$fx/.gitignore"
+  mkdir -p "$fx/checks/test"
+  printf '%s\n' 'ok(1, "one");' 'ok(2, "two");' > "$fx/checks/test/a.suite.ts"
   chmod +x "$fx/scripts/git-cleanup-check.sh"
 
   echo one > "$fx/file.txt"
@@ -428,14 +435,15 @@ new_cleanup_fixture() {
 
   fgit -C "$fx" switch -q -c integration/run >/dev/null 2>&1 || return 1
   echo two >> "$fx/file.txt"
+  [ "$drops_check" != drops-check ] || echo 'ok(1, "one");' > "$fx/checks/test/a.suite.ts"
   fgit -C "$fx" add -A >/dev/null 2>&1
-  fgit -C "$fx" commit -qm "work" >/dev/null 2>&1 || return 1
+  fgit -C "$fx" commit -qm "work" -m "Check-removal: two is covered by one" >/dev/null 2>&1 || return 1
   fgit -C "$fx" switch -q main >/dev/null 2>&1 || return 1
 
   target_sha="$(fgit -C "$fx" rev-parse integration/run)"
   target_tree="$(fgit -C "$fx" rev-parse 'integration/run^{tree}')"
   # A rewritten history whose tip TREE is byte-identical — what the cleanup lane must produce.
-  squashed="$(fgit -C "$fx" commit-tree "$target_tree" -m "squashed")" || return 1
+  squashed="$(fgit -C "$fx" commit-tree "$target_tree" -p main -m "$squash_message")" || return 1
   fgit -C "$fx" branch cleanup/integration-run-squashed "$squashed" >/dev/null 2>&1 || return 1
   fgit -C "$fx" branch backup/pre-cleanup-integration-run "$target_sha" >/dev/null 2>&1 || return 1
 
@@ -547,6 +555,27 @@ run_checkverdict() {
   printf '%s' "$text" > "$f"
   OUT="$("$REAL_FIXLOOP" checkverdict "$rc" "$f" "$@" 2>&1)"
   RC=$?
+}
+
+case_cleanup_keeps_check_removal_trailers() {
+  local fx out rc
+  fx="$(new_cleanup_fixture no drops-check "squashed")" || { fail "trailer fixture" "could not build cleanup fixture"; return; }
+  out="$(cd "$fx" && ./scripts/git-cleanup-check.sh 2>&1)"; rc=$?
+  assert_rc_is        "a squash that dropped a Check-removal trailer fails, tree identical or not" 6 "$rc" "$out"
+  assert_contains     "the failure names the trailer"  "$out" "lost a Check-removal trailer"
+  assert_contains     "and the file"                   "$out" "checks/test/a.suite.ts"
+  assert_not_contains "and prints no pass"             "$out" "CLEANUP GATE PASS"
+
+  fx="$(new_cleanup_fixture no drops-check "$(printf 'squashed\n\nCheck-removal: two is covered by one')")" || { fail "trailer fixture" "could not build cleanup fixture"; return; }
+  out="$(cd "$fx" && ./scripts/git-cleanup-check.sh 2>&1)"; rc=$?
+  assert_rc_zero  "a squash that carried the trailer over passes" "$rc" "$out"
+  assert_contains "with the cleanup verdict"                      "$out" "CLEANUP GATE PASS"
+
+  # Without node the ratchet cannot run: that is a failure too, never a pass.
+  rm "$fx/node_modules"
+  out="$(cd "$fx" && ./scripts/git-cleanup-check.sh 2>&1)"; rc=$?
+  assert_rc_nonzero   "a ratchet that cannot run fails the cleanup" "$rc" "$out"
+  assert_not_contains "and prints no pass either"                   "$out" "CLEANUP GATE PASS"
 }
 
 case_poll_absent_verdict_is_pending() {
@@ -1061,6 +1090,7 @@ case_negative_control
 case_gatefull_picks_the_gate
 case_cleanup_target_in_worktree
 case_cleanup_target_not_checked_out
+case_cleanup_keeps_check_removal_trailers
 case_poll_absent_verdict_is_pending
 case_poll_every_check_reported
 case_poll_required_check_must_pass

@@ -90,7 +90,7 @@ The orchestrator SHALL push the staging branch and open a draft PR against `main
 
 ### Requirement: History cleanup targets the staging branch before the final merge
 
-The git-cleanup lane SHALL be branch-parameterized: the grant records `target_branch`/`target_sha`/`target_tree`, the lane worktree derives its name from the target, and the tip-tree identity check compares against the recorded target tip. In the standard flow the target is the run's staging branch and cleanup runs after the branch is Sonar-clean and before the ready-for-review flip. On `CLEANUP GATE PASS` the orchestrator SHALL itself apply the ref move and force-push (`git push --force-with-lease origin integration/<run-id>`), with the pinned tree-identity check and the intact `backup/pre-cleanup-<id>` ref as the retained safety properties. Grouping SHALL fold Sonar-fix commits into the semantic commits whose code they touch; no standalone Sonar-fix commit survives cleanup. The cleaner SHALL still never name `main` as a write target; force-pushing `main` SHALL NOT be part of the standard flow.
+The git-cleanup lane SHALL be branch-parameterized: the grant records `target_branch`/`target_sha`/`target_tree`, the lane worktree derives its name from the target, and the tip-tree identity check compares against the recorded target tip. The outcome check SHALL also run the removal ratchet from the merge-base with `main` to the cleaned branch, and SHALL fail when a check removal lost its `Check-removal:` trailer. In the standard flow the target is the run's staging branch and cleanup runs after the branch is Sonar-clean and before the ready-for-review flip. On `CLEANUP GATE PASS` the orchestrator SHALL itself apply the ref move and force-push (`git push --force-with-lease origin integration/<run-id>`), with the pinned tree-identity check and the intact `backup/pre-cleanup-<id>` ref as the retained safety properties. Grouping SHALL fold Sonar-fix commits into the semantic commits whose code they touch; no standalone Sonar-fix commit survives cleanup. The cleaner SHALL still never name `main` as a write target; force-pushing `main` SHALL NOT be part of the standard flow.
 
 #### Scenario: Pre-merge cleanup run
 
@@ -101,6 +101,11 @@ The git-cleanup lane SHALL be branch-parameterized: the grant records `target_br
 
 - **WHEN** the staging branch carries Sonar-fix commits from quality-iteration rounds at cleanup time
 - **THEN** the rewritten history contains no standalone Sonar-fix commits; their content is absorbed into the semantic commits they touch, and the tip tree is unchanged
+
+#### Scenario: A squash drops a Check-removal trailer
+
+- **WHEN** the cleaned branch's tree is identical to the target's but no commit that touches a weakened check carries its `Check-removal:` trailer
+- **THEN** the cleanup gate fails and names the file
 
 #### Scenario: Run closure
 
