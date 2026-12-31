@@ -187,6 +187,38 @@ export async function runSavedDataTests(h: Harness): Promise<void> {
     }
   });
 
+  await h.test('saved-data: a copy of a version from before the app saved anything, made with its data, is known to hold it — through a rebuild, a switch, a continuation and a relaunch', async () => {
+    const state = newDeviceState();
+    try {
+      const { access, index } = accessOver(state);
+      const v1 = await access.install({ id: 'o', name: 'o', record: plainRecord('o'), bundleSource: 'V1', prompt: 'o V1' });
+      const first = (await access.activeId(v1))!;
+      const v2 = await access.update(v1, { record: { ...plainRecord('o'), manifest: { capabilities: ['storage'] }, schemaArtifact: NOTES }, bundleSource: 'V2', prompt: 'o V2' });
+      withEngine(state, 'o', NOTES, (engine) => engine.records.append('Notes', { title: 'kept' }));
+
+      const copy = await access.fork(v2, first, { data: 'copy' });
+      h.eq(copy.record.manifest.capabilities, [], 'precondition: no version of the copy declares storage');
+      h.eq(await access.hasSavedData(copy), true, 'its store holds the copied data, so copying it asks');
+      const fresh = await access.fork(v2, first, { data: 'fresh' });
+      h.eq([await access.hasSavedData(fresh), filesOf(state, fresh.id)], [false, []], 'a fresh copy of the same version holds nothing, and its store is not touched');
+
+      const rebuilt = await access.update(copy, { record: plainRecord('o'), bundleSource: 'C2', prompt: 'copy V2' });
+      h.eq(await access.hasSavedData(rebuilt), true, 'a rebuild of the copy keeps the answer');
+      await access.rollback(rebuilt, first);
+      const continuation = await access.continueSharingData(copy);
+      await access.remove(index.get(copy.id)!);
+      const relaunched = accessOver(state);
+      const member = relaunched.index.get(continuation.id)!;
+      h.eq(relaunched.access.engineAppId(member), copy.id, 'precondition: the continuation shares the copy’s store, the copy itself deleted');
+      h.eq(await relaunched.access.hasSavedData(member), true, 'a relaunched launcher still finds the data through the continuation');
+      const second = await relaunched.access.fork(member, undefined, { data: 'copy' });
+      h.eq(withEngine(state, second.id, NOTES, (engine) => engine.records.list('Notes').map((r) => r.title)), ['kept'], 'and a copy of it carries the row on');
+      h.eq(await relaunched.access.hasSavedData(second), true, 'which that copy is known to hold');
+    } finally {
+      disposeDeviceState(state);
+    }
+  });
+
   await h.test('saved-data: a version saved before versions kept their manifest cannot tell, so the store is read', async () => {
     const state = newDeviceState();
     try {
