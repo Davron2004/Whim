@@ -9,7 +9,7 @@
 import { Harness } from './harness';
 import { createMemoryStore, MapKVBackend } from '../../version-store';
 import { AppIndex } from '../app-index';
-import { StoreAccess, messageOf, storeIdOf } from '../store-access';
+import { StoreAccess, storeIdOf } from '../store-access';
 import { promptEnvelope } from '../prompt-envelope';
 import type { AppManifest, AppRecord } from '../../bridge/contract';
 import type { InstalledApp } from '../app-index';
@@ -19,6 +19,7 @@ import { PendingBuildStore } from '../pending-builds';
 import { RunJournalStore } from '../run-journal';
 import { TINT_NAMES, TINTS, type TintName } from '../../../design/tokens';
 import { deltaE, fallbackTint } from '../../../design/tints';
+import { messageOf } from '../../logging/message-of';
 
 const REC = (id: string): AppRecord => ({ appId: id, name: id, manifest: { capabilities: ['storage'] } });
 

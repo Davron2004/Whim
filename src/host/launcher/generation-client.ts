@@ -50,6 +50,7 @@ import type {
 
 import { log } from '../logging';
 import { CHANNELS } from '../logging/channels';
+import { messageOf } from '../logging/message-of';
 import { openXhrGenerateStream } from './xhr-transport';
 import {
   CONNECT_TIMEOUT_HINT,
@@ -352,10 +353,6 @@ function knownEventOf(type: GenerationEvent['type'], frame: Record<string, unkno
 
 function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError';
-}
-
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 /** Phase one for a unary success body (beta-1 D16): the route's body is always a known message,

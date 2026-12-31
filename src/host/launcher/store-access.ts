@@ -32,6 +32,7 @@ import { DataCopyError, type CopyStorage } from '../storage-engine/copy-contract
 import { sweepDataCopies, type DataCopyJournal } from './data-copy-journal';
 import { log } from '../logging';
 import { CHANNELS } from '../logging/channels';
+import { messageOf } from '../logging/message-of';
 
 /** Drop an installed app's per-app user-data store (the storage engine's SQLite db). Device →
  *  op-sqlite `db.delete()`; Node tests → a spy. Injected so store-access stays device-free. */
@@ -110,19 +111,6 @@ export class AppGoneError extends Error {
     super(`"${appId}" is no longer installed`);
     this.name = 'AppGoneError';
     this.appId = appId;
-  }
-}
-
-/** A thrown value as log text: an Error's message, a string as is, anything else as JSON (never
- *  "[object Object]"), falling back to its type when it has no JSON form. */
-export function messageOf(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (typeof e === 'string') return e;
-  try {
-    return JSON.stringify(e) ?? typeof e;
-  // eslint-disable-next-line no-restricted-syntax -- intentional: this renders a thrown value for a log line, so a value with no JSON form (cyclic, BigInt) reads as its type
-  } catch {
-    return typeof e;
   }
 }
 

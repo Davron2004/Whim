@@ -16,6 +16,7 @@ import { CHANNELS } from '../channels';
 import { REDACTED, isSensitiveField } from '../redact';
 import { LogRing } from '../ring-buffer';
 import { createSeam } from '../index';
+import { MESSAGE_CAP, messageOf } from '../message-of';
 import type { PostBatch } from '../sink';
 
 interface Sent {
@@ -336,6 +337,36 @@ export async function runLoggingTests(h: Harness): Promise<void> {
     seam.sink.configure({ enabled: false });
     await new Promise<void>(resolve => setTimeout(resolve, 40));
     h.eq(sent.length, 0, 'a disabled sink sends nothing');
+  });
+
+  // ── A thrown value as text (`message-of.ts`) ─────────────────────────────────────────────
+
+  await h.test('messageOf: primitives keep their value, NaN and the infinities included', () => {
+    h.eq(messageOf(Number.NaN), 'NaN', 'NaN is itself, not JSON null');
+    h.eq(messageOf(Number.NEGATIVE_INFINITY), '-Infinity', 'an infinity is itself');
+    h.eq(messageOf(12n), '12', 'a bigint keeps its digits');
+    h.eq(messageOf(false), 'false', 'a boolean is itself');
+    h.eq(messageOf(Symbol('x')), 'symbol', 'a symbol reads as its type');
+  });
+
+  await h.test('messageOf: an error-like object that is no Error reads as its message', () => {
+    const foreign = Object.defineProperty({ code: 13 }, 'message', { value: 'disk full', enumerable: false });
+    h.eq(messageOf(foreign), 'disk full', 'a non-enumerable message is found before any JSON');
+    h.eq(messageOf({ message: 'plain', code: 1 }), 'plain', "a plain object's message wins over its JSON");
+    h.eq(messageOf({ message: 7 }), '{"message":7}', 'a message that is not text is only part of the JSON');
+    const hostile = Object.defineProperty({}, 'message', { get: () => { throw new Error('no'); } });
+    h.eq(messageOf(hostile), 'object', 'a message that cannot be read never throws out of the log line');
+  });
+
+  await h.test('messageOf: whatever was thrown, the text is bounded', () => {
+    const huge = 'x'.repeat(50_000);
+    for (const thrown of [huge, new Error(huge), { rows: huge }]) {
+      const text = messageOf(thrown);
+      h.eq(text.length, MESSAGE_CAP, 'the text is cut at the cap');
+      h.ok(text.endsWith('…'), 'and says it was cut');
+    }
+    const exact = 'y'.repeat(MESSAGE_CAP);
+    h.eq(messageOf(exact), exact, 'text that just fits is left whole');
   });
 
   // ── The migration is complete (chain-E) ──────────────────────────────────────────────────

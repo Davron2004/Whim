@@ -21,6 +21,7 @@ import { readAppliedSchema } from './engine';
 import { SqlBindValue } from './marshal';
 import { AppliedSchema } from './schema';
 import { SqlExecutor } from './sql-executor';
+import { messageOf } from '../logging/message-of';
 import { CopyReport, DataCopyError, DataCopyErrorKind, isSupersetSchema } from './copy-contract';
 
 /** One connection to one store file. */
@@ -67,19 +68,6 @@ function sqliteCode(err: unknown): number | undefined {
   if (typeof errcode === 'number') return errcode % 256; // the primary code of an extended one
   const message = messageOf(err);
   return ERRSTR_CODES.find(([text]) => message.includes(text))?.[1];
-}
-
-/** The text of a thrown value of any shape: an Error's message, a string, a primitive, or the
- *  `message` of a plain object (a native binding may reject with one). Never stringifies an object. */
-export function messageOf(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === 'string') return err;
-  if (typeof err === 'number' || typeof err === 'boolean' || typeof err === 'bigint') return String(err);
-  if (typeof err === 'object' && err !== null) {
-    const { message } = err as { message?: unknown };
-    if (typeof message === 'string') return message;
-  }
-  return `non-Error ${err === null ? 'null' : typeof err} thrown`;
 }
 
 type Phase = 'source' | 'snapshot' | 'verify';

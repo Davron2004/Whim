@@ -6,20 +6,10 @@
  */
 import { log } from '../logging';
 import { CHANNELS } from '../logging/channels';
+import { messageOf } from '../logging/message-of';
 import type { AppInfo } from './app-info';
 import type { StoreListing } from './release-config';
 import type { MinimumBuilds } from './server-probe';
-
-function messageOf(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === 'string') return err;
-  try {
-    return JSON.stringify(err) ?? 'non-serializable error value';
-  // eslint-disable-next-line no-restricted-syntax -- intentional: JSON.stringify throws only on a circular or BigInt-bearing value, and the sentinel below is already the useful string
-  } catch {
-    return 'non-serializable error value';
-  }
-}
 
 /**
  * True only when a minimum was read AND the installed build is below it on its own platform — the

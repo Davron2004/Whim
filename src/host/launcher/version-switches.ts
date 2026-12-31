@@ -12,11 +12,12 @@
  * copy being made, a switch landing). Running, queueing and dropping each log at debug level.
  */
 import type { InstalledApp } from './app-index';
-import { messageOf, type StoreAccess } from './store-access';
+import type { StoreAccess } from './store-access';
 import type { ToastApi } from '../ui/Toast';
 import { COPY, versionSwitchToast } from './copy';
 import { log } from '../logging';
 import { CHANNELS } from '../logging/channels';
+import { messageOf } from '../logging/message-of';
 
 export interface VersionSwitchDeps {
   access: StoreAccess;
