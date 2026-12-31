@@ -106,6 +106,14 @@ accumulated union's per-collection maximum ordinal, counting retired columns as 
 generation-time complement to the launch-time fail-closed guard: the guard catches a conflicting artifact
 before the bundle runs, and this contract keeps the harness from producing one in the first place.
 Divergent same-named fields under distinct burned IDs remain permitted and distinct across group members.
+A collection that only a saved version of a group member declares is burned too: a generation SHALL either keep
+it as that same collection, with all its declared fields and a default on every field, or use a fresh collection ID.
+
+#### Scenario: A never-opened version still opens after a later change
+
+- **WHEN** a version that adds a collection is never opened, the person goes back to the version before it, and a
+  change made from there also adds a collection
+- **THEN** the delivered change and the never-opened version both open on the shared data, whichever opens first
 
 #### Scenario: A sharer's new field lands above the founder's highest ID
 

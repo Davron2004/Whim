@@ -31,7 +31,7 @@ import { storageContinuityPass } from './passes/storage-continuity';
 export { scanStorageSurface } from './storage-surface';
 export type { StorageSurface } from './storage-surface';
 // The burned-id view the schema pass enforces; the server states its floor from the same function.
-export { burnedSchema } from './passes/schema-check';
+export { burnedSchema, declaredOnlyCollections, nextCollectionId } from './passes/schema-check';
 export type { DeclaredField } from './internal/scope';
 
 /** Passes that run once the source parses, in order. Manifest extraction runs before the

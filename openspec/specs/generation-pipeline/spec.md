@@ -502,6 +502,11 @@ concepts, strictly above the floor. It SHALL NOT instruct the model to avoid the
 an existing id is what the user's data is stored under, and only a *reallocation* of a retired or
 occupied id is forbidden.
 
+It SHALL also state the next free collection id, past every collection the store holds or a saved version
+declares, and name each collection only a saved version declares with the rule the checker enforces on it
+(static-checks): reuse the id only for that same collection, with all its declared fields and a default on
+every field.
+
 #### Scenario: The floor reaches the model
 
 - **WHEN** a request carries an applied schema whose highest ordinal in a collection is 7
