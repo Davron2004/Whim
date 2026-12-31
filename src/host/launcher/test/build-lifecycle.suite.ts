@@ -12,7 +12,7 @@
  */
 
 import { Harness } from './harness';
-import { changeFrom, rebuild } from './change-rig';
+import { changeFrom, forgetWhereItWasCopied, rebuild } from './change-rig';
 import { MapKVBackend } from '../../version-store';
 import { AttemptInFlight, PendingBuildStore } from '../pending-builds';
 import type { InstalledApp } from '../app-index';
@@ -35,6 +35,7 @@ import {
 import { RunJournalStore } from '../run-journal';
 import { EMPTY_RUN_AGGREGATES, STALL_MS, changeOf, livenessOf, withStreamEvent } from '../prompt-flow';
 import { attemptName } from '../grid-composition';
+import { onOlderVersion, versionStanding } from '../history-logic';
 import { sampleLive } from '../home-live';
 import type { MakingScreen, RunSignals } from '../prompt-flow';
 import { makingProgress } from '../making-progress';
@@ -44,7 +45,7 @@ import { tileOf } from '../tile-identity';
 import { fallbackTint } from '../../../design/tints';
 import { TINT_NAMES, TINTS } from '../../../design/tokens';
 import { AppIndex } from '../app-index';
-import { createMemoryStore } from '../../version-store';
+import { createMemoryStore, MemoryFs, VersionStore } from '../../version-store';
 import type { WireAppRecord } from '@whim/contract';
 
 const WIRE: WireAppRecord = {
@@ -86,11 +87,12 @@ function fakeAccess(opts: {
 
 /** A real `StoreAccess` over a memory version store and a fresh index: install, then rebuild THAT
  *  app, the way the device does. */
-function realAccess(): { index: AppIndex; access: StoreAccess } {
+function realAccess(): { index: AppIndex; access: StoreAccess; files: MemoryFs } {
   let t = 1_700_000_000_000;
   const index = new AppIndex(new MapKVBackend());
-  const store = createMemoryStore({ autoCompact: false, now: () => (t += 1000) });
-  return { index, access: new StoreAccess({ store, index }) };
+  const files = new MemoryFs();
+  const store = new VersionStore({ backend: files, config: { autoCompact: false, now: () => (t += 1000) } });
+  return { index, access: new StoreAccess({ store, index }), files };
 }
 
 /** A wire record whose manifest declares a tile (`defineApp({ tint, icon })`). */
@@ -266,11 +268,11 @@ export async function runBuildLifecycleTests(h: Harness): Promise<void> {
 
   /** An app with two versions, on its newest. */
   async function twoVersions() {
-    const { index, access } = realAccess();
+    const { index, access, files } = realAccess();
     const app = await access.install({ id: 'app-1', name: 'Brew Timer', record: { appId: 'app-1', name: 'Brew Timer', manifest: { capabilities: [] } }, bundleSource: 'V1', prompt: 'p1' });
     const v1 = (await access.activeId(app))!;
     await rebuild(access, app, { record: app.record, bundleSource: 'V2', prompt: 'p2' });
-    return { index, access, app, v1, v2: (await access.activeId(app))! };
+    return { index, access, files, app, v1, v2: (await access.activeId(app))! };
   }
   const versionIds = async (access: StoreAccess, app: InstalledApp) => (await access.timeline(app)).map((version) => version.id);
 
@@ -297,6 +299,30 @@ export async function runBuildLifecycleTests(h: Harness): Promise<void> {
     h.eq([await versionIds(access, app), await access.activeId(app)], [[v2, v1], v2], 'the app gained no version and lost none');
     h.eq(index.list().map((entry) => entry.storageGroupId), [undefined, undefined], 'and neither shares saved data');
   });
+
+  for (const made of ['now', 'by an older Whim'] as const) {
+    await h.test(`landing: a copy (made ${made}) with no change of its own keeps every version up to the one it was copied from: going back while it is changed moves nothing and makes no second copy`, async () => {
+      const { index, access, files, app, v1, v2 } = await twoVersions();
+      const copy = await access.fork(app);
+      if (made !== 'now') await forgetWhereItWasCopied(files, copy);
+      await rebuild(access, app, { record: app.record, bundleSource: 'V3', prompt: 'p3' }); // the app moves on; the copy never holds this
+      const change = await changeFrom(access, copy);
+      await access.rollback(copy, v1);
+      const standing = async () => versionStanding(await access.timeline(copy), await access.activeId(copy));
+      h.eq([await versionIds(access, copy), onOlderVersion((await standing())!)], [[v2, v1], true], 'back on version 1, version 2 is still listed, a change asks where it goes, and the app’s version 3 is not there');
+
+      const landed = await deliverResult({ access, appId: copy.id, change, text: 'add a chime', wire: WIRE });
+      h.eq([landed.id, index.list().length], [copy.id, 2], 'the change is the copy’s own next version, on no other app');
+      const line = await versionIds(access, copy);
+      h.eq([line.slice(1), (await access.history(copy)).map((version) => version.id)], [[v2, v1], line], 'after the version it was made from');
+      await access.rollback(copy, v1);
+      h.eq(await versionIds(access, copy), line, 'and going back again loses none');
+
+      // A copy of the copy, from its oldest version: that one is all it holds.
+      const second = await access.fork(copy, v1);
+      h.eq([await versionIds(access, second), (await versionIds(access, app)).length], [[v1], 3], 'a copy of version 1 of the copy holds version 1 alone, and the app its own three');
+    });
+  }
 
   await h.test('pre-tint record: a rebuild keeps the tile it showed (its fallback, a stray colour ignored), though the wire ranks another tint', async () => {
     const { index, access } = realAccess();
