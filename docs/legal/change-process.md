@@ -126,7 +126,7 @@ Send it before the changed page goes live, and log it:
 | | Apple | Same change | PermissionKit Significant Change API | Not sent: the app doesn't call it yet (issue #86) |
 | 2026-10-31 | Google Play | Privacy policy (beta waitlist: express news consent, removal fingerprint, Google Cloud and Zoho receives), effective 2026-11-03 | Play Console → Age signals → Significant changes | en-US and fr-CA descriptions (waitlist-hardening rollout) |
 | | Apple | Same change | PermissionKit Significant Change API | Not sent: the app doesn't call it yet (issue #86) |
-| To be filed before publishing | Google Play | Privacy policy (beta waitlist only for news and only with the box ticked, no email invitations, no addresses given to Google; Android testers group), effective 2027-01-05 | Play Console → Age signals → Significant changes | |
+| 2026-12-31 | Google Play | Privacy policy (beta waitlist only for news and only with the box ticked, no email invitations, no addresses given to Google; Android testers group), effective 2027-01-05 | Play Console → Age signals → Significant changes | en-US and fr-CA descriptions (listed in the console; can be cancelled until 2027-01-03) |
 | | Apple | Same change | PermissionKit Significant Change API | Not sent: the app doesn't call it yet (issue #86) |
 
 ## 9. Other triggers
