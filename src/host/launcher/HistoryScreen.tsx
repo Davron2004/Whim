@@ -140,11 +140,12 @@ const RowsMove = React.createContext<typeof REFLOW | undefined>(undefined);
 /** The window in which the rows move: opened by the person's own action (a row opened or closed,
  *  "Use this version", its Undo) and closed once what it changed has come to rest. Outside it, what
  *  arrives or measures on its own (an open row's added-fields or hidden-data line, a late text
- *  measure, a re-read) lands at once. Reanimated 4.6 registered a view's transition only after the
- *  commit that set it (4.8 registers it before that commit is drawn), so `act`'s change still waits
- *  for the commit that opened the window, and the window closes only after its change: either way
- *  the change moves and nothing after the window does. `hold` keeps it open until an action's
- *  re-read has landed; one that lands after History has gone starts nothing. */
+ *  measure, a re-read) lands at once. `act`'s change waits for the commit that opened the window,
+ *  for the actions of a row that closes: a view fades out only with the `exiting` it was last drawn
+ *  with, and it gets one only while the window is open (`useClosingFades`), so closing the row in the
+ *  commit that opens the window drops its actions with no fade. The rows' moves need no such wait:
+ *  Reanimated registers `layout` before the commit that sets it is drawn. `hold` keeps the window
+ *  open until an action's re-read has landed; one that lands after History has gone starts nothing. */
 function usePersonsMove() {
   const [open, setOpen] = useState(false);
   const committed = useRef(false);
