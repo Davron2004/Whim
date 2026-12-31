@@ -16,7 +16,7 @@ import { SEED_VERSION } from '../seed';
 import { grantConsent } from '../ai-consent';
 import { acceptTerms } from '../terms-acceptance';
 import { acknowledgeOwnServer, saveServerUrl } from '../server-address';
-import { resetNativeStorage } from './native-storage';
+import { failNativeStorageWritesWhen, resetNativeStorage } from './native-storage';
 import { androidBack, renderScreen, unmountScreen, captureTimeouts, textOf, hostType } from './react-screen';
 import { testAppInfo } from './client-fixtures';
 import { json, settle, waitFor, withLauncher } from './rendered-launcher';
@@ -257,6 +257,28 @@ export async function runLauncherInteractionTests(h: Harness): Promise<void> {
       h.eq(index.get('water-counter'), record, 'the record is unchanged');
       await TestRenderer.act(async () => tile(tree, 'Water Counter').props.onPress());
       await waitFor(() => tree.root.findAllByType(MiniAppView).length === 1, 'the restored app to open');
+    });
+  });
+
+  await h.test('delete: one that cannot be written down says so and changes nothing; the next one works', async () => {
+    await withLauncher({ examples: true, server: idle }, async ({ tree, kv }) => {
+      await ready(tree);
+      const before = tileLabels(tree);
+      const restore = failNativeStorageWritesWhen(({ id, key }) => id === 'whim.launcher' && key.startsWith('purge:'));
+      try {
+        await longPress(tree, 'Water Counter');
+        await chooseRow(tree, COPY.actionDelete);
+      } finally {
+        restore();
+      }
+      h.eq(toastOf(tree), { message: COPY.removeFailed }, 'the toast says it couldn’t, with nothing to undo');
+      h.eq(tileLabels(tree), before, 'the tile is where it was');
+      const plate = tile(tree, 'Water Counter');
+      h.ok(plate.props.disabled !== true && plate.props.accessibilityElementsHidden !== true, 'not leaving, and open to a tap');
+      h.eq([new PendingPurgeStore(kv).list(), new AppIndex(kv).has('water-counter')], [[], true], 'nothing is armed and the app is installed');
+      await longPress(tree, 'Water Counter');
+      await chooseRow(tree, COPY.actionDelete);
+      h.eq(toastOf(tree)?.action, COPY.toastUndo, 'once storage takes it, Delete works');
     });
   });
 

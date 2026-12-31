@@ -182,6 +182,12 @@ export class RunJournalStore {
     return this.read(JOURNAL_KEY(launcherId));
   }
 
+  /** Whether anything is stored as the attempt's journal, readable or not (`get` reads an unreadable
+   *  one as absent): what a deletion reads back. */
+  has(launcherId: string): boolean {
+    return this.kv.getString(JOURNAL_KEY(launcherId)) != null;
+  }
+
   /** A successful attempt's retained report for an app, or `null`. */
   getLastRun(appId: string): RunJournal | null {
     return this.read(LAST_RUN_KEY(appId));

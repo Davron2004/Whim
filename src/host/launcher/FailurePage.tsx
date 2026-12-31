@@ -73,8 +73,9 @@ export interface FailurePageProps {
   onChange: () => void;
   /** Run the same attempt again; absent when there is no attempt left to run. */
   onRetry?: () => void;
-  /** Discard the attempt; absent when there is none to discard. */
-  onDismiss?: () => void;
+  /** Discard the attempt; absent when there is none to discard. False: it could not be, nothing
+   *  changed, and the page says so (a toast would be under the sheet). */
+  onDismiss?: () => boolean;
   /** "Not now" on a run only a newer Whim can finish: leave the page, the attempt kept. */
   onNotNow?: () => void;
   /** Set only when this failure just replaced a live run's page: the failure haptic it plays once. */
@@ -105,6 +106,12 @@ export default function FailurePage(props: Readonly<FailurePageProps>) {
   const { kind, reason, rephraseHelps, changing, journal = null, attemptStarted = false, notice, offline = false, onChange, onRetry, onDismiss, onNotNow, announce } = props;
   const s = styles(useTokens());
   const [open, setOpen] = useState(false);
+  const [discardFailed, setDiscardFailed] = useState(false);
+  const discard = () => {
+    const discarded = onDismiss?.() ?? true;
+    if (!discarded) haptics.play('failure');
+    setDiscardFailed(!discarded);
+  };
   // The frame the page first shows a live failure is the one the failure confirms.
   useEffect(() => {
     if (announce == null || announced.has(announce)) return;
@@ -159,9 +166,10 @@ export default function FailurePage(props: Readonly<FailurePageProps>) {
         ) : null}
         {showWhatHappened && open ? rows.map((row) => <GroupedRow key={row.key} title={row.text} />) : null}
       </GroupedSection>
+      {discardFailed ? <Notice tone="danger" message={COPY.removeFailed} /> : null}
       {onDismiss ? (
         <View style={s.discard}>
-          <Button label={COPY.actionDiscard} variant="danger" size="medium" icon="trash-2" onPress={onDismiss} />
+          <Button label={COPY.actionDiscard} variant="danger" size="medium" icon="trash-2" onPress={discard} />
         </View>
       ) : null}
     </KeyboardShell>

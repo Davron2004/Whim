@@ -19,6 +19,7 @@ import { LAYOUT, SPACE } from '../../design/tokens';
 import { haptics } from '../haptics';
 import { log } from '../logging';
 import { CHANNELS } from '../logging/channels';
+import { messageOf } from '../logging/message-of';
 import { ContextMenu, type MenuAnchor, type MenuRow } from '../ui/ContextMenu';
 import { AppTile, type TileEntrance, type TilePresence } from '../ui/AppTile';
 import { drawsName, gridLayout, LABEL_MEASURE_BUDGET_MS, labelsMeasured, rowLabelLines, type GridLayout, type LabelCell, type MeasuredLabels } from '../ui/AppTile-geometry';
@@ -90,11 +91,12 @@ export interface HomeScreenProps {
   onFork: (app: InstalledApp, opts: ForkOptions) => Promise<InstalledApp | null>;
   /** Delete: hide the app and arm its purge. The toast's Undo calls `onUndoDelete`, which answers
    *  whether the app was restored; the toast ending (however) calls `onSettleDelete`, which
-   *  completes the purge. */
+   *  completes the purge. Throws when it could not be armed: nothing is hidden, and Home says so. */
   onDelete: (app: InstalledApp) => void;
   onUndoDelete: (app: InstalledApp) => boolean;
   onSettleDelete: (app: InstalledApp) => void;
-  /** Discard: hide these attempts and arm their purges; Undo and the toast's end as for Delete. */
+  /** Discard: hide these attempts and arm their purges, all or none; Undo, the toast's end and a
+   *  failure as for Delete. */
   onDiscard: (recs: readonly PendingBuildRecord[]) => void;
   onUndoDiscard: (recs: readonly PendingBuildRecord[]) => boolean;
   onSettleDiscard: (recs: readonly PendingBuildRecord[]) => void;
@@ -396,8 +398,22 @@ export default function HomeScreen({
     if (!restored) toast.show({ message: COPY.undoTooLateToast });
   };
 
+  /** Arms a delete or a discard, and answers whether it is: one that could not be written down leaves
+   *  everything as it was, and is said. */
+  const armed = (operation: 'delete' | 'discard', arm: () => void): boolean => {
+    try {
+      arm();
+      return true;
+    } catch (e) {
+      log.warn(CHANNELS.app, 'delete or discard could not be armed', { operation, detail: messageOf(e) });
+      haptics.play('failure');
+      toast.show({ message: COPY.removeFailed });
+      return false;
+    }
+  };
+
   const discard = (recs: readonly PendingBuildRecord[]) => {
-    onDiscard(recs);
+    if (!armed('discard', () => onDiscard(recs))) return;
     haptics.play('warning');
     toast.show({
       message: recs.length === 1 ? COPY.discardedToast : discardedManyToast(recs.length),
@@ -408,8 +424,8 @@ export default function HomeScreen({
 
   // M18: the tile leaves; Undo turns it back while it still leaves, or plays its return once gone.
   const remove = (app: InstalledApp) => {
+    if (!armed('delete', () => onDelete(app))) return;
     departures.leave(app.id);
-    onDelete(app);
     haptics.play('warning');
     const undo = () => {
       const restored = onUndoDelete(app);

@@ -769,7 +769,8 @@ thresholds live in one constant with the run that measured them):
 
 A connection problem before anything was made (plan can't reach the server) is not a failure: the page
 stays and shows a `Notice` with Try again. Changing an app adds "Your current version still works."
-Discard is a `danger` button in the body; discarding shows a 6 s Undo toast.
+Discard is a `danger` button in the body; discarding shows a 6 s Undo toast. A Discard the phone could not write
+down changes nothing: the page stays with a `danger` `Notice`, "Couldn't remove this right now." (on Home, a toast).
 
 ## 9. Screens and flows
 
