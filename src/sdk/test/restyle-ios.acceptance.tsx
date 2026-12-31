@@ -71,11 +71,11 @@ try {
     }
   }
 
-  // ── From 135%, paired buttons and labelled steppers stack ────────────────────
+  // ── From 135%, paired buttons stack and labelled steppers wrap ───────────────────
   {
     assert.deepStrictEqual(styleOf(top(<Button label="Export" variant="secondary" />)).flex, '1 1 100%', 'a button takes a line of its own, so two in a Row stack');
     const stepper = top(<Stepper label="Laps" value={2} onChange={() => {}} />);
-    assert.deepStrictEqual(styleOf(stepper).flexDirection, 'column', 'a labelled stepper puts its label above the capsule');
+    assert.deepStrictEqual([styleOf(stepper).flexDirection, styleOf(stepper).flexWrap], ['row', 'wrap'], 'a labelled stepper keeps its label beside the capsule while both fit, and above it when they do not');
     const ring = mount(<ProgressBar variant="ring" value={0.4} label="2:30" />).root.find((n) => n.type === 'span');
     assert.deepStrictEqual(styleOf(ring).position, undefined, 'the ring label moves under the ring');
   }

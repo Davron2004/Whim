@@ -16,7 +16,8 @@
 // both schemes on both platforms, and that a segmented control keeps every label inside its segment
 // up to 200% text on a 360-wide phone, one option per line from 135% (issues #200, #208), and that paired buttons
 // stack from there in a Row and in a two-column Grid (issue #250) while a keypad keeps its columns, that a bar
-// chart's labels are never cut (issue #251), and that the last row of anything an app renders scrolls
+// chart's labels are never cut (issue #251), that an icon stays beside its words and a stepper's value inside its
+// capsule, and that the last row of anything an app renders scrolls
 // clear of the orb (issue #327). Not part of `invariants/` (owner-authored); the invariant it
 // motivates is drafted in openspec/changes/design-system-v1/invariant-proposal.md.
 //
@@ -185,6 +186,39 @@ function Home() {
   );
 }
 export default defineApp({ name: 'Calculator', initial: 'Home', screens: { Home }, capabilities: [] });
+`);
+/** Icons beside words that fit a line on their own but not with the icon, in the layouts apps put them in,
+ *  and steppers whose label fits beside the capsule at every size (Laps) or not at large text. */
+const ICON_LINES = { danger: 'danger · Over budget', caption: 'Give the walk a name to save it', stacked: 'Fifteen minutes left', amid: 'Milk, bread and butter', pair: 'Two icons, one line here' };
+const LARGE_TEXT = await bundleSource(`import { defineApp, Screen, Stack, Row, Card, Icon, Text, Spacer, Badge, Stepper } from 'vc-sdk';
+const LINES = ${JSON.stringify(ICON_LINES)};
+const none = () => undefined;
+function Home() {
+  return (
+    <Screen title="Large text">
+      <Stack>
+        <Card>
+          <Stack>
+            <Row gap="sm"><Icon name="circle-alert" color="danger" /><Text color="danger">{LINES.danger}</Text></Row>
+            <Row gap="xs"><Icon name="circle-alert" size="sm" color="danger" /><Text size="caption" color="danger">{LINES.caption}</Text></Row>
+            <Row gap="none"><Icon name="trophy" size="lg" /><Stack gap="none"><Text>{LINES.stacked}</Text><Text size="caption">Leading</Text></Stack></Row>
+            <Row justify="between"><Row><Icon name="coffee" /><Text>Tea</Text></Row><Text>3</Text></Row>
+            <Row><Icon name="coffee" /><Text>{LINES.amid}</Text><Spacer /><Badge label="New" /></Row>
+            <Row><Icon name="coffee" /><Icon name="heart" /><Text>{LINES.pair}</Text></Row>
+          </Stack>
+        </Card>
+        <Card>
+          <Stack>
+            <Stepper label="Laps" value={3} onChange={none} />
+            <Stepper label="Glasses of water today" value={12} onChange={none} />
+            <Row justify="between"><Text>Hours</Text><Stepper value={1.5} step={0.5} onChange={none} /></Row>
+          </Stack>
+        </Card>
+      </Stack>
+    </Screen>
+  );
+}
+export default defineApp({ name: 'Large text', initial: 'Home', screens: { Home }, capabilities: [] });
 `);
 const TIP_SPLITTER = await bundleSource(await readFile(join(ROOT, 'fixtures/tip-splitter.app.tsx'), 'utf8'));
 
@@ -673,6 +707,57 @@ async function keypadAtScale(browser, fontScale) {
   await page.close();
 }
 
+/** An icon in a Row stays beside the words after it, which wrap in what it leaves of the line; a
+ *  Stepper's value keeps the capsule's fill above and below it, and its label its place beside the
+ *  capsule while both fit (system.md §7.2). */
+async function largeTextAtScale(browser, fontScale) {
+  const tag = `ios/light/${Math.round(fontScale * 100)}%:`;
+  const theme = { platform: 'ios', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale, increaseContrast: false };
+  const { page, realm, errors } = await openRealm(browser, theme, { app: LARGE_TEXT, ready: 'Large text', viewport: { width: 360, height: 1400 } });
+  if (process.env.WHIM_SDK_SHOTS) await page.screenshot({ path: join(process.env.WHIM_SDK_SHOTS, `large-text-${Math.round(fontScale * 100)}.png`) });
+  const { lines, short, steppers } = await realm.evaluate((words) => {
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    };
+    const span = (text) => [...document.querySelectorAll('span')].find((el) => el.textContent === text);
+    const beside = (text) => {
+      let item = span(text);
+      while (item.previousElementSibling?.tagName !== 'svg') item = item.parentElement;
+      const row = getComputedStyle(item.parentElement);
+      const icons = [];
+      for (let at = item.previousElementSibling; at?.tagName === 'svg'; at = at.previousElementSibling) icons.push(box(at));
+      return { icons, words: box(item), gap: Number.parseFloat(row.columnGap), row: box(item.parentElement) };
+    };
+    return {
+      lines: Object.fromEntries(Object.entries(words).map(([name, text]) => [name, beside(text)])),
+      short: { ...beside('Tea'), line: Number.parseFloat(getComputedStyle(span('Tea')).lineHeight) },
+      steppers: [...document.querySelectorAll('[role="spinbutton"]')].map((group) => {
+        const label = group.parentElement.firstElementChild;
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        const value = [...group.children].find((el) => el.tagName === 'SPAN');
+        return { capsule: box(group.firstElementChild), group: box(group), value: box(value), label: box(range), text: label.textContent, row: box(group.parentElement) };
+      }),
+    };
+  }, ICON_LINES);
+  for (const [name, { icons, words, gap, row }] of Object.entries({ ...lines, short })) {
+    const near = Math.abs(words.left - icons[0].right - gap) < 0.1;
+    const level = icons.every((icon) => icon.top >= words.top - 0.1 && icon.bottom <= words.bottom + 0.1);
+    check(`${tag} the words after an icon are beside it, inside their row (${name})`, near && level && words.right <= row.right + 0.1, JSON.stringify({ icons, words, row }));
+  }
+  check(`${tag} a word that fits is on one line`, Math.abs(short.words.bottom - short.words.top - short.line) < 0.1, JSON.stringify(short));
+  for (const { capsule, group, value, label, text, row } of steppers) {
+    const room = [value.top - capsule.top, capsule.bottom - value.bottom];
+    check(`${tag} the stepper of ${text}: 5.5 px of its capsule above and below the value's line, inside its target`, room.every((side) => Math.abs(side - 5.5) < 0.1) && group.top <= capsule.top && group.bottom >= capsule.bottom && group.bottom - group.top >= 44, JSON.stringify({ capsule, group, value }));
+    const beside = label.right <= group.left && label.top < group.bottom && label.bottom > group.top;
+    const fits = text !== 'Glasses of water today' || fontScale < 1.35;
+    check(`${tag} the stepper of ${text}: its label is ${fits ? 'beside' : 'above'} it`, fits ? beside && Math.abs(group.right - row.right) < 0.1 : label.bottom <= group.top && Math.abs(group.left - row.left) < 0.1, JSON.stringify({ label, group, row }));
+  }
+  check(`${tag} no page error`, errors.length === 0, errors.join('; '));
+  await page.close();
+}
+
 /** One theme: every moment, and the facts about this realm. */
 async function runTheme(browser, theme) {
   const tag = `${theme.platform}/${theme.scheme}/${theme.reduceMotion ? 'reduced' : 'full'}`;
@@ -726,6 +811,7 @@ try {
   for (const fontScale of [1, 1.35, 2]) await segmentsAtScale(browser, fontScale, PARTS);
   for (const fontScale of [1.3, 1.35, 2]) await buttonPairsAtScale(browser, fontScale);
   for (const fontScale of [1, 1.35, 2]) await keypadAtScale(browser, fontScale);
+  for (const fontScale of [1, 1.35, 2]) await largeTextAtScale(browser, fontScale);
   for (const fontScale of [1, 2]) await clearsTheOrb(browser, fontScale);
   const all = (name) => CHART_LABELS[name].map((_, i) => i);
   const narrow = { short: all('short'), phrases: all('phrases'), words: [0, 2, 4] };

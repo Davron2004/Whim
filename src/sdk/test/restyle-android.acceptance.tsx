@@ -6,7 +6,7 @@
 import assert from 'node:assert';
 import * as React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { Badge, Button, Card, Checkbox, Heading, Modal, ProgressBar, Row, Screen, Slider, Switch, Text, type AppSpec } from '../index';
+import { Badge, Button, Card, Checkbox, Heading, Icon, Modal, ProgressBar, Row, Screen, Slider, Stack, Switch, Text, type AppSpec } from '../index';
 import { NavRoot } from '../navigation';
 import { COLORS, LAYOUT, ON_TINT, STATUS, TINTS } from '../../design/tokens';
 import { contrastRatio } from '../../design/tints';
@@ -93,6 +93,23 @@ try {
     assert.deepStrictEqual([row.alignItems, row.justifyContent], ['center', 'flex-start'], 'Row defaults to align center, justify start');
     const odd = styleOf(only(<Row align={'constructor' as 'start'} justify={'toString' as 'start'}><Text>a</Text></Row>, 'div'));
     assert.deepStrictEqual([odd.alignItems, odd.justifyContent], ['center', 'flex-start'], 'an unknown value from an old bundle falls back to the defaults');
+  }
+
+  // ── An icon coming or going beside a field in a Row leaves the field mounted ────
+  {
+    let mounts = 0;
+    const Field = () => {
+      React.useEffect(() => { mounts += 1; }, []);
+      return null;
+    };
+    const row = (icon: boolean) => <Row>{icon ? <Icon name="circle-alert" /> : null}<Stack><Field /></Stack></Row>;
+    const renderer = mount(row(false));
+    const maxWidth = () => styleOf(renderer.root.find((n) => n.type === 'div' && styleOf(n).flexDirection === 'column')).maxWidth;
+    assert.deepStrictEqual(maxWidth(), undefined, 'with no icon the words may take the whole row');
+    act(() => renderer.update(row(true)));
+    assert.deepStrictEqual(maxWidth(), 'calc(100% - 32px)', 'beside an icon they take what it and the gap leave');
+    act(() => renderer.update(row(false)));
+    assert.deepStrictEqual(mounts, 1, 'and what is beside the icon never remounts');
   }
 
   // ── Checkbox and Switch reach the Android target with the whole row ──────────
