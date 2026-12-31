@@ -47,6 +47,102 @@
       "range": "^9.39",
       "reason": "@react-native/eslint-config 0.88.1 peers eslint ^8.0.0 || ^9.0.0 and eslint-plugin-react-native 5.0.0 (its dependency, also the latest release) peers eslint up to ^9, so ESLint 10 is outside both peer ranges. eslint-plugin-react 7.37.5 (the locked version) peers eslint ^9.7 at most is a third blocker. npm marks eslint 9.39.5 deprecated (\"no longer supported\"), so this pin holds an end-of-life line.",
       "lift": "An @react-native/eslint-config release that peers ESLint 10"
+    },
+    {
+      "package": "react-native",
+      "range": "~0.88.1",
+      "reason": "React Native 0.89 is a native upgrade, so it ships only with a new app build. 0.89 also moves Metro to 0.88, and the native libraries are upgraded in the same pass.",
+      "lift": "The dependency pass of the next app build (#312 part 2), with the containment re-check on Android and iOS"
+    },
+    {
+      "package": "@react-native/babel-preset",
+      "range": "~0.88.1",
+      "reason": "React Native 0.89 is a native upgrade, so it ships only with a new app build. This package is released in lockstep with react-native.",
+      "lift": "The dependency pass of the next app build (#312 part 2), with the containment re-check on Android and iOS"
+    },
+    {
+      "package": "@react-native/eslint-config",
+      "range": "~0.88.1",
+      "reason": "React Native 0.89 is a native upgrade, so it ships only with a new app build. This package is released in lockstep with react-native; adopting 0.89 also drops the ft-flow override.",
+      "lift": "The dependency pass of the next app build (#312 part 2), with the containment re-check on Android and iOS"
+    },
+    {
+      "package": "@react-native/metro-config",
+      "range": "~0.88.1",
+      "reason": "React Native 0.89 is a native upgrade, so it ships only with a new app build. This package is released in lockstep with react-native.",
+      "lift": "The dependency pass of the next app build (#312 part 2), with the containment re-check on Android and iOS"
+    },
+    {
+      "package": "@react-native/typescript-config",
+      "range": "~0.88.1",
+      "reason": "React Native 0.89 is a native upgrade, so it ships only with a new app build. This package is released in lockstep with react-native.",
+      "lift": "The dependency pass of the next app build (#312 part 2), with the containment re-check on Android and iOS"
+    },
+    {
+      "package": "@op-engineering/op-sqlite",
+      "range": "~19.0.5",
+      "reason": "op-sqlite has native code, so a new version reaches users only with a new app build and needs a device pass; it moves together with React Native and its other native libraries.",
+      "lift": "The dependency pass of the next app build (#312 part 2), with the containment re-check on Android and iOS"
+    },
+    {
+      "package": "react-native-gesture-handler",
+      "range": "~3.5.0",
+      "reason": "Gesture Handler has native code, so a new version reaches users only with a new app build and needs a device pass; it moves together with React Native and its other native libraries.",
+      "lift": "The dependency pass of the next app build (#312 part 2), with the containment re-check on Android and iOS"
+    },
+    {
+      "package": "react-native-keyboard-controller",
+      "range": "~1.23.1",
+      "reason": "Keyboard Controller has native code, so a new version reaches users only with a new app build and needs a device pass; it moves together with React Native and its other native libraries.",
+      "lift": "The dependency pass of the next app build (#312 part 2), with the containment re-check on Android and iOS"
+    },
+    {
+      "package": "react-native-reanimated",
+      "range": "~4.8.0",
+      "reason": "Reanimated has native code, so a new version reaches users only with a new app build and needs a device pass; it moves together with React Native and its other native libraries.",
+      "lift": "The dependency pass of the next app build (#312 part 2), with the containment re-check on Android and iOS"
+    },
+    {
+      "package": "react-native-worklets",
+      "range": "~0.14.0",
+      "reason": "Worklets has native code, so a new version reaches users only with a new app build and needs a device pass; it moves together with React Native and its other native libraries.",
+      "lift": "The dependency pass of the next app build (#312 part 2), with the containment re-check on Android and iOS"
+    },
+    {
+      "package": "react-native-screens",
+      "range": "~4.30.1",
+      "reason": "react-native-screens has native code, so a new version reaches users only with a new app build and needs a device pass; it moves together with React Native and its other native libraries.",
+      "lift": "The dependency pass of the next app build (#312 part 2), with the containment re-check on Android and iOS"
+    },
+    {
+      "package": "react-native-svg",
+      "range": "~15.16.1",
+      "reason": "react-native-svg has native code, so a new version reaches users only with a new app build and needs a device pass; it moves together with React Native and its other native libraries.",
+      "lift": "The dependency pass of the next app build (#312 part 2), with the containment re-check on Android and iOS"
+    },
+    {
+      "package": "react-native-webview",
+      "range": "^14.0.1",
+      "reason": "The WebView is part of the mini-app sandbox, and 14 to 17 is three major versions of native code: each needs reading against the containment legs and a device check of them on both platforms.",
+      "lift": "The dependency pass of the next app build (#312 part 2), with the containment re-check on Android and iOS"
+    },
+    {
+      "package": "isomorphic-git",
+      "range": "~1.44.18",
+      "reason": "JavaScript, but it runs in the app on Hermes and reads and writes the version-store repositories that hold users' app history. Three minor releases go out with an app build, after a version-store probe on a device.",
+      "lift": "The dependency pass of the next app build (#312 part 2), with the version-store probe on a device"
+    },
+    {
+      "package": "firebase-tools",
+      "range": "^15.37.0",
+      "reason": "16 is a major version. It runs the Firestore emulator and the rules and index deploys, so it is its own change.",
+      "lift": "A change that moves to firebase-tools 16, updates the devcontainer's pinned copy and passes stores:firestore:test"
+    },
+    {
+      "package": "hono",
+      "range": "^4.13.28",
+      "reason": "5 is a major version of the server's HTTP framework, so it is its own change. 4.x is the line in use and still receives the security fixes we take.",
+      "lift": "A change that reads the Hono 5 migration notes and passes server:test and server:e2e on it"
     }
   ],
   "overrides": [

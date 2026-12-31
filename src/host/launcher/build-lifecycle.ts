@@ -61,7 +61,6 @@ export class EmptyBundleError extends Error {
  *  value (only used as a local index/store key), so a timestamp+random string is enough — no new
  *  dependency, mirrors `StoreAccess.fork`'s own cheap id construction in spirit. */
 export function freshAppId(): string {
-  // eslint-disable-next-line sonarjs/pseudo-random -- local id only, not security-sensitive
   return `app-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
