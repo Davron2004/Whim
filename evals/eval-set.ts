@@ -8,7 +8,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ASSERTION_KINDS } from './contract';
+import { ASSERTION_KINDS, ENTRY_SCREEN_TARGET } from './contract';
 import type { EvalAssertion, EvalCase, EvalSetManifest } from './contract';
 import { isKnownCorpusSlug } from './corpus';
 
@@ -194,6 +194,9 @@ function validateAssertion(raw: unknown, location: string, caseId: string): Eval
   const target = obj.target;
   if (target !== undefined && typeof target !== 'string') {
     throw new EvalSetError(`Eval set at ${location}: case "${caseId}" assertion target must be a string.`);
+  }
+  if (kind === 'screen-reachable' && target?.startsWith('@') && target !== ENTRY_SCREEN_TARGET) {
+    throw new EvalSetError(`Eval set at ${location}: case "${caseId}" names unknown reserved screen "${target}"; the only one is ${ENTRY_SCREEN_TARGET}.`);
   }
 
   const expected = obj.expected;

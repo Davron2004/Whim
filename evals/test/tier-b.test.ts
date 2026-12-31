@@ -29,6 +29,7 @@ import { check, eq, section } from './harness';
 const RECORDED_OBSERVATION = observationFromRunReport(
   'recorded-water-counter',
   JSON.parse(readFileSync(join(process.cwd(), 'evals', 'test', 'fixtures', 'synthetic-run-report.json'), 'utf8')),
+  readFileSync(join(process.cwd(), 'fixtures', 'water-counter.app.tsx'), 'utf8'),
 );
 
 /** Declares `Detail` but only ever reaches `Home`; carries one error diagnostic, the recorded run's
@@ -84,6 +85,20 @@ section('non-vacuity: every ASSERTION_KINDS entry has a green and a red case');
     (result.observed as { reachedScreens: readonly string[] }).reachedScreens,
     ['Home'],
   );
+}
+
+// #59: generated apps name their first screen Today, Dashboard, Main…, so a set that asks for one
+// called Home fails apps that work.
+{
+  const today: RunObservation = { ...BASE_OBSERVATION, declaredScreens: ['Today', 'Stats'], reachedScreens: ['Today'], entryScreen: 'Today' };
+  const entry = assertion('screen-reachable', '@entry');
+  eq('@entry: passes on the app\'s own first screen, whatever its name', evaluateAssertion(entry, today), {
+    english: entry.english, kind: 'screen-reachable', status: 'pass', observed: { target: '@entry', entryScreen: 'Today', reachedScreens: ['Today'] },
+  });
+  eq('@entry: fails when another screen came up and the first did not', evaluateAssertion(entry, { ...today, reachedScreens: ['Stats'] }).status, 'fail');
+  eq('@entry: fails when the app declares no first screen', evaluateAssertion(entry, { ...today, entryScreen: undefined }).status, 'fail');
+  eq('@entry: the recorded run opened on the screen its source declares', evaluateAssertion(entry, RECORDED_OBSERVATION).status, 'pass');
+  eq('a named target still means that name', evaluateAssertion(assertion('screen-reachable', 'Home'), today).status, 'fail');
 }
 
 {

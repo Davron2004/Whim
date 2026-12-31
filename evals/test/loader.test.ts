@@ -156,6 +156,22 @@ function writeSet(name: string, manifest: unknown): string {
   );
 }
 
+for (const [target, loads] of [['@entry', true], ['Today', true], ['@entyr', false]] as const) {
+  const dir = writeSet(`screen-target-${target.replace('@', 'at-')}`, {
+    setId: 'x',
+    visibility: 'visible',
+    cases: [{ caseId: 'c1', appSlug: 'tip-splitter', prompt: 'hello', assertions: [{ english: 'opens', kind: 'screen-reachable', target }] }],
+  });
+  const err = await caught(() => { loadEvalSet(dir); });
+  check(`a screen target of ${target} ${loads ? 'loads' : 'is refused by name, not failed on every app'}`, loads ? err === undefined : err instanceof EvalSetError && err.message.includes(target), String(err));
+}
+
+{
+  const committed = loadEvalSet(join(process.cwd(), 'evals', 'sets', 'visible'));
+  const screens = committed.cases.flatMap((c) => c.assertions ?? []).filter((a) => a.kind === 'screen-reachable').map((a) => a.target);
+  eq('the committed visible set asks for no screen by a name the app never promised', [screens.length > 0, [...new Set(screens)]], [true, ['@entry']]);
+}
+
 {
   const dir = writeSet('assertion-as-code-string', {
     setId: 'x',
