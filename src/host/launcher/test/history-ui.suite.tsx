@@ -794,10 +794,16 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
     }, { canCopyData: true, onFork, onOpen: (a) => { opened.push(a); } });
   });
 
-  await h.test('history screen: the copy question takes one answer: a second tap on it, after the first copy is already made, makes no second copy', async () => {
+  await h.test('history screen: the copy question takes one answer: a second tap on it, after the first copy is already made, makes no second copy; “Copy made” waits for the question to go (#256)', async () => {
     const { access, app } = await threeVersions();
     const forks: string[] = [];
-    const onFork: HistoryScreenProps['onFork'] = async (entry, id, opts) => { forks.push(id); return access.fork(entry, id, opts); };
+    let made = 0;
+    const onFork: HistoryScreenProps['onFork'] = async (entry, id, opts) => {
+      forks.push(id);
+      const copy = await access.fork(entry, id, opts);
+      made += 1;
+      return copy;
+    };
     await withHistory(access, app, async (tree) => {
       await waitFor(() => hasRow(tree, 'add a chime'), 'the versions to load');
       // The question has come up in full (a tap needs it on screen); from the first answer on, its
@@ -808,15 +814,18 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       try {
         const fresh = questionRow(tree, COPY.copyQuestionFresh)!;
         await TestRenderer.act(async () => { fresh.props.onPress(); });
-        await waitFor(() => toastOf(tree)?.message === COPY.copyMadeToast, 'the first copy to be made');
+        await waitFor(() => made === 1 && !textOf(tree.root).includes(COPY.historyMakeCopyBusy), 'the first copy to be made');
+        await settle();
+        h.eq(toastOf(tree), null, 'nothing is said under the question as it slides away');
         h.ok(questionRow(tree, COPY.copyQuestionFresh) !== undefined, 'setup: the question is still on screen, sliding away');
         // The second tap of a quick double tap, landing on the answer the sheet still shows.
         await TestRenderer.act(async () => { questionRow(tree, COPY.copyQuestionFresh)!.props.onPress(); });
         await settle();
         h.eq(forks.length, 1, 'one copy');
       } finally {
-        release();
+        await TestRenderer.act(async () => release());
       }
+      await waitFor(() => toastOf(tree)?.message === COPY.copyMadeToast, '“Copy made” once it has gone');
     }, { canCopyData: true, onFork });
   });
 

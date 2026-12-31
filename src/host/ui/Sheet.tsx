@@ -292,6 +292,9 @@ export interface SheetProps {
   /** Called by the scrim, the close control, Android back, the screen reader's escape and a drag
    *  past the commit point; it must set `visible` false. */
   onClose: () => void;
+  /** Once per showing, when nothing of the sheet is left on screen. Not called for a sheet unmounted
+   *  while it is up. */
+  onClosed?: () => void;
   /** The `title2` title under the grabber, where screen-reader focus lands on open. */
   title?: string;
   /** `fit` (default) or `large`. */
@@ -577,10 +580,10 @@ function useCardReveal({ grown, shown, toward }: SheetMotion, anchored: boolean,
   );
 }
 
-export function Sheet({ visible, onClose, title, detent = 'fit', closeLabel = COPY.sheetClose, anchor, children }: Readonly<SheetProps>) {
+export function Sheet({ visible, onClose, onClosed, title, detent = 'fit', closeLabel = COPY.sheetClose, anchor, children }: Readonly<SheetProps>) {
   const t = useTokens();
   const { height: windowHeight } = useWindowDimensions();
-  const gate = useOverlayTurn(visible, { onRefused: onClose });
+  const gate = useOverlayTurn(visible, { onRefused: onClose, onGone: onClosed });
   // The window's own report that it is on screen, which Android needs before it serves a field in it.
   // A sheet already leaving asks for no keyboard, however late the report comes.
   const [presented, setPresented] = useState(false);

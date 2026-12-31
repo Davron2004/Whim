@@ -14,8 +14,10 @@ import { DataCopyJournal } from '../data-copy-journal';
 import { hasDatabase, open as openNativeDb, resetNativeStorage, saveUserData } from './native-storage';
 import HomeScreen from '../HomeScreen';
 import { waitFor } from './rendered-launcher';
+import { holdModalDismissals } from './native-host';
+import { holdAnimations } from './native-reanimated';
 import { press, renderScreen, unmountScreen } from './react-screen';
-import { chooseRow, longPress, pressToastAction, renderRoot, sheetRows, sheetTitled, tile, tileLabels, toastOf } from './home-rig';
+import { chooseRow, longPress, pressToastAction, renderHome, renderRoot, sheetRows, sheetTitled, tile, tileLabels, toastOf } from './home-rig';
 import { DataCopyError, type DataCopyErrorKind } from '../../storage-engine/copy-contract';
 
 /** An installed app named `name` under `id` that declares the `storage` capability, carrying `extra` (a legacy copy's `storageGroupId`). */
@@ -149,6 +151,37 @@ export async function runForkUiTests(h: Harness): Promise<void> {
       } finally {
         await unmountScreen(tree);
         StoreAccess.prototype.fork = originalFork;
+      }
+    }
+  });
+
+  await h.test('make a copy: the copy starts with the answer, and its toast waits until the question has left the screen, whether it was made or not (#256)', async () => {
+    const outcomes = [
+      { how: 'made', fork: async () => ({ ...app, id: 'timer-copy' }), says: COPY.copyMadeToast },
+      { how: 'failed', fork: async () => { throw new Error('no room'); }, says: COPY.copyFailedToast },
+    ];
+    for (const { how, fork, says } of outcomes) {
+      let forks = 0;
+      const tree = await renderHome({ apps: [app], canCopyData: true, onFork: async () => { forks += 1; return fork(); } });
+      const settled = () => TestRenderer.act(async () => { await new Promise((r) => setImmediate(r)); });
+      try {
+        await longPress(tree, 'Timer');
+        await chooseRow(tree, COPY.actionMakeCopy);
+        await settled();
+        // The sheet slides out, then the system takes its window down: each is held in turn.
+        const reported = holdModalDismissals();
+        const slideOut = holdAnimations();
+        await press(sheetRows(tree, COPY.copyQuestionTitle).find((r) => String(r.props.accessibilityLabel).startsWith(COPY.copyQuestionData))!);
+        await settled();
+        h.eq([forks, toastOf(tree)], [1, null], `${how}: the copy is over while the sheet still slides out, and nothing is said yet`);
+        await TestRenderer.act(async () => slideOut());
+        await settled();
+        h.eq(toastOf(tree), null, `${how}: nor before its window has gone`);
+        await TestRenderer.act(async () => reported());
+        await settled();
+        h.eq(toastOf(tree)?.message, says, `${how}: then the toast`);
+      } finally {
+        await unmountScreen(tree);
       }
     }
   });

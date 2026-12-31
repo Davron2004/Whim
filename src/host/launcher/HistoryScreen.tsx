@@ -45,7 +45,7 @@ import {
   type HistoryLoadState,
   type RestoreDiffState,
 } from './history-wait';
-import { CopyQuestionSheet } from './CopyQuestionSheet';
+import { CopyQuestionSheet, useQuestionGone } from './CopyQuestionSheet';
 import { copyFailure } from './fork-op';
 import { tileOf } from './tile-identity';
 import { useSystemBack } from './use-system-back';
@@ -359,6 +359,7 @@ export default function HistoryScreen({ app, access, onBack, onChangeIt, onRepor
   // may already be made) answers nothing: a ref, for the same reason as `flight`.
   const [asking, setAsking] = useState(false);
   const asked = useRef<HistoryRow | null>(null);
+  const question = useQuestionGone(asking);
   // Whether the question was asked from a version that would hide saved data (its row's hidden-data
   // line). Set only as the question opens, so the line stays while the sheet slides away.
   const [askedHides, setAskedHides] = useState(false);
@@ -420,6 +421,7 @@ export default function HistoryScreen({ app, access, onBack, onChangeIt, onRepor
       if (!ran) return;
     } catch (e) {
       historyOperationFailed('copy', e);
+      await question.gone();
       haptics.play('failure');
       const failure = copyFailure(e, data);
       toast.show({
@@ -430,6 +432,7 @@ export default function HistoryScreen({ app, access, onBack, onChangeIt, onRepor
     }
     const { made } = result;
     if (made) {
+      await question.gone();
       haptics.play('success');
       toast.show({ message: COPY.copyMadeToast, action: { label: COPY.actionOpen, onPress: () => onOpen(made) } });
     }
@@ -563,6 +566,7 @@ export default function HistoryScreen({ app, access, onBack, onChangeIt, onRepor
         onCopyData={() => answerCopy('copy')}
         onStartFresh={() => answerCopy('fresh')}
         onClose={leaveQuestion}
+        onClosed={question.onClosed}
       />
     </View>
   );
