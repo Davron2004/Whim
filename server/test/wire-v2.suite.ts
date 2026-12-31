@@ -43,6 +43,7 @@ import { defaultModelRoster, openRouterModelClient, type ModelDelta, type ModelR
 import { OpenRouterClient, type FetchFn } from '../src/openrouter';
 import { PROTOCOL_HEADERS } from './route-doubles';
 import type { DeviceVerifier } from '../src/device-identity';
+import { buildSummaryMessages } from '../src/generation/prompts';
 import type { PromptInputs } from '../src/generation/prompts/inputs';
 import {
   ClarifyResponse,
@@ -874,14 +875,27 @@ async function testModelSummariser(): Promise<void> {
   }
 
   // Both sources together are bounded, so one summary can't cost more than a fraction of a cent.
-  for (const [label, sizes, calls, text] of [
-    ['at the limit', [MAX_SUMMARY_SOURCE_CHARS / 2, MAX_SUMMARY_SOURCE_CHARS / 2], 1, 'It counts your glasses.'],
-    ['one character over', [MAX_SUMMARY_SOURCE_CHARS / 2, MAX_SUMMARY_SOURCE_CHARS / 2 + 1], 0, 'Your app was updated.'],
+  for (const [label, sourceChange, sizes, calls, text] of [
+    ['at the limit', 'changed', [MAX_SUMMARY_SOURCE_CHARS / 2, MAX_SUMMARY_SOURCE_CHARS / 2], 1, 'It counts your glasses.'],
+    ['one character over', 'changed', [MAX_SUMMARY_SOURCE_CHARS / 2, MAX_SUMMARY_SOURCE_CHARS / 2 + 1], 0, 'Your app was updated.'],
+    ['at the limit each, unchanged, so the earlier code is not sent', 'unchanged', [MAX_SUMMARY_SOURCE_CHARS, MAX_SUMMARY_SOURCE_CHARS], 1, 'It counts your glasses.'],
   ] as const) {
     const model = new ScriptedModelClient(ROSTER, [{ role: 'summary', deltas: [JSON.stringify({ text: 'It counts your glasses.' })], usage: TURN_USAGE }]);
-    const result = await createModelSummariser({ model, roster: ROSTER, timeoutMs: 2_000 }).summarise({ ...input, isEdit: true, sourceChange: 'changed', previousSource: 'a'.repeat(sizes[0]), source: 'b'.repeat(sizes[1]) });
+    const result = await createModelSummariser({ model, roster: ROSTER, timeoutMs: 2_000 }).summarise({ ...input, isEdit: true, sourceChange, previousSource: 'a'.repeat(sizes[0]), source: 'b'.repeat(sizes[1]) });
     eq(`an app and its earlier code ${label}: model calls, and the line`, [model.requests.length, result.summary?.text], [calls, text]);
   }
+
+  // The code sits in a fence nothing in it can close, however many backticks it holds.
+  for (const [run, fence] of [[0, 3], [2, 3], [3, 4], [7, 8]] as const) {
+    const source = `a ${'`'.repeat(run)} b ${'`'.repeat(Math.min(run, 1))} c`;
+    const content = buildSummaryMessages({ ...input, source })[1]?.content ?? '';
+    check(`code with ${run} backticks in a row is fenced by ${fence}`, content.endsWith(`:\n${'`'.repeat(fence)}\n${source}\n${'`'.repeat(fence)}`), content.slice(-60));
+  }
+  // Rescanning the code once per backtick would take many seconds here.
+  const startedAt = performance.now();
+  buildSummaryMessages({ ...input, source: '`'.repeat(300_000) });
+  const tookMs = performance.now() - startedAt;
+  check('a very long run of backticks is fenced at once', tookMs < 3_000, `${Math.round(tookMs)} ms`);
 }
 
 // ── §7 The summary rides on the terminal result event (C9) ───────────────────

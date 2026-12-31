@@ -366,8 +366,9 @@ const SUMMARY_SYSTEM = [
 
 /** `text` in a fence no line of it can close: one backtick longer than any run of them inside. */
 function fencedData(heading: string, text: string): string {
-  let fence = '```';
-  while (text.includes(fence)) fence += '`';
+  let longestRun = 2; // so the fence is never shorter than three
+  for (const [run] of text.matchAll(/`+/g)) longestRun = Math.max(longestRun, run.length);
+  const fence = '`'.repeat(longestRun + 1);
   return `${heading}\n${fence}\n${text}\n${fence}`;
 }
 
@@ -383,11 +384,17 @@ function sourceChangeSection(change: SourceChange): string {
   }
 }
 
+/** The code from before the change, when the summary turn is shown it: only a changed app has one to compare. */
+export function comparedSource(input: SummariserInput): string | undefined {
+  return input.sourceChange === 'changed' ? input.previousSource : undefined;
+}
+
 export function buildSummaryMessages(input: SummariserInput): ModelMessage[] {
   const learned =
     input.diagnostics.length > 0
       ? `Problems found and fixed along the way: ${input.diagnostics.map((d) => d.hint).join(' | ')}`
       : '';
+  const before = comparedSource(input);
   return [
     { role: 'system', content: SUMMARY_SYSTEM },
     {
@@ -401,7 +408,7 @@ export function buildSummaryMessages(input: SummariserInput): ModelMessage[] {
         input.attempts > 1 ? `It took ${input.attempts} tries to get right.` : '',
         learned,
         fencedData('The plan it was written from:', JSON.stringify(input.plan)),
-        input.sourceChange === 'changed' && input.previousSource !== undefined ? fencedData('The code before this change:', input.previousSource) : '',
+        before === undefined ? '' : fencedData('The code before this change:', before),
         fencedData('The code of the finished app:', input.source),
       ),
     },
