@@ -112,6 +112,30 @@ function Home() {
 export default defineApp({ name: 'Two', initial: 'Home', screens: { Home }, capabilities: [] });
 `;
 
+/** Paints a box whose observer resizes it on every report, which the browser answers with a harmless
+ *  "ResizeObserver loop" event on the window. It logs each one, so the run can prove there was one.
+ *  The second app also throws an error of its own, with the notice's words, and hides it. */
+const resizeLoopApp = (throwsToo: boolean): string => `import { defineApp, Screen, Stack, Heading, useEffect } from 'vc-sdk';
+const w = globalThis as any;
+const NOTICE = 'ResizeObserver loop completed with undelivered notifications.';
+w.addEventListener('error', (e: any) => {
+  if (e.message === NOTICE) console.warn('resize-loop-seen');
+  else e.preventDefault();
+});
+function Home() {
+  useEffect(() => {
+    const box = w.document.createElement('div');
+    box.style.height = '10px';
+    w.document.body.appendChild(box);
+    let grown = 0;
+    new w.ResizeObserver(() => { if (grown++ < 3) box.style.height = (10 + grown) + 'px'; }).observe(box);
+    ${throwsToo ? 'setTimeout(() => { throw new RangeError(NOTICE); }, 50);' : ''}
+  }, []);
+  return <Screen><Stack><Heading size="title">Box</Heading></Stack></Screen>;
+}
+export default defineApp({ name: 'Box', initial: 'Home', screens: { Home }, capabilities: [] });
+`;
+
 /** Loses the loader's authenticated `paint` frame between the outer page and the host. */
 async function dropPaintFrames(page: Page): Promise<void> {
   await page.addInitScript(() => {
@@ -599,6 +623,27 @@ async function testEveryFailureIsReported(): Promise<void> {
       ok(
         mixed.length === 2 && mixed.some((m) => m.startsWith('runtime_throw RangeError (')) && mixed.some((m) => m.includes('TypeError: visible-one')),
         `a visible error does not stand in for a cancelled one (got ${JSON.stringify(mixed)})`,
+      );
+    } finally {
+      await session.close();
+    }
+  });
+
+  await test("failures: the browser's own \"ResizeObserver loop\" notice is not an error of the app, and hides none (spec \"A layout notice is not a failure\")", async () => {
+    const session = await SynthRunSession.launch({ concurrency: 1 });
+    try {
+      let notices = 0;
+      const beforeNavigate = async (page: Page): Promise<void> => {
+        page.on('console', (message) => { if (message.text() === 'resize-loop-seen') notices++; });
+      };
+      const run = (source: string) => within(createRunCandidate(session)(source, { beforeNavigate }), 30000, 'the run');
+      const quiet = await run(resizeLoopApp(false));
+      ok(notices > 0, 'precondition: the browser sent the notice');
+      ok(quiet.ok && quiet.diagnostics.length === 0, `the run is ok (got ${JSON.stringify(quiet.diagnostics)})`);
+      const throwing = await run(resizeLoopApp(true));
+      ok(
+        !throwing.ok && throwing.diagnostics.length === 1 && throwing.diagnostics[0].message.startsWith('RangeError ('),
+        `a hidden error worded like the notice is still on the report, alone (got ${JSON.stringify(throwing.diagnostics)})`,
       );
     } finally {
       await session.close();

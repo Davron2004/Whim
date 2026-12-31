@@ -53,6 +53,7 @@
   const clockNow = clock.now;
   const eventSource = ownDescriptor(MessageEvent.prototype, 'source').get;
   const eventData = ownDescriptor(MessageEvent.prototype, 'data').get;
+  const errorMessage = ownDescriptor(ErrorEvent.prototype, 'message').get;
   const React = window.React;
   const ReactDOM = window.ReactDOM;
   const rootElement = document.getElementById('whim-root');
@@ -222,8 +223,20 @@
   // The name of the last error this window reported. `endBundle` names a script that ended early by
   // it: a throw in an inserted script is reported here before the insertion returns.
   let lastErrorName = null;
+  // The browser's own notice that a ResizeObserver callback changed a size it observes: nothing threw,
+  // and it delivers the rest in the next frame. A thrown Error's message starts with its class
+  // or "Uncaught", so it never equals this.
+  function isResizeNotice(ev) {
+    try {
+      const message = apply(errorMessage, ev, []);
+      return message === 'ResizeObserver loop completed with undelivered notifications.' ||
+        message === 'ResizeObserver loop limit exceeded'; // Chromium before 2023
+    } catch {
+      return false; // not an ErrorEvent: app code dispatched something else named `error`
+    }
+  }
   window.addEventListener('error', function (ev) {
-    if (forwardingRenderError) return;
+    if (forwardingRenderError || isResizeNotice(ev)) return;
     lastErrorName = errorName(ev.error);
     post('error', { where: 'runtime', name: lastErrorName });
   });
