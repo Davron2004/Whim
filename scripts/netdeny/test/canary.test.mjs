@@ -261,3 +261,6 @@ await test('leak passes on every required hit and a TLS connection, unaffected b
 });
 
 console.log(`\n${pass} netdeny canary case(s) passed`);
+
+// The DNS half of the same evidence, gated through this file.
+await import('./dns.test.mjs');
