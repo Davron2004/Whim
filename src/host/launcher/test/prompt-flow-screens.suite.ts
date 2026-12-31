@@ -7,6 +7,9 @@
  * rendered in `flow-screens-ui.suite.tsx` and, inside the shell, in `prompt-flow-ui.suite.tsx`.
  */
 
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { runInThisContext } from 'node:vm';
 import { Harness } from './harness';
 import { COPY, composerContinueLine, composeHeadline, composePlaceholder, planHeadline, planMakeHeader } from '../copy';
 import { GenerationClientError } from '../transport-shared';
@@ -47,6 +50,18 @@ import { FlowDrafts, NEW_APP_DRAFT_KEY, draftKey, draftPreview } from '../flow-d
 import { foldedAt, answerSummary, isAnswered } from '../plan-questions';
 import type { InstalledApp } from '../app-index';
 import { CLARIFICATION_OTHER_MAX_CHARS, Clarification, type ClarifyQuestion, type GenerationEvent } from '@whim/contract';
+
+/** What `file`, a module that imports nothing, exports once the app's own Babel build has compiled it as
+ *  Metro does for a phone: that build rewrites its regular expressions, which this suite's does not. */
+function compiledForThePhone(file: string): Record<string, unknown> {
+  const babel = createRequire(path.join(process.cwd(), 'package.json'))('@babel/core');
+  const { code } = babel.transformFileSync(path.join(process.cwd(), file), { cwd: process.cwd(), caller: { name: 'metro', platform: 'android' } });
+  const exports: Record<string, unknown> = {};
+  // Intentional: it runs the repo's own module, just compiled above.
+  // eslint-disable-next-line sonarjs/code-eval
+  runInThisContext(`(exports) => {${code}\n}`)(exports);
+  return exports;
+}
 
 /** A stand-in installed app: the machine only ever carries it through, never reads into it. */
 const EDITED = { id: 'app-1', name: 'Pour Timer' } as unknown as InstalledApp;
@@ -302,7 +317,8 @@ export async function runPromptFlowScreensTests(h: Harness): Promise<void> {
     );
   });
 
-  await h.test('name: the plan’s proposed name is read as untrusted text, and one that can’t be used is no name', () => {
+  await h.test('name: the plan’s proposed name is read as untrusted text, and one that can’t be used is no name; on the phone, whose build rewrites the patterns, as on the server', () => {
+    const onPhone = compiledForThePhone('src/host/launcher/proposed-name.ts').proposedNameFrom as (raw: unknown) => string | undefined;
     const nameOf = (name: unknown) => withPlan(planStep(describeStep(undefined, 'a timer')), { rewrittenPrompt: 'a timer', name: name as string }).name?.text;
     const used: readonly (readonly [string, string])[] = [
       ['Pour Timer', 'Pour Timer'],
@@ -317,12 +333,15 @@ export async function runPromptFlowScreensTests(h: Harness): Promise<void> {
       ['Таймер для кофе', 'Таймер для кофе'],
       ['مؤقت القهوة', 'مؤقت القهوة'],
       ['Family 👨‍👩‍👧', 'Family 👨‍👩‍👧'],
+      ['Pizza 🍕', 'Pizza 🍕'],
+      ['I ❤️ Tea', 'I ❤️ Tea'],
+      ['\u3164Pour\u115F Timer\uFFA0', 'Pour Timer'],
       ['2048', '2048'],
       ['N'.repeat(24), 'N'.repeat(24)],
     ];
-    for (const [raw, name] of used) h.eq(nameOf(raw), name, JSON.stringify(raw));
-    const unusable: readonly unknown[] = [undefined, null, 5, {}, '', '   ', '""', '…', '☕️', '\u200B\u200E', 'N'.repeat(25), 'The first words of what the person typed'];
-    for (const raw of unusable) h.eq(nameOf(raw), undefined, `${JSON.stringify(raw)?.slice(0, 40)} is no name`);
+    for (const [raw, name] of used) h.eq([nameOf(raw), onPhone(raw)], [name, name], JSON.stringify(raw));
+    const unusable: readonly unknown[] = [undefined, null, 5, {}, '', '   ', '""', '…', '☕️', '\u200B\u200E', '\u3164', '\u115F\u1160 \u3164', 'N'.repeat(25), 'The first words of what the person typed'];
+    for (const raw of unusable) h.eq([nameOf(raw), onPhone(raw)], [undefined, undefined], `${JSON.stringify(raw)?.slice(0, 40)} is no name`);
   });
 
   await h.test('name: a change of an app takes no name from its plan', () => {

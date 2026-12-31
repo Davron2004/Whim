@@ -9,10 +9,13 @@
  *  a text field's `maxLength` counts them. */
 export const PROPOSED_NAME_MAX_CHARS = 24;
 
-/** Format characters (direction marks and overrides, zero-width spaces, tags) and lone surrogates: they
- *  draw nothing and can turn the words around them. The two joiners stay: emoji and some scripts are
- *  written with them. */
-const UNSEEN = /(?![\u200C\u200D])[\p{Cf}\p{Cs}]/gu;
+/** Characters that draw nothing (direction marks and overrides, zero-width spaces, tags, the Hangul
+ *  fillers, which count as letters): they can turn the words around them, or make a name nobody can see.
+ *  The two joiners and the variation selectors stay: emoji and some scripts are written with them. */
+const UNSEEN = /(?![\u200C\u200D\p{Variation_Selector}])[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+/** A surrogate pair, kept, or a lone surrogate. Not `\p{Cs}`: the app's Babel build compiles the `u` flag
+ *  away, and what is left of it matches each half of every pair, so it takes all emoji out. */
+const SURROGATES = /([\uD800-\uDBFF][\uDC00-\uDFFF])|[\uD800-\uDFFF]/g;
 const DOUBLE_QUOTES = /["“”„‟«»`]/g;
 const BREAKS = /[\s\p{Cc}]+/gu;
 /** Dropped from the ends only: an apostrophe inside a name is part of it. */
@@ -34,6 +37,6 @@ function withoutEdgeMarks(text: string): string {
  */
 export function proposedNameFrom(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
-  const name = withoutEdgeMarks(raw.replace(UNSEEN, '').replace(DOUBLE_QUOTES, '').replace(BREAKS, ' '));
+  const name = withoutEdgeMarks(raw.replace(SURROGATES, '$1').replace(UNSEEN, '').replace(DOUBLE_QUOTES, '').replace(BREAKS, ' '));
   return name.length <= PROPOSED_NAME_MAX_CHARS && /[\p{L}\p{N}]/u.test(name) ? name : undefined;
 }
