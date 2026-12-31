@@ -45,7 +45,7 @@ export type GridLayout =
   | { kind: 'grid'; columns: number; columnWidth: number; tile: number; cellHeight: number; labelLine: number; rowGap: number; gutter: number }
   | { kind: 'list'; tile: number; rowHeight: number; gutter: number };
 
-/** The row padding of a list-mode cell, on each side; the loading skeleton draws the same. */
+/** The side padding of a list-mode cell, on each side; the loading skeleton draws the same. */
 export function listRowPadding(largeText: boolean): number {
   return largeText ? SPACE[4] : SPACE[5];
 }
@@ -60,9 +60,9 @@ export function gridLayout(width: number, fontScale: number): GridLayout {
   const scale = Math.max(1, fontScale);
   if (scale >= GRID.listFrom) {
     // Every row is as tall as one that says its state under its name, so the rhythm does not change
-    // with which apps have a state line.
+    // with which apps have a state line. Its padding keeps two rows' text apart.
     const lines = (TYPE_SCALE.body.lineHeight + TYPE_SCALE.caption.lineHeight) * scale;
-    return { kind: 'list', tile: TILE_SIDE.menu, rowHeight: Math.max(LAYOUT.listRowMinHeight, lines), gutter: LAYOUT.gutter };
+    return { kind: 'list', tile: TILE_SIDE.menu, rowHeight: Math.max(LAYOUT.listRowMinHeight, lines + 2 * LAYOUT.listRowPaddingVertical), gutter: LAYOUT.gutter };
   }
   const columns = scale >= GRID.largeTextFrom ? GRID.largeTextColumns : GRID.columns;
   const label = GRID.labelLines * TYPE_SCALE.caption.lineHeight * scale;
