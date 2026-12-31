@@ -26,7 +26,7 @@ function randomUuidV4Shaped(): string {
   // 8/9/a/b) with Math.random-derived hex digits. Anonymous metering only, not a security
   // boundary (design D2) — crypto.randomUUID above is preferred whenever it exists.
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    // eslint-disable-next-line no-bitwise, sonarjs/pseudo-random
+    // eslint-disable-next-line no-bitwise
     const r = (Math.random() * 16) | 0;
     // eslint-disable-next-line no-bitwise
     const v = c === 'x' ? r : (r & 0x3) | 0x8;
