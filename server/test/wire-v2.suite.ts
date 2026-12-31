@@ -32,6 +32,7 @@ import {
 import {
   claimsNoChange,
   createModelSummariser,
+  MAX_SUMMARY_SOURCE_CHARS,
   resolveMarks,
   shapeSummary,
   type SummariseResult,
@@ -729,6 +730,8 @@ async function modelWireBodies(route: '/v1/clarify' | '/v1/rewrite', reply: unkn
   return bodies;
 }
 
+const EMPTY_PLAN: SummariserInput['plan'] = { screens: [{ name: 'Home', purpose: 'the only screen' }], initial: 'Home', state: [], capabilities: [], storageKeys: [] };
+
 /**
  * Clarify chooses between a `limit` and questions, and at the provider's default temperature the
  * same prompt got either (beta-1 fix-6). Red-check: fails if the clarify call stops sending
@@ -748,7 +751,7 @@ async function testOnlyClarifySamplesAtTemperatureZero(): Promise<void> {
 
   const summary: { body?: Record<string, unknown> } = {};
   const summariser = createModelSummariser({ model: openRouterModelClient(new OpenRouterClient(summaryWireFetch(summary))), roster: ROSTER, timeoutMs: 2_000 });
-  const summarised = await withinDeadline('summary', summariser.summarise({ prompt: 'a weather log', isEdit: false, appName: 'demo', capabilities: [], attempts: 1, diagnostics: [], sourceChange: 'unknown' }));
+  const summarised = await withinDeadline('summary', summariser.summarise({ prompt: 'a weather log', isEdit: false, appName: 'demo', capabilities: [], attempts: 1, diagnostics: [], sourceChange: 'unknown', plan: EMPTY_PLAN, source: 'export default defineApp({});' }));
   eq('setup: the summariser produced a summary', summarised.summary?.text, 'It counts your glasses.');
   check('the summary wire body states no temperature', summary.body !== undefined && !('temperature' in summary.body), `temperature ${JSON.stringify(summary.body?.temperature)}`);
 }
@@ -762,7 +765,7 @@ async function testOnlyClarifySamplesAtTemperatureZero(): Promise<void> {
 async function testSummariserWireReasoningIsExplicitlyOff(): Promise<void> {
   section("Wire v2 — the summariser's OWN wire request explicitly disables reasoning by default (design D1)");
 
-  const input: SummariserInput = { prompt: 'a water tracker', isEdit: false, appName: 'demo', capabilities: [], attempts: 1, diagnostics: [], sourceChange: 'unknown' };
+  const input: SummariserInput = { prompt: 'a water tracker', isEdit: false, appName: 'demo', capabilities: [], attempts: 1, diagnostics: [], sourceChange: 'unknown', plan: EMPTY_PLAN, source: 'export default defineApp({});' };
   const captured: { body?: Record<string, unknown> } = {};
   const model = openRouterModelClient(new OpenRouterClient(summaryWireFetch(captured)));
   const summariser = createModelSummariser({ model, roster: ROSTER, timeoutMs: 2_000 });
@@ -819,6 +822,8 @@ async function testModelSummariser(): Promise<void> {
     attempts: 1,
     diagnostics: [],
     sourceChange: 'unknown',
+    plan: EMPTY_PLAN,
+    source: 'export default defineApp({});',
   };
 
   {
@@ -866,6 +871,16 @@ async function testModelSummariser(): Promise<void> {
     ]);
     check('a hanging summariser times out', raced !== 'hung');
     eq('a timed-out summariser yields no summary', raced === 'hung' ? undefined : raced.summary, undefined);
+  }
+
+  // Both sources together are bounded, so one summary can't cost more than a fraction of a cent.
+  for (const [label, sizes, calls, text] of [
+    ['at the limit', [MAX_SUMMARY_SOURCE_CHARS / 2, MAX_SUMMARY_SOURCE_CHARS / 2], 1, 'It counts your glasses.'],
+    ['one character over', [MAX_SUMMARY_SOURCE_CHARS / 2, MAX_SUMMARY_SOURCE_CHARS / 2 + 1], 0, 'Your app was updated.'],
+  ] as const) {
+    const model = new ScriptedModelClient(ROSTER, [{ role: 'summary', deltas: [JSON.stringify({ text: 'It counts your glasses.' })], usage: TURN_USAGE }]);
+    const result = await createModelSummariser({ model, roster: ROSTER, timeoutMs: 2_000 }).summarise({ ...input, isEdit: true, sourceChange: 'changed', previousSource: 'a'.repeat(sizes[0]), source: 'b'.repeat(sizes[1]) });
+    eq(`an app and its earlier code ${label}: model calls, and the line`, [model.requests.length, result.summary?.text], [calls, text]);
   }
 }
 

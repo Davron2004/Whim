@@ -53,7 +53,8 @@ path given by `--json`.
 
 With `--save-sources <dir>`, the benchmark SHALL write each delivered app's source to `<dir>/<caseId>.ts`,
 so `evals/cli.mjs run --eval-set <set> --source-dir <dir>` scores exactly the benchmarked output. A case
-without a delivered app SHALL write no file.
+without a delivered app SHALL write no file. A delivered change SHALL be written beside it, to
+`<dir>/<caseId>.change.ts`. The report SHALL carry the summary line each `result` came with.
 
 #### Scenario: A delivered source is saved byte for byte
 
@@ -61,6 +62,11 @@ without a delivered app SHALL write no file.
   `failure`
 - **THEN** the first case's file holds the `result` event's `app.source` byte for byte and no file exists
   for the second
+
+#### Scenario: A change can be compared with what it started from
+
+- **WHEN** a case with a `change` delivers both times, and the second `result` carries a summary
+- **THEN** the two sources are in `<caseId>.ts` and `<caseId>.change.ts`, and the report's change holds the summary's text
 
 ### Requirement: Policy-unavailable retries are opt-in and counted
 

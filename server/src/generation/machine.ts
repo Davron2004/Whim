@@ -1102,7 +1102,7 @@ export class GenerationMachine {
       if (outcome.kind === 'aborted') return;
 
       if (outcome.kind === 'deliver') {
-        yield* this.emitDelivery(request, outcome.record, state, signal);
+        yield* this.emitDelivery(request, plan, outcome.record, state, signal);
         return;
       }
       if (outcome.kind !== 'repair') {
@@ -1140,11 +1140,12 @@ export class GenerationMachine {
    *  event, so its token spend lands inside the `usage` event that immediately precedes `result`. */
   private async *emitDelivery(
     request: GenerateRequest,
+    plan: Plan,
     record: WireAppRecord,
     state: RunState,
     signal: AbortSignal | undefined,
   ): AsyncGenerator<GenerationEvent, void> {
-    const summary = await this.summariseDelivery(request, record, state, signal);
+    const summary = await this.summariseDelivery(request, plan, record, state, signal);
     yield* this.emitCompletion(state, signal, {
       terminal: { type: 'result', app: record, ...(summary ? { summary } : {}) },
     });
@@ -1153,7 +1154,7 @@ export class GenerationMachine {
   /**
    * The post-run summariser (spec "A post-run summariser…"). Called once, only for a record that
    * is already going to be delivered, and never allowed to change that: it is handed copied
-   * primitives (no record, no manifest object, no bundle), its token spend is folded into the run's
+   * primitives and the internal plan (no record, no manifest object, no bundle), its token spend is folded into the run's
    * usage before the `usage` event, and ANY failure — a rejection, a timeout, unusable prose —
    * yields `undefined`, so the run still emits its `result` with the summary simply absent. No
    * stage event narrates it: it is not a stage, and the enum is not widened. The one thing a
@@ -1163,6 +1164,7 @@ export class GenerationMachine {
    */
   private async summariseDelivery(
     request: GenerateRequest,
+    plan: Plan,
     record: WireAppRecord,
     state: RunState,
     signal: AbortSignal | undefined,
@@ -1178,6 +1180,9 @@ export class GenerationMachine {
       attempts: state.candidatesProduced,
       diagnostics: [...state.diagnostics],
       sourceChange: sourceChangeOf(request, record),
+      plan,
+      source: record.source,
+      previousSource: request.app?.source,
     };
     try {
       const result = await summariser.summarise(input, signal, state.modelLog);

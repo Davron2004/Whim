@@ -342,7 +342,7 @@ async function generateWithRetries(baseUrl: string, body: unknown, deviceId: str
       stages: timings.stages,
       repairs: timings.repairs,
       ...(terminal !== undefined && timings.lastDoneMs !== undefined ? { tailMs: Math.max(0, (attempt.events.at(-1)?.atMs ?? timings.lastDoneMs) - timings.lastDoneMs) } : {}),
-      ...(terminal?.type === 'result' ? { terminal: { type: 'result' as const, sourceBytes: Buffer.byteLength(terminal.app.source) }, app: attempt.app } : {}),
+      ...(terminal?.type === 'result' ? { terminal: { type: 'result' as const, sourceBytes: Buffer.byteLength(terminal.app.source), ...(terminal.summary === undefined ? {} : { summary: terminal.summary.text }) }, app: attempt.app } : {}),
       ...(terminal?.type === 'failure' ? { terminal: { type: 'failure' as const, reason: terminal.reason, attempts: terminal.attempts } } : {}),
       ...(error === undefined ? {} : { error }),
     };
@@ -411,17 +411,20 @@ async function runCase(baseUrl: string, caseInfo: EvalCase, run: number, options
   const { app, ...generate } = generated;
   const delivered = { ...identity, clarifications, options: offered, phases: { clarify, rewrite, generate } };
   if (generate.terminal?.type === 'result' && app !== undefined) {
-    if (saveSources !== undefined) {
-      fs.mkdirSync(saveSources, { recursive: true });
-      fs.writeFileSync(path.join(saveSources, `${caseInfo.caseId}.ts`), app.source);
-    }
+    saveSource(saveSources, caseInfo.caseId, app);
     const tile = assessTile(app);
     if (caseInfo.change === undefined) return { ...delivered, tile, outcome: { type: 'result' } };
-    const change = await runChange(baseUrl, caseInfo.change, app, tile, deviceId, options);
+    const change = await runChange(baseUrl, caseInfo, caseInfo.change, app, tile, deviceId, options);
     const failed = change.kept === undefined ? terminalFailure(change.generate) : undefined;
     return { ...delivered, tile, change, outcome: failed === undefined ? { type: 'result' } : { type: 'failure', phase: 'change', ...failed } };
   }
   return { ...delivered, outcome: { type: 'failure', phase: 'generate', ...terminalFailure(generate) } };
+}
+
+function saveSource(dir: string | undefined, name: string, app: WireAppRecord): void {
+  if (dir === undefined) return;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${name}.ts`), app.source);
 }
 
 /** Why a generate phase delivered nothing: its `failure` terminal, else its transport error. */
@@ -433,10 +436,11 @@ function terminalFailure(generate: GenerateReport): { reason: string; attempts: 
 /** Sends the delivered app back to generate with the case's change, as the device does for "Change
  *  it" (generate only: the tile is decided by the generate turn), and reports whether the changed
  *  app kept its tile. */
-async function runChange(baseUrl: string, prompt: string, app: WireAppRecord, before: TileReport, deviceId: string, options: RunOptions): Promise<ChangeReport> {
+async function runChange(baseUrl: string, caseInfo: EvalCase, prompt: string, app: WireAppRecord, before: TileReport, deviceId: string, options: RunOptions): Promise<ChangeReport> {
   const body = { prompt, app: { source: app.source, manifest: app.manifest, schema: app.schema } };
   const { app: changed, ...generate } = await generateWithRetries(baseUrl, body, deviceId, options.retries, options.timeoutMs);
   if (generate.terminal?.type !== 'result' || changed === undefined) return { prompt, generate };
+  saveSource(options.saveSources, `${caseInfo.caseId}.change`, changed);
   const tile = assessTile(changed);
   return { prompt, generate, tile, kept: tileKept(before, tile) };
 }

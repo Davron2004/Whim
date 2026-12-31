@@ -499,13 +499,13 @@ async function testOptionLengthAndTiles(): Promise<void> {
     } else if (request.path === '/v1/generate' && prompt === 'a habit tracker') {
       sse(res, [{ type: 'result', app: deliveredApp('Habits', "tint: 'teal', icon: 'check-square'") }]);
     } else if (request.path === '/v1/generate' && prompt === 'add a weekly view' && changing) {
-      sse(res, [{ type: 'result', app: deliveredApp('Habits', "tint: 'ocean', icon: 'calendar-days'") }]);
+      sse(res, [{ type: 'result', app: deliveredApp('Habits', "tint: 'ocean', icon: 'calendar-days'"), summary: { text: 'It now shows your week.', kind: 'Added', touched: [], marks: [] } }]);
     } else {
       response(res, 404, { error: 'not_found', hint: 'unknown test route' });
     }
   });
   try {
-    const report = await bounded('the tile run', runFlowBenchmark({ url: fake.url, evalSet, parallel: 1, retries: 0, repeat: 1 }, RUN_TIMEOUT_MS));
+    const report = await bounded('the tile run', runFlowBenchmark({ url: fake.url, evalSet, parallel: 1, retries: 0, repeat: 1, saveSources: path.join(root, 'sources') }, RUN_TIMEOUT_MS));
     const kept = report.cases.find((item) => item.caseId === 'kept')!;
     const lost = report.cases.find((item) => item.caseId === 'lost')!;
     eq('a clarify option over the cap is reported as an option-length violation', kept.options, { count: 2, long: [longOption] });
@@ -520,6 +520,10 @@ async function testOptionLengthAndTiles(): Promise<void> {
     );
     eq('a change that keeps the tint and icon is counted as kept', kept.change?.kept, true);
     eq('a change that swaps the icon is not', lost.change?.kept, false);
+    const sourceOf = (name: string): string => fs.readFileSync(path.join(root, 'sources', `${name}.ts`), 'utf8');
+    eq('the app is saved before and after its change, so the two can be compared', [sourceOf('lost').includes('check-square'), sourceOf('lost.change').includes('calendar-days')], [true, true]);
+    const summaryOf = (terminal: unknown): unknown => (terminal as { summary?: string }).summary;
+    eq('the report carries the line History would show, when there was one', [summaryOf(lost.phases.generate?.terminal), summaryOf(lost.change?.generate.terminal)], [undefined, 'It now shows your week.']);
     eq('both cases delivered', report.cases.map((item) => item.outcome.type), ['result', 'result']);
     eq('the summary counts options over the cap', report.summary.options, { total: 4, long: 2 });
     eq('the summary counts every delivered app, the invalid-icon rate and the kept changes', report.summary.tiles, {

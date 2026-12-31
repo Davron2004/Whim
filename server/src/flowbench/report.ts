@@ -90,7 +90,8 @@ export interface GenerateReport extends PhaseReport {
   repairs: number;
   tailMs?: number;
   terminal?:
-    | { type: 'result'; sourceBytes: number }
+    /** `summary`: the line History shows, when the run sent one. */
+    | { type: 'result'; sourceBytes: number; summary?: string }
     | { type: 'failure'; reason: string; attempts: number };
 }
 
