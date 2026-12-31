@@ -993,7 +993,7 @@ export function DoneBar({ below = 0 }: Readonly<{ below?: number }>) {
     <KeyboardStickyView offset={DONE_BAR_OFFSET} style={[styles.doneBarDock, { bottom }]}>
       <View style={[styles.doneBar, { backgroundColor: t.colors.surface, borderTopColor: t.colors.separator }]}>
         <TouchableOpacity onPress={dismissKeyboard} accessibilityRole="button" hitSlop={10}>
-          <Text style={[styles.doneLabel, { color: t.colors.text }]} maxFontSizeMultiplier={DONE_LABEL_MAX_SCALE}>
+          <Text style={{ ...wrappingType(t, 'headline'), color: t.colors.text }} maxFontSizeMultiplier={DONE_LABEL_MAX_SCALE}>
             {COPY.keyboardDone}
           </Text>
         </TouchableOpacity>
@@ -1022,5 +1022,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACE[4],
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  doneLabel: wrappingType('headline'),
 });

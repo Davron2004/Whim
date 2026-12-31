@@ -98,17 +98,42 @@ function channels(hex: string): number[] {
 }
 
 export async function runShellControlsUiTests(h: Harness): Promise<void> {
-  await h.test('Text sets every size of the type scale as system.md documents it, with tracking in points', async () => {
-    for (const token of ['largeTitle', 'title1', 'headline', 'body', 'callout', 'footnote', 'caption'] as TypeToken[]) {
-      const doc = documentedType(token);
-      const tree = await renderScreen(<Text type={token}>Pour Timer</Text>);
-      const face = style(one(tree, 'Text'));
-      h.eq([face.fontSize, face.fontWeight], [doc.size, String(doc.weight)], `${token} size and weight`);
-      const line = face.lineHeight as number;
-      h.ok(line < doc.line && doc.line - line < 0.001, `${token} line: the documented ${doc.line}, set under it by less than a thousandth of a point so a wrapped last line always fits (got ${line})`);
-      h.ok(Math.abs((face.letterSpacing as number) - doc.tracking * doc.size) < 0.001, `${token} tracks ${doc.tracking} em (got ${face.letterSpacing} pt)`);
+  await h.test('Text on iOS never opens the spacing of small sizes, which SF already does; titles keep their negative tracking (#242)', async () => {
+    const before = Platform.OS;
+    const spacing = async (token: TypeToken): Promise<number> => {
+      const tree = await renderScreen(<Text type={token}>Needs update</Text>);
+      const { letterSpacing } = style(one(tree, 'Text'));
       await unmountScreen(tree);
+      return letterSpacing as number;
+    };
+    try {
+      for (const [os, small, title] of [['ios', [0, 0, 0], -0.336], ['android', [0.06, 0.104, 0.144], -0.336]] as const) {
+        Platform.OS = os;
+        h.eq([await spacing('callout'), await spacing('footnote'), await spacing('caption')], small, `${os}: callout, footnote and caption`);
+        h.eq(await spacing('title1'), title, `${os}: title1`);
+      }
+    } finally {
+      Platform.OS = before;
     }
+  });
+
+  await h.test('Text sets every size of the type scale as system.md documents it, with tracking in points', async () => {
+    const before = Platform.OS;
+    for (const os of ['ios', 'android']) {
+      Platform.OS = os;
+      for (const token of ['largeTitle', 'title1', 'headline', 'body', 'callout', 'footnote', 'caption'] as TypeToken[]) {
+        const doc = documentedType(token);
+        const tree = await renderScreen(<Text type={token}>Pour Timer</Text>);
+        const face = style(one(tree, 'Text'));
+        h.eq([face.fontSize, face.fontWeight], [doc.size, String(doc.weight)], `${token} size and weight`);
+        const line = face.lineHeight as number;
+        h.ok(line < doc.line && doc.line - line < 0.001, `${token} line: the documented ${doc.line}, set under it by less than a thousandth of a point so a wrapped last line always fits (got ${line})`);
+        const tracking = os === 'ios' ? Math.min(doc.tracking, 0) : doc.tracking;
+        h.ok(Math.abs((face.letterSpacing as number) - tracking * doc.size) < 0.001, `${token} tracks ${tracking} em on ${os} (got ${face.letterSpacing} pt)`);
+        await unmountScreen(tree);
+      }
+    }
+    Platform.OS = before;
     const header = await renderScreen(<Text type="footnote" header>Your apps</Text>);
     h.eq(style(one(header, 'Text')).fontWeight, String(documentedType('footnote').header), 'a section header takes the footnote header weight');
     await unmountScreen(header);

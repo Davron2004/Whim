@@ -136,7 +136,7 @@ function StepRow({ row, mark, onLayout }: Readonly<{ row: MakingRow; mark: MarkD
     <View style={s.step} accessible accessibilityLabel={label} onLayout={onLayout}>
       <StepMark state={row.state} drawn={mark} />
       <RNText
-        style={[s.stepLabel, { ...wrappingType('body'), color: current ? t.colors.text : t.colors['text-2'] }, current ? s.currentLabel : null]}
+        style={[s.stepLabel, { ...wrappingType(t, 'body'), color: current ? t.colors.text : t.colors['text-2'] }, current ? s.currentLabel : null]}
         maxFontSizeMultiplier={MAX_FONT_SCALE}
       >
         {row.label}

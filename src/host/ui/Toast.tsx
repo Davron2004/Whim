@@ -164,8 +164,8 @@ const styles = makeStyles((t) => ({
     boxShadow: t.shadows.floating,
   },
   words: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: SPACE[3], flexShrink: 1 },
-  message: { ...wrappingType('callout'), color: t.colors.text, flexShrink: 1 },
-  action: { ...typeStyle('headline') },
+  message: { ...wrappingType(t, 'callout'), color: t.colors.text, flexShrink: 1 },
+  action: { ...typeStyle(t, 'headline') },
 }));
 
 // What a released swipe animates with, worked out here on the JS thread. The release runs on the UI

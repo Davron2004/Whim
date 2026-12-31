@@ -208,8 +208,11 @@ Sizes in pt/dp; tracking in em.
 
 - 12 is the shell floor; 13 (SDK `caption`) is the in-app floor. Body and inputs are 17, so what you
   type is the size of what you read.
-- Android renders 600 as 700 without variable Roboto; every layout must look right at both. The tracking
-  is applied on both platforms; if iOS titles look pinched on device, iOS display tracking drops to 0.
+- Android renders 600 as 700 without variable Roboto; every layout must look right at both.
+- On iOS the shell takes no positive tracking (`callout`, `footnote`, `caption` are 0): SF already opens
+  its spacing at small sizes, and adding to it wrapped tile lines that fit on Android. Negative tracking
+  of large sizes, and Android, follow the table. If iOS titles look pinched on device, their tracking
+  drops to 0 too.
 - Hierarchy from size, weight and leading; colour last. Counting and ticking numbers (timers, totals,
   versions, timestamps) use tabular figures (`fontVariant: ['tabular-nums']`, `font-variant-numeric`).
 - Section headers: `footnote` 600, sentence case. No uppercase tracked eyebrows.

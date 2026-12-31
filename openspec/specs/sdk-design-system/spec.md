@@ -126,12 +126,17 @@ The token module SHALL define exactly ten tints, `slate`, `stone`, `ocean`, `blu
 
 ### Requirement: The system font carries the whole type system
 
-Text in the shell SHALL use the platform system font and text in apps SHALL use `system-ui`, on the type scale of `system.md` §2.7 with its size-specific tracking. No custom font file SHALL ship in the app, and Instrument Sans, IBM Plex Mono, Newsreader and Space Grotesk SHALL NOT appear in shell or SDK source. Counting numbers SHALL use tabular figures. Inside apps nothing SHALL render below 13 px before `fontScale`.
+Text in the shell SHALL use the platform system font and text in apps SHALL use `system-ui`, on the type scale of `system.md` §2.7 with its size-specific tracking; on iOS the shell SHALL leave out the scale's positive tracking, since the system font already opens small sizes. No custom font file SHALL ship in the app, and Instrument Sans, IBM Plex Mono, Newsreader and Space Grotesk SHALL NOT appear in shell or SDK source. Counting numbers SHALL use tabular figures. Inside apps nothing SHALL render below 13 px before `fontScale`.
 
 #### Scenario: The retired faces are gone
 
 - **WHEN** `src/`, `android/app/src/main/assets/` and the iOS project are searched for the retired face names and `.ttf` files
 - **THEN** none SHALL be found
+
+#### Scenario: Small text on an iPhone is not opened twice
+
+- **WHEN** a shell caption renders on iOS and on Android
+- **THEN** its letter-spacing SHALL be 0 on iOS and the scale's positive value on Android, and a `title1` SHALL carry its negative tracking on both
 
 #### Scenario: SDK caption is the in-app floor
 
