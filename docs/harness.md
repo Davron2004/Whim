@@ -86,8 +86,8 @@ the main thread, the schema instruction wins.
   `gate-full.sh` itself) has no check list of its own: `gate-full.sh` runs for real up to its `check`
   lines, which write their command down instead of running it, and a planning run never exits 0. The
   server and synthrun suites are split by position (`--shard i/n`); each shard reports the suite calls
-  it saw and kept, and the gate fails unless every call was kept exactly once. CI still runs both
-  suites whole. A cap on the memory of the whole run kills the largest check, which then fails.
+  it saw and kept, and the gate fails unless every call was kept exactly once. CI runs
+  the server suite whole; `--serial` is what runs synthrun whole. A cap on the memory of the whole run kills the largest check, which then fails.
 - **Unattended runs** go through `.devcontainer/` (Docker, egress locked to the Anthropic API) —
   the container is the Threat-C boundary. See `.devcontainer/README.md`.
 
