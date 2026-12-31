@@ -37,7 +37,7 @@ import { appLinkFor } from './app-link';
 import { ComposerBar } from './ComposerBar';
 import { appAnchor, tileAnchor } from '../ui/SheetAnchor';
 import { COPY, deletedToast, discardedManyToast, tileOlderLine } from './copy';
-import { CopyQuestionSheet } from './CopyQuestionSheet';
+import { CopyQuestionSheet, useQuestionGone } from './CopyQuestionSheet';
 import { CustomizeTileSheet } from './CustomizeTileSheet';
 import { copyFailure } from './fork-op';
 import { cellKey, cellName, composeGrid, searchCells, SEARCH_FROM_APPS, type GridCell } from './grid-composition';
@@ -369,6 +369,7 @@ export default function HomeScreen({
   const [customizing, setCustomizing] = useState<{ id: string; open: boolean } | null>(null);
   const [olderOpen, setOlderOpen] = useState(false);
   const departures = useDepartures();
+  const question = useQuestionGone(copying?.open === true);
 
   // A deleted app's tile keeps its cell while it leaves; its neighbours reflow once it has gone.
   const all = composeGrid(pending ?? [], apps, {
@@ -427,10 +428,12 @@ export default function HomeScreen({
     try {
       const made = await onFork(app, { data });
       if (!made) return;
+      await question.gone();
       haptics.play('success');
       toast.show({ message: COPY.copyMadeToast, action: { label: COPY.actionOpen, onPress: () => onOpen(made) } });
     } catch (e) {
       log.warn(CHANNELS.app, 'copy did not complete', { appId: app.id, detail: e instanceof Error ? e.message : String(e) });
+      await question.gone();
       haptics.play('failure');
       const failure = copyFailure(e, data);
       toast.show({
@@ -611,6 +614,7 @@ export default function HomeScreen({
         onCopyData={() => answerCopy('copy')}
         onStartFresh={() => answerCopy('fresh')}
         onClose={() => setCopying((c) => (c ? { ...c, open: false } : c))}
+        onClosed={question.onClosed}
       />
       <CustomizeTileSheet
         visible={customizing?.open === true}

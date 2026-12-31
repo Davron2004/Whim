@@ -6,9 +6,10 @@
  * can copy data at all (`StoreAccess.canCopyData`); a one-option question is never asked.
  *
  * It creates nothing itself. A row calls its handler, a dismissal (close, scrim, back, a drag) calls
- * `onClose`, and the caller hides the sheet in every case.
+ * `onClose`, and the caller hides the sheet in every case. The copy starts with the answer; what came of
+ * it is said once the sheet has gone (`useQuestionGone`).
  */
-import React from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { LAYOUT } from '../../design/tokens';
 import { GroupedRow, GroupedSection } from '../ui/GroupedList';
@@ -28,15 +29,37 @@ export interface CopyQuestionSheetProps {
   onStartFresh: () => void;
   /** Every other way out; nothing is created. */
   onClose: () => void;
+  /** The sheet has left the screen (`useQuestionGone`). */
+  onClosed: () => void;
+}
+
+/**
+ * When the copy question, shown while `visible`, is off the screen: a copy can be made before the
+ * sheet has finished leaving, and its toast would rise under the sheet's edge. `gone` resolves at once
+ * when no question is up, else once the sheet reports `onClosed` or its screen goes with it.
+ */
+export function useQuestionGone(visible: boolean): { gone: () => Promise<void>; onClosed: () => void } {
+  const up = useRef(false);
+  const waiting = useRef<(() => void)[]>([]);
+  const onClosed = useCallback(() => {
+    up.current = false;
+    for (const resolve of waiting.current.splice(0)) resolve();
+  }, []);
+  const gone = useCallback(() => (up.current ? new Promise<void>((resolve) => { waiting.current.push(resolve); }) : Promise.resolve()), []);
+  useEffect(() => {
+    if (visible) up.current = true;
+  }, [visible]);
+  useEffect(() => onClosed, [onClosed]);
+  return { gone, onClosed };
 }
 
 const styles = StyleSheet.create({
   content: { paddingHorizontal: LAYOUT.gutter, paddingBottom: LAYOUT.actionAreaBottom },
 });
 
-export function CopyQuestionSheet({ visible, appName, hidesData = false, onCopyData, onStartFresh, onClose }: Readonly<CopyQuestionSheetProps>) {
+export function CopyQuestionSheet({ visible, appName, hidesData = false, onCopyData, onStartFresh, onClose, onClosed }: Readonly<CopyQuestionSheetProps>) {
   return (
-    <Sheet visible={visible} onClose={onClose} title={COPY.copyQuestionTitle} detent="fit">
+    <Sheet visible={visible} onClose={onClose} onClosed={onClosed} title={COPY.copyQuestionTitle} detent="fit">
       <View style={styles.content}>
         <GroupedSection on="sheet" footer={hidesData ? COPY.copyQuestionHiddenData : undefined}>
           <GroupedRow title={COPY.copyQuestionData} subtitle={copyQuestionDataSubtitle(appName)} icon="copy" onPress={onCopyData} />

@@ -76,7 +76,7 @@ The launcher SHALL offer Delete on every installed app with no confirmation dial
 
 ### Requirement: Forking creates an independent launcher entry
 
-The launcher SHALL offer "Make a copy" on every installed app (tile menu, and History for any version). Before creating the copy the launcher MUST ask "Copy the data, or start fresh?" (owner ruling 2026-10-09; skipped, starting fresh, when the original has never saved any user data). The copy MUST appear as a new launcher entry carrying its provenance, MUST start from the chosen version's bundle, MUST evolve independently, and MUST have its own user data store under its own storage-engine appId (#43b) — either a one-time copy of the original's data (change `copy-app-data`) or empty. A copy never shares data with its original. A toast "Copy made" SHALL offer Open. While a copy is being made the app's tile SHALL read busy and open no menu, so a second copy of that app cannot start until the first settles; a copy that cannot be made SHALL say so in one toast and add no tile. Joining an original's storage group SHALL remain reserved to rewind continuations, which are never asked (see `linked-apps`).
+The launcher SHALL offer "Make a copy" on every installed app (tile menu, and History for any version). Before creating the copy the launcher MUST ask "Copy the data, or start fresh?" (owner ruling 2026-10-09; skipped, starting fresh, when the original has never saved any user data). The copy MUST appear as a new launcher entry carrying its provenance, MUST start from the chosen version's bundle, MUST evolve independently, and MUST have its own user data store under its own storage-engine appId (#43b) — either a one-time copy of the original's data (change `copy-app-data`) or empty. A copy never shares data with its original. A toast "Copy made" SHALL offer Open. The copy starts with the answer, and what the toast says of it SHALL wait until the question's sheet has left the screen. While a copy is being made the app's tile SHALL read busy and open no menu, so a second copy of that app cannot start until the first settles; a copy that cannot be made SHALL say so in one toast and add no tile. Joining an original's storage group SHALL remain reserved to rewind continuations, which are never asked (see `linked-apps`).
 
 #### Scenario: A fork runs independently of its original
 
@@ -102,6 +102,11 @@ The launcher SHALL offer "Make a copy" on every installed app (tile menu, and Hi
 
 - **WHEN** a copy of an app is still being made and the user long-presses that app's tile
 - **THEN** the tile reads busy, no menu opens, and only one copy is made
+
+#### Scenario: The copy is made before the question has left
+
+- **WHEN** a copy is made, or fails, while the question's sheet is still sliding out
+- **THEN** its toast appears only once the sheet has gone
 
 ### Requirement: Delete tears down storage only when the group is empty
 
