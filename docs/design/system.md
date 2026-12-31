@@ -269,7 +269,7 @@ trailing; the title under it (`largeTitle` on roots, `title1` elsewhere) at the 
 under it. **Never two filled buttons on a screen.** Each making-flow page starts its headline at the
 same height. The header row's inline title stays blank: the in-content title scrolls away with the
 content, and the back control and the back-menu title stay; content fades out over 16 pt under floating
-chrome; no hairlines.
+chrome, and at the bottom edge of a sheet whose page pins no action there; no hairlines.
 
 ### 2.9 Shape
 

@@ -196,6 +196,13 @@ export function topFadeOpacity(offset: number, fadeHeight: number): number {
   return Math.min(1, Math.max(0, offset / fadeHeight));
 }
 
+/** How far the content's edge fade above a sheet's bottom edge shows: fully while the content goes on
+ *  by the fade's own height or more, nothing at its end, so the last row is never dimmed. */
+export function bottomFadeOpacity({ offset, viewport, content }: ScrollMetrics, fadeHeight: number): number {
+  if (fadeHeight <= 0) return 0;
+  return Math.min(1, Math.max(0, (content - viewport - offset) / fadeHeight));
+}
+
 /** The colours a field draws its caret, selection handles and selected text's highlight in. */
 export interface SelectionColors {
   readonly selectionColor: string;

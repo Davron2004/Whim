@@ -14,6 +14,9 @@ import { DescribePage } from '../DescribePage';
 import { PlanPage } from '../PlanPage';
 import type { PlanScreen } from '../prompt-flow';
 import ReportScreen from '../ReportScreen';
+import { OlderAttemptsSheet } from '../OlderAttemptsSheet';
+import { OlderVersionPage } from '../OlderVersionPage';
+import type { OlderVersionScreen } from '../prompt-flow';
 import { WhimReportPage } from '../WhimSheet';
 import KeyboardShell, { KeyboardTextInput } from '../KeyboardShell';
 import AdvancedScreen from '../AdvancedScreen';
@@ -1358,7 +1361,7 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
 
   await h.test('a sheet’s content fades out under the header in proportion to how far it has scrolled, over 16 pt, and is not faded at rest', async () => {
     await on(IOS, sheeted(compose()), async ({ tree }) => {
-      const fade = () => flat(topFadeOf(tree)).opacity;
+      const fade = () => flat(edgeFades(tree, 'top')[0]).opacity;
       const reports = scrollReports(tree);
       h.eq(fade(), 0, 'at rest nothing is faded');
       await reports.offset(8);
@@ -1367,6 +1370,40 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
       h.eq(fade(), 1, 'scrolled well past: fully faded');
       await reports.offset(0);
       h.eq(fade(), 0, 'back at the top: nothing faded again');
+    });
+  });
+
+  await h.test('a sheet’s page with no pinned action fades out at the bottom while its content goes on, and not at its end; one with a pinned action keeps its hairline there instead', async () => {
+    const attempts = [{ id: 'a', prompt: 'A tea timer', state: 'interrupted' }] as unknown as React.ComponentProps<typeof OlderAttemptsSheet>['attempts'];
+    const older = <OlderVersionPage screen={{ step: 'older-version', editing: APP, text: 'Add a title', standing: { current: { number: 2 }, newest: { number: 3 } } } as unknown as OlderVersionScreen} onBack={noop} onNewest={noop} onCopy={noop} onAnswer={noop} />;
+    const pages: [string, React.ReactElement][] = [
+      ['older version', sheeted(older)],
+      ['older attempts', <OlderAttemptsSheet visible attempts={attempts} onOpen={noop} onClose={noop} />],
+    ];
+    for (const [name, element] of pages) {
+      await on(IOS, element, async ({ tree }) => {
+        const fade = () => edgeFades(tree, 'bottom').map((n) => flat(n).opacity);
+        const reports = scrollReports(tree);
+        await reports.viewport(600);
+        await reports.content(500);
+        h.eq(fade(), [0], `${name}: all in view, nothing is faded`);
+        await reports.content(900);
+        h.eq(fade(), [1], `${name}: content goes on below, faded at the edge`);
+        const stops = edgeFades(tree, 'bottom')[0].findAll((n) => String(n.type) === 'Stop').map((n) => [n.props.stopColor, n.props.stopOpacity]);
+        h.eq(stops, [[COLORS.light.sheet, 0], [COLORS.light.sheet, 1]], `${name}: into the sheet’s own colour, downwards`);
+        await reports.offset(292);
+        h.eq(fade(), [0.5], `${name}: half the fade’s height left`);
+        await reports.offset(300);
+        h.eq(fade(), [0], `${name}: at the end the last row is whole`);
+      });
+    }
+    await on(IOS, sheeted(compose()), async ({ tree }) => {
+      const reports = scrollReports(tree);
+      await reports.viewport(600);
+      await reports.content(900);
+      h.eq([edgeFades(tree, 'bottom').length, edgeLines(tree).map(drawn)], [0, [true]], 'over a pinned action: the hairline, no fade');
+      await measureFooter(measuredFooterAround(button(tree, COPY.flowContinue)), 800);
+      h.eq([edgeFades(tree, 'bottom').length, edgeLines(tree).length], [1, 0], 'an action that has outgrown its place scrolls with the content, and the edge fades');
     });
   });
 
@@ -1791,8 +1828,10 @@ function measuredFooterAround(node: Node): Node {
 /** Plays the native layout pass reporting the footer `height` tall. */
 const measureFooter = (box: Node, height: number) => TestRenderer.act(async () => box.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height } } }));
 
-/** The edge fade under a sheet's header: the one non-touchable animated overlay. */
-const topFadeOf = (tree: Tree) => tree.root.find((n) => String(n.type) === 'Animated.View' && n.props.pointerEvents === 'none');
+/** The edge fades drawn at a sheet's `edge`, under its header or at its bottom: overlays that take no
+ *  touch, outside the scrolling content. */
+const edgeFades = (tree: Tree, edge: 'top' | 'bottom') =>
+  tree.root.findAll((n) => String(n.type) === 'Animated.View' && n.props.pointerEvents === 'none' && flat(n)[edge] === 0 && nearest(n, 'ScrollView') == null);
 
 /** The hairlines of the sheet's page frame, outside the scrolling content. */
 const isEdgeLine = (n: Node) => String(n.type) === 'View' && flat(n).height === StyleSheet.hairlineWidth && nearest(n, 'ScrollView') == null;

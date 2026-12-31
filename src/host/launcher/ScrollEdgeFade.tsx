@@ -17,25 +17,32 @@ const styles = StyleSheet.create({
   bottom: { bottom: 0 },
 });
 
+/** `color` fading to clear away from `edge`, over the fade's height. */
+export function EdgeGradient({ edge, color }: Readonly<{ edge: 'top' | 'bottom'; color: string }>) {
+  const top = edge === 'top';
+  return (
+    <Svg width="100%" height={EDGE_FADE_HEIGHT}>
+      <Defs>
+        <LinearGradient id={`fade-${edge}`} x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor={color} stopOpacity={top ? 1 : 0} />
+          <Stop offset="1" stopColor={color} stopOpacity={top ? 0 : 1} />
+        </LinearGradient>
+      </Defs>
+      <Rect x="0" y="0" width="100%" height={EDGE_FADE_HEIGHT} fill={`url(#fade-${edge})`} />
+    </Svg>
+  );
+}
+
 export function ScrollEdgeFade({ edge }: Readonly<{ edge: 'top' | 'bottom' }>) {
   const t = useTokens();
-  const top = edge === 'top';
   return (
     <View
       pointerEvents="none"
       accessible={false}
       importantForAccessibility="no-hide-descendants"
-      style={[styles.fade, top ? styles.top : styles.bottom]}
+      style={[styles.fade, edge === 'top' ? styles.top : styles.bottom]}
     >
-      <Svg width="100%" height={EDGE_FADE_HEIGHT}>
-        <Defs>
-          <LinearGradient id={`fade-${edge}`} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={t.colors.bg} stopOpacity={top ? 1 : 0} />
-            <Stop offset="1" stopColor={t.colors.bg} stopOpacity={top ? 0 : 1} />
-          </LinearGradient>
-        </Defs>
-        <Rect x="0" y="0" width="100%" height={EDGE_FADE_HEIGHT} fill={`url(#fade-${edge})`} />
-      </Svg>
+      <EdgeGradient edge={edge} color={t.colors.bg} />
     </View>
   );
 }

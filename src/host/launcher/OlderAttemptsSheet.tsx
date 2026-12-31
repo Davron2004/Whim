@@ -5,12 +5,13 @@
  * them all is the tile's menu.
  */
 import React from 'react';
-import { ScrollView, StyleSheet } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { LAYOUT } from '../../design/tokens';
 import { GroupedRow, GroupedSection } from '../ui/GroupedList';
 import { Sheet } from '../ui/Sheet';
 import { COPY } from './copy';
 import { attemptName } from './grid-composition';
+import KeyboardShell from './KeyboardShell';
 import type { PendingBuildRecord } from './pending-builds';
 
 export interface OlderAttemptsSheetProps {
@@ -28,7 +29,7 @@ const styles = StyleSheet.create({
 export function OlderAttemptsSheet({ attempts, visible, onOpen, onClose }: Readonly<OlderAttemptsSheetProps>) {
   return (
     <Sheet visible={visible && attempts.length > 0} onClose={onClose} title={COPY.olderTitle} detent="fit">
-      <ScrollView contentContainerStyle={styles.content}>
+      <KeyboardShell host="sheet" contentContainerStyle={styles.content}>
         <GroupedSection on="sheet">
           {attempts.map((rec) => (
             <GroupedRow
@@ -40,7 +41,7 @@ export function OlderAttemptsSheet({ attempts, visible, onOpen, onClose }: Reado
             />
           ))}
         </GroupedSection>
-      </ScrollView>
+      </KeyboardShell>
     </Sheet>
   );
 }
