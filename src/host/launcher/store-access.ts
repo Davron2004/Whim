@@ -492,8 +492,9 @@ export class StoreAccess {
 
   /** Move this entry's active snapshot (non-destructive — later snaps stay reachable) (D6), and the
    *  entry's record with it: the app runs that version with the manifest and schema it was saved
-   *  with (`versionRecord`). The version is read before anything moves, so one that cannot be read
-   *  is refused with the app where it was. The record is read from the index as it is now, so
+   *  with (`versionRecord`). What it declares is read before anything moves, and the store reads its
+   *  code before it moves the app, so a version that cannot be read is refused with the app where it
+   *  was. The record is read from the index as it is now, so
    *  nothing set on the entry since the caller read it is undone, and an entry removed meanwhile is
    *  not written back. The index write is a copy: when it fails the switch still stands and is
    *  reported, and the next launch, which derives the record from the version (`activeLaunch`),
@@ -502,7 +503,7 @@ export class StoreAccess {
     const repo = storeIdOf(entry);
     return this.serial(repo, async () => {
       await this.ensureLineage(entry);
-      const declared = versionDeclaration(await this.store.getSnapshot(repo, snapshotId));
+      const declared = await this.declarationOf(repo, snapshotId);
       const moved = await this.store.rollback(repo, snapshotId);
       const current = this.index.get(entry.id);
       if (current != null) this.writeRecord(current, versionRecord(current.record, declared));
@@ -650,16 +651,18 @@ export class StoreAccess {
     versionId: string | undefined,
   ): Promise<{ lineageId: string; declared: VersionDeclaration | null }> {
     await this.ensureLineage(entry);
-    let version: SnapshotContent;
+    let from: string;
+    let declared: VersionDeclaration | null;
     if (versionId != null) {
-      version = await this.store.getSnapshot(repo, versionId);
+      from = versionId;
+      declared = await this.declarationOf(repo, versionId);
     } else {
       const active = await this.store.active(repo);
       if (!active) throw new Error(`cannot fork "${entry.id}": no active snapshot`);
-      version = active;
+      from = active.id;
+      declared = versionDeclaration(active);
     }
-    const declared = versionDeclaration(version);
-    const { lineageId } = await this.store.fork(repo, version.id);
+    const { lineageId } = await this.store.fork(repo, from);
     // fork() left the repo HEAD on the new lineage.
     this.repoLineage.set(repo, lineageId);
     return { lineageId, declared };
