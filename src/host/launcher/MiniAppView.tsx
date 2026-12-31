@@ -30,6 +30,7 @@ import { timing } from '../ui/motion';
 import { appAnchor, placeIn, useAnchorEntry, usePlace, type PlaceRef } from '../ui/SheetAnchor';
 import { Button } from '../ui/Button';
 import { Text } from '../ui/Text';
+import { DRAG_SLOP } from '../ui/Sheet';
 import { useTokens } from '../ui/tokens';
 import { springConfig, type ShellTokens } from '../ui/tokens-pure';
 import { themeFrame } from './theme-frame';
@@ -654,8 +655,8 @@ const reachOf = (on: boolean) =>
     ? { pointerEvents: 'box-none' as const, accessibilityElementsHidden: false, importantForAccessibility: 'auto' as const }
     : { pointerEvents: 'none' as const, accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const };
 
-/** A finger on the app's `bg` (`BgTouches`): put down, lifted as a tap, or gone without one (the system
- *  took the touch, or the view went). */
+/** A finger on the app's `bg` (`BgTouches`): put down, lifted as a tap, or gone without one (it lifted
+ *  after a swipe, the system took the touch, or the view went). */
 type BgTouch = 'down' | 'tapped' | 'lost';
 
 /** How near its tile a closing app's `bg` is, or how faint under Reduce Motion, when Home takes the
@@ -727,7 +728,8 @@ function Corner({ corner: [right, bottom], grown, veil, tileAt, reduceMotion, co
  *  are at most a tile's. It stays until a finger on it has lifted, though Home has gone from under it
  *  (`on` false): see `closed` in `useAppMorph`. A close all but over (`TILE_TAKES_TOUCH`) leaves the
  *  touches to Home: the tile does the same with a tap (`openFromHome`), and is still there after the
- *  close has ended, when a touch on its way to this view would find it gone. */
+ *  close has ended, when a touch on its way to this view would find it gone. A finger that moved past the
+ *  drag slop from where it was put down is a swipe, no tap, but it is still waited for. */
 function BgTouches({ grown, tileAt, reduceMotion, on, leaving, onTouch }: Readonly<Omit<BgShapeProps, 'veil' | 'color'> & { on: boolean; leaving: boolean; onTouch: (phase: BgTouch) => void }>) {
   const place = useAnimatedStyle(() => {
     if (leaving && closeWithin(grown.value, tileAt.value, reduceMotion, TILE_TAKES_TOUCH.points, TILE_TAKES_TOUCH.opacity)) return { transform: [{ translateX: OFF_STAGE }, { translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] };
@@ -735,6 +737,8 @@ function BgTouches({ grown, tileAt, reduceMotion, on, leaving, onTouch }: Readon
     return { transform: [{ translateX: s.x }, { translateY: s.y }, { scaleX: s.w / s.fw }, { scaleY: s.h / s.fh }] };
   });
   const [down, setDown] = useState(false);
+  // Where the finger was put down, while what it does can still be a tap.
+  const tapFrom = useRef<{ x: number; y: number } | null>(null);
   const touched = (phase: BgTouch) => {
     setDown(phase === 'down');
     onTouch(phase);
@@ -745,8 +749,15 @@ function BgTouches({ grown, tileAt, reduceMotion, on, leaving, onTouch }: Readon
     <Animated.View
       style={[styles.shapeBar, place]}
       onStartShouldSetResponder={() => true}
-      onResponderGrant={() => touched('down')}
-      onResponderRelease={() => touched('tapped')}
+      onResponderGrant={({ nativeEvent: { pageX, pageY } }) => {
+        tapFrom.current = { x: pageX, y: pageY };
+        touched('down');
+      }}
+      onResponderMove={({ nativeEvent: { pageX, pageY } }) => {
+        const from = tapFrom.current;
+        if (from !== null && Math.hypot(pageX - from.x, pageY - from.y) > DRAG_SLOP) tapFrom.current = null;
+      }}
+      onResponderRelease={() => touched(tapFrom.current === null ? 'lost' : 'tapped')}
       onResponderTerminate={() => touched('lost')}
       accessible={false}
       importantForAccessibility="no"
