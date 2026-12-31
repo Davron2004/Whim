@@ -722,3 +722,8 @@ Every launcher screen and sheet page with a text input SHALL keep the focused fi
 
 - **WHEN** the keyboard is up on the Plan page's row editing, the Whim sheet's change field, the report page or any other input screen, on iOS or Android
 - **THEN** the focused field and the primary action are visible and the content above scrolls
+
+#### Scenario: A field whose row does not fit
+
+- **WHEN** a focused field and what belongs to it (the report note's include row, a plan row's Save and Cancel) are together taller than the room above the keyboard
+- **THEN** the field itself is kept whole in view, its top included, and the rest is a scroll away

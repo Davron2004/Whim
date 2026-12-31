@@ -17,8 +17,8 @@
  * - No scroll view insets itself by the keyboard: the padding already ends it above the keyboard and
  *   the pinned footer, and an inset as well would count the keyboard twice.
  * - When the visible part of the scroll view or its content changes while a field in it is focused,
- *   the shell scrolls that field (or the block it names, like a plan row with its Save and Cancel)
- *   fully into view, `REVEAL_MARGIN` clear of the keyboard and the footer; while the keyboard rises,
+ *   the shell scrolls that field (or the block it names, like a plan row with its Save and Cancel,
+ *   while the whole block fits) fully into view, `REVEAL_MARGIN` clear of the keyboard and the footer; while the keyboard rises,
  *   on the UI thread in each of its frames (`followOffset`).
  */
 
@@ -82,23 +82,43 @@ export function contentBelow({ offset, viewport, content }: ScrollMetrics): bool
   return offset + viewport < content - 0.5;
 }
 
+/** A part of the scroll content, from `top` to `bottom`. */
+export interface Span {
+  readonly top: number;
+  readonly bottom: number;
+}
+
+/** What the focused field asks to keep in view, in content coordinates. */
+export interface FocusedSpans {
+  /** The field with what belongs to it (a plan row with its Save and Cancel), or the field alone. */
+  readonly block: Span;
+  readonly field: Span;
+  /** The caret is on the field's last line: the person is writing at the end of words that fill it. */
+  readonly caretLast: boolean;
+}
+
 /**
- * The offset that shows the block from `top` to `bottom` (content coordinates) whole, `margin` clear
- * of the viewport's edges, or `null` when it already shows. A block taller than the viewport shows
- * its bottom, where the caret and a row's Save and Cancel sit. A worklet: a rising keyboard runs it
- * on the UI thread every frame (`followOffset`).
+ * The offset that shows the focused block whole, `margin` clear of the viewport's edges, or `null`
+ * when it already shows. A block the viewport is too short for (large text, a small phone) gives way
+ * to the field itself, so what is written in never loses its top to a row under it. A field that does
+ * not fit either shows its last line while the caret is on it, else as much of itself as the viewport
+ * holds, from its top when it comes in from below. A worklet: a rising keyboard runs it on the UI
+ * thread every frame (`followOffset`).
  */
 export function revealOffset(
   { offset, viewport }: Pick<ScrollMetrics, 'offset' | 'viewport'>,
-  top: number,
-  bottom: number,
+  { block, field, caretLast }: FocusedSpans,
   margin: number,
 ): number | null {
   'worklet';
-  const fits = bottom - top <= viewport - 2 * margin;
-  if (bottom + margin > offset + viewport) return Math.max(0, bottom + margin - viewport);
-  if (fits && top - margin < offset) return Math.max(0, top - margin);
-  return null;
+  const { top, bottom } = block.bottom - block.top <= viewport - 2 * margin ? block : field;
+  // Where the start sits at the viewport's start, and the end at its end. Between the two, what fits
+  // shows whole, and what does not fills the viewport.
+  const start = top - margin;
+  const end = bottom + margin - viewport;
+  const kept = end > start && caretLast ? end : Math.min(Math.max(start, end), Math.max(Math.min(start, end), offset));
+  const next = Math.max(0, kept);
+  return next === offset ? null : next;
 }
 
 /** A keyboard rising from `start` to `end` (what it takes from a scroll view, `shrinkAt`), now at
@@ -110,24 +130,23 @@ export function riseProgress(start: number, end: number, now: number): number {
 }
 
 /**
- * How far below where it is kept the focused block from `top` to `bottom` sat as the keyboard set
+ * How far below where it is kept what the focused field asks for (`spans`) sat as the keyboard set
  * off, with the scroll view at `offset` showing `viewport`: 0 when it was in view. A worklet.
  */
 export function hiddenAtRest(
   { offset, viewport }: Pick<ScrollMetrics, 'offset' | 'viewport'>,
-  top: number,
-  bottom: number,
+  spans: FocusedSpans,
   margin: number,
 ): number {
   'worklet';
-  const next = revealOffset({ offset, viewport }, top, bottom, margin);
+  const next = revealOffset({ offset, viewport }, spans, margin);
   return next != null && next > offset ? next - offset : 0;
 }
 
 /**
- * One frame of a rising keyboard, for the focused block from `top` to `bottom`: the offset that keeps
- * it `margin` clear of the scroll view's end on this frame, where the scroll view shows `viewport`
- * of its `content`, or `null` to leave the scroll alone. `hidden` is how much of it may still be
+ * One frame of a rising keyboard, for the focused field's `spans`: the offset that keeps in view
+ * what fits of them (`revealOffset`) on this frame, where the scroll view shows `viewport` of its
+ * `content`, or `null` to leave the scroll alone. `hidden` is how much of it may still be
  * below there: a block that was partly out of view as the keyboard set off (`hiddenAtRest`) comes
  * into view over the rise rather than in its first frame. It only ever scrolls the content up, as a
  * rising keyboard needs, and never past the content's end. A worklet, run once per keyboard frame on
@@ -135,13 +154,12 @@ export function hiddenAtRest(
  */
 export function followOffset(
   { offset, viewport, content }: ScrollMetrics,
-  top: number,
-  bottom: number,
+  spans: FocusedSpans,
   margin: number,
   hidden = 0,
 ): number | null {
   'worklet';
-  const next = revealOffset({ offset, viewport }, top, bottom, margin);
+  const next = revealOffset({ offset, viewport }, spans, margin);
   if (next == null) return null;
   const kept = Math.min(next - hidden, Math.max(0, content - viewport));
   return kept > offset ? kept : null;

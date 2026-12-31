@@ -28,7 +28,7 @@ import type { StoreAccess } from '../store-access';
 import { reportClientOptions } from '../transport-shared';
 import { button, freshApp, press, textOf, unmountScreen, hostType } from './react-screen';
 import { testAppInfo } from './client-fixtures';
-import { Keyboard, Platform, StyleSheet, keyboardShows, refuseModalPresentations, setColorScheme, useSafeAreaInsets } from './native-host';
+import { Keyboard, Platform, StyleSheet, keyboardShows, refuseModalPresentations, setColorScheme, useSafeAreaInsets, windowMetrics } from './native-host';
 import { dismissals, dragKeyboard, emitKeyboardEvent, endKeyboard, keyboardRequests, keyboardState, keyboardSubscriptions, keyboardWindow, moveKeyboard, resetKeyboard, startKeyboard, stepKeyboard } from './native-keyboard-controller';
 import { elapse, elapseSprings, emitNativeEvent, holdAnimations, holdWrites, onUi } from './native-reanimated';
 
@@ -698,7 +698,7 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
     for (const device of [IOS, ANDROID_17]) {
       const surfaces: [string, () => React.ReactElement, Geometry & { nativeScroll: { viewport: number; content: number; offset: number } }, Rect][] = [
         ['advanced', advanced, { frame: SCREEN_FRAME, field: [520, 60], block: [520, 100], nativeScroll: { viewport: 700, content: 640, offset: 0 } }, [520, 100]],
-        ['the report sheet', report, { frame: [0, 844], field: [300, 90], block: [300, 140], nativeScroll: { viewport: 500, content: 900, offset: 0 } }, [300, 140]],
+        ['the report sheet', report, { frame: [0, 844], field: [300, 90], block: [300, 140], nativeScroll: { viewport: 580, content: 980, offset: 0 } }, [300, 140]],
       ];
       for (const [name, element, geometry, [top, height]] of surfaces) {
         await on(device, element(), async ({ tree, scrolls }) => {
@@ -735,10 +735,49 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
     }
   });
 
+  await h.test('a field whose block does not fit above the keyboard (the report’s note over its include row at the largest text) keeps its own top and bottom in view, on every frame of the rise and after it (#194); grown past the viewport, its last line while the person writes there', async () => {
+    windowMetrics.fontScale = 2;
+    try {
+      for (const device of [IOS, ANDROID_17]) {
+        const native = { viewport: 620, content: 1100, offset: 0 };
+        const geometry: Geometry = { frame: [0, 844], field: [300, 174], block: [300, 320], nativeScroll: native };
+        await on(device, report(), async ({ tree, geometry: now }) => {
+          await draftLoaded();
+          const rise = await riseThrough(tree, device, native);
+          const cut: number[] = [];
+          for (let step = 1; step <= 6; step += 1) {
+            const was = native.viewport;
+            await rise.frame(step);
+            // A sheet's scroll view clamps a scroll to the bounds it has as it runs: the bottom may trail by a frame's travel.
+            if (native.offset > 300 || native.offset + native.viewport < 474 - (was - native.viewport)) cut.push(step);
+          }
+          h.eq(cut, [], `${device.name}: no frame of the rise cuts the note`);
+          await TestRenderer.act(async () => { endKeyboard(KEYBOARD_HEIGHT); emitKeyboardEvent('keyboardDidShow', KEYBOARD_HEIGHT); flushRevealFrames(); });
+          h.ok(native.viewport < 320 && native.offset <= 300 && native.offset + native.viewport >= 474,
+            `${device.name}: with the keyboard up, too little room for the block, the whole note shows (offset ${native.offset}, ${native.viewport} tall)`);
+          // The note grows a line past what the viewport holds, the caret at its end; then the person writes further up.
+          Object.assign(now, { field: [300, 320], block: [300, 466] });
+          await TestRenderer.act(async () => field(tree).props.onChangeText('Six lines of it'));
+          const caretAt = (end: number) => TestRenderer.act(async () => field(tree).props.onSelectionChange({ nativeEvent: { selection: { start: end, end } } }));
+          const reports = scrollReports(tree);
+          await caretAt('Six lines of it'.length);
+          await reports.content(1246);
+          h.eq(native.offset, 620 + REVEAL_MARGIN - native.viewport, `${device.name}: writing at the end, the last line stays clear of the keyboard`);
+          await reports.offset(native.offset);
+          const before = native.offset;
+          await caretAt(4);
+          Object.assign(now, { field: [300, 368], block: [300, 514] });
+          await reports.content(1294);
+          h.eq(native.offset, before, `${device.name}: writing further up, the content stays where it is`);
+        }, geometry);
+      }
+    } finally { windowMetrics.fontScale = 1; }
+  });
+
   await h.test('iOS: a block already partly out of view as the keyboard sets off with its focus comes into view over the rise, not all in one frame, and once JS has heard of the focus is never more out of view than it was', async () => {
     // Android focuses the field, and JS scrolls it into view, before it asks for the keyboard.
-    const native = { viewport: 500, content: 900, offset: 0 };
-    const [top, height] = [420, 140];
+    const native = { viewport: 580, content: 980, offset: 0 };
+    const [top, height] = [500, 140];
     await on(IOS, report(), async ({ tree }) => {
       await draftLoaded();
       const rise = await riseThrough(tree, IOS, native);
@@ -754,7 +793,7 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
       h.ok(known[0] > 0, `the first frame that knows the block leaves some of it to come (seen ${seen.join(', ')})`);
       h.ok(known.every((left) => left <= atRest + 0.01), `no later frame shows less of it than at rest (seen ${seen.join(', ')}, at rest ${atRest})`);
       h.ok(seen.at(-1)! < 0.01, `and it is all in view as the keyboard arrives (seen ${seen.join(', ')})`);
-    }, { frame: [0, 844], field: [420, 90], block: [top, height], nativeScroll: native });
+    }, { frame: [0, 844], field: [500, 90], block: [top, height], nativeScroll: native });
   });
 
   await h.test('a drag while the keyboard rises is the person’s own scroll: the UI thread stops following at once, before JS hears of it, and nothing scrolls the content back when the keyboard settles', async () => {
@@ -778,23 +817,30 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
     }
   });
 
-  await h.test('the reveal’s arithmetic: a block is scrolled just clear of the viewport’s nearer edge, a tall one shows its bottom, a rise scrolls only up and never past the content’s end, and a block hidden as the keyboard set off comes in over the rise', async () => {
+  await h.test('the reveal’s arithmetic: a block is scrolled just clear of the viewport’s nearer edge, a block too tall for it gives way to its field, a field too tall for it fills it, a rise scrolls only up and never past the content’s end, and a block hidden as the keyboard set off comes in over the rise', async () => {
     const at = { offset: 100, viewport: 400 };
-    h.eq(revealOffset(at, 200, 300, 16), null, 'a block inside the viewport stays where it is');
-    h.eq(revealOffset(at, 450, 520, 16), 136, 'a block running past the end is scrolled until its bottom is the margin above the end');
-    h.eq(revealOffset(at, 60, 120, 16), 44, 'a block above the start is scrolled until its top is the margin below the start');
-    h.eq(revealOffset({ offset: 10, viewport: 400 }, 5, 50, 16), 0, 'never to an offset above the content’s top');
-    h.eq(revealOffset(at, 0, 900, 16), 516, 'a block taller than the viewport shows its bottom, where the caret and a row’s actions sit');
-    h.eq(revealOffset(at, 0, 480, 16), null, 'and one whose bottom already shows is not scrolled to its top');
-    h.eq(followOffset({ offset: 0, viewport: 300, content: 640 }, 580, 640, 16), 340, 'a block at the content’s end rises to the content’s end, not the margin past it');
-    h.eq(followOffset({ offset: 0, viewport: 290, content: 280 }, 240, 280, 16), null, 'content shorter than the viewport is not scrolled at all, even for the margin');
-    h.eq(followOffset({ offset: 200, viewport: 300, content: 1000 }, 100, 150, 16), null, 'a block above the viewport is left: a rising keyboard never scrolls the content down');
-    h.eq(followOffset({ offset: 0, viewport: 300, content: 1000 }, 300, 360, 16), 76, 'a block below the end rises until it is the margin clear of it');
-    h.eq(followOffset({ offset: 0, viewport: 300, content: 1000 }, 300, 360, 16, 50), 26, 'less the part still allowed to be hidden');
-    h.eq(followOffset({ offset: 30, viewport: 300, content: 1000 }, 300, 360, 16, 50), null, 'and not at all while that part is already in view');
-    h.eq(hiddenAtRest(at, 200, 300, 16), 0, 'a block in view as the keyboard sets off has nothing hidden');
-    h.eq(hiddenAtRest(at, 450, 520, 16), 36, 'one running past the end has hidden as much as it runs past, margin included');
-    h.eq(hiddenAtRest(at, 60, 120, 16), 0, 'one above the start has nothing hidden below');
+    /** A field that names no block of its own. */
+    const alone = (top: number, bottom: number, caretLast = false) => ({ block: { top, bottom }, field: { top, bottom }, caretLast });
+    /** A field from 500 to 700 in a block that runs on to 1000. */
+    const inTallBlock = { block: { top: 480, bottom: 1000 }, field: { top: 500, bottom: 700 }, caretLast: true };
+    h.eq(revealOffset(at, alone(200, 300), 16), null, 'a block inside the viewport stays where it is');
+    h.eq(revealOffset(at, alone(450, 520), 16), 136, 'a block running past the end is scrolled until its bottom is the margin above the end');
+    h.eq(revealOffset(at, alone(60, 120), 16), 44, 'a block above the start is scrolled until its top is the margin below the start');
+    h.eq(revealOffset({ offset: 10, viewport: 400 }, alone(5, 50), 16), 0, 'never to an offset above the content’s top');
+    h.eq(revealOffset(at, inTallBlock, 16), 316, 'a block taller than the viewport gives way to its field, which is scrolled just clear of the end');
+    h.eq(revealOffset({ offset: 600, viewport: 400 }, inTallBlock, 16), 484, 'or of the start, never to the block’s bottom with the field’s top cut off');
+    h.eq(revealOffset({ offset: 0, viewport: 400 }, alone(500, 1000), 16), 484, 'a field taller than the viewport comes in from below as far as its top');
+    h.eq(revealOffset({ offset: 550, viewport: 400 }, alone(500, 1000), 16), null, 'and is left alone where it fills the viewport: the person scrolled or tapped there');
+    h.eq(revealOffset({ offset: 550, viewport: 400 }, alone(500, 1000, true), 16), 616, 'while they write at its end, its last line is kept clear of the viewport’s end');
+    h.eq(followOffset({ offset: 0, viewport: 300, content: 640 }, alone(580, 640), 16), 340, 'a block at the content’s end rises to the content’s end, not the margin past it');
+    h.eq(followOffset({ offset: 0, viewport: 290, content: 280 }, alone(240, 280), 16), null, 'content shorter than the viewport is not scrolled at all, even for the margin');
+    h.eq(followOffset({ offset: 200, viewport: 300, content: 1000 }, alone(100, 150), 16), null, 'a block above the viewport is left: a rising keyboard never scrolls the content down');
+    h.eq(followOffset({ offset: 0, viewport: 300, content: 1000 }, alone(300, 360), 16), 76, 'a block below the end rises until it is the margin clear of it');
+    h.eq(followOffset({ offset: 0, viewport: 300, content: 1000 }, alone(300, 360), 16, 50), 26, 'less the part still allowed to be hidden');
+    h.eq(followOffset({ offset: 30, viewport: 300, content: 1000 }, alone(300, 360), 16, 50), null, 'and not at all while that part is already in view');
+    h.eq(hiddenAtRest(at, alone(200, 300), 16), 0, 'a block in view as the keyboard sets off has nothing hidden');
+    h.eq(hiddenAtRest(at, alone(450, 520), 16), 36, 'one running past the end has hidden as much as it runs past, margin included');
+    h.eq(hiddenAtRest(at, alone(60, 120), 16), 0, 'one above the start has nothing hidden below');
     h.eq([riseProgress(100, 300, 100), riseProgress(100, 300, 200), riseProgress(100, 300, 300)], [0, 0.5, 1], 'a rise is as far along as the keyboard is between where it set off and where it is heading');
     h.eq([riseProgress(100, 300, 40), riseProgress(100, 300, 380)], [0, 1], 'never before its start or past its end');
     h.eq([riseProgress(300, 300, 0), riseProgress(300, 100, 200)], [1, 1], 'a keyboard that takes nothing more is already there');
@@ -863,7 +909,7 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
     // What each pads for the whole keyboard, the Done bar on it included where the note wears one.
     const surfaces: [string, () => React.ReactElement, Geometry & { nativeScroll: { viewport: number; content: number; offset: number } }, number, number][] = [
       ['advanced', advanced, { frame: SCREEN_FRAME, field: [300, 60], block: [300, 60], nativeScroll: { viewport: 700, content: 1200, offset: 0 } }, 360, overlapOf(SCREEN_FRAME, KEYBOARD_TOP)],
-      ['the report page in a sheet', report, { frame: [0, 844], field: [40, 60], block: [40, 60], nativeScroll: { viewport: 500, content: 900, offset: 0 } }, 100, sheetBottomPadding(KEYBOARD_HEIGHT + 44, useSafeAreaInsets().bottom)],
+      ['the report page in a sheet', report, { frame: [0, 844], field: [100, 60], block: [100, 60], nativeScroll: { viewport: 560, content: 960, offset: 0 } }, 160, sheetBottomPadding(KEYBOARD_HEIGHT + 44, useSafeAreaInsets().bottom)],
     ];
     for (const [name, element, geometry, bottom, whole] of surfaces) {
       await on(IOS, element(), async ({ tree, scrolls }) => {

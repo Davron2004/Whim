@@ -602,7 +602,8 @@ per second with a burst of 3; extra calls are dropped, not queued. SDK controls 
   close reads "Close"); each menu row and each sheet row is its own element (never one element for a whole
   menu); toasts announce politely and pause while a screen reader runs, and every Undo stays reachable
   from History; the orb is "Whim menu" plus its state, with the action "Move to the other corner".
-- **Keyboard:** a focused field always scrolls to sit 16 pt above the keyboard, in screens and sheets;
+- **Keyboard:** a focused field always scrolls to sit 16 pt above the keyboard, in screens and sheets, with what
+  belongs to it (a row's Save and Cancel) while both fit, on its own when they don't;
   sheets lift on the keyboard's own curve; Escape closes a sheet on a hardware keyboard. On iOS a
   multiline field carries a Done bar above the keyboard, and a screen's or sheet's actions sit above that bar.
 
