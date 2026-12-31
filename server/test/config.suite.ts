@@ -148,6 +148,25 @@ function runMaxPriceTests(defaults: ServerConfig): void {
   eq('providerRouting carries both caps to the client', providerRouting(defaults).maxPrice, { short: defaults.maxPriceShort, code: defaults.maxPriceCode });
 }
 
+function runSilenceTests(defaults: ServerConfig): void {
+  section('WHIM_FIRST_OUTPUT_*_MS and WHIM_OUTPUT_GAP_*_MS (#275): how long a provider may be silent');
+
+  const silence = { short: { firstOutputMs: 15_000, outputGapMs: 15_000 }, code: { firstOutputMs: 45_000, outputGapMs: 45_000 } };
+  eq('unset: 15 s on a short call and 45 s on a code one, handed to the client', providerRouting(defaults).silence, silence);
+  check("two silent providers in a row fit in half of a clarify or rewrite's own time limit", 2 * defaults.silenceShort.firstOutputMs <= defaults.unaryModelTimeoutMs / 2);
+  for (const [key, priceClass, limit] of [
+    ['WHIM_FIRST_OUTPUT_SHORT_MS', 'short', 'firstOutputMs'],
+    ['WHIM_OUTPUT_GAP_SHORT_MS', 'short', 'outputGapMs'],
+    ['WHIM_FIRST_OUTPUT_CODE_MS', 'code', 'firstOutputMs'],
+    ['WHIM_OUTPUT_GAP_CODE_MS', 'code', 'outputGapMs'],
+  ] as const) {
+    eq(`${key} moves that limit and no other`, providerRouting(loadServerConfig(baseEnv({ [key]: '20000' }))).silence, { ...silence, [priceClass]: { ...silence[priceClass], [limit]: 20_000 } });
+    for (const raw of ['0', '-1', '1.5', 'soon']) {
+      check(`${key}=${JSON.stringify(raw)} fails startup naming the variable`, throwsNaming(() => loadServerConfig(baseEnv({ [key]: raw })), key));
+    }
+  }
+}
+
 function runStoreBackendTests(defaults: ServerConfig): void {
   section('WHIM_STORE_BACKEND and WHIM_FIRESTORE_DATABASE (durable-server-stores D1)');
 
@@ -334,6 +353,7 @@ export function runConfigTests(): void {
   );
   runMoneyAmountTests();
   runMaxPriceTests(defaults);
+  runSilenceTests(defaults);
 
   runPolicyAttemptTimeoutTests();
 

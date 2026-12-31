@@ -30,13 +30,23 @@ export interface MaxPrice {
   readonly completion: number;
 }
 
+/** How long a provider may send no output, thinking included, before the server gives up on it. */
+export interface SilenceLimits {
+  /** From sending the request to its first delta. */
+  readonly firstOutputMs: number;
+  /** Between two deltas, and from the last one to the end of the stream. */
+  readonly outputGapMs: number;
+}
+
 /** The operator's provider routing preferences. An absent field sends nothing for it, so with none
  *  set the `provider` object is exactly `{ data_collection: 'deny' }`. `sort` and `quantizations`
- *  are global; `maxPrice` is per `PriceClass` (`WHIM_MAX_PRICE_SHORT`, `WHIM_MAX_PRICE_CODE`). */
+ *  are global; `maxPrice` is per `PriceClass` (`WHIM_MAX_PRICE_SHORT`, `WHIM_MAX_PRICE_CODE`).
+ *  `silence`, per class too, never goes on the wire: it is when a silent provider is given up on. */
 export interface ProviderRouting {
   readonly sort?: ProviderSort;
   readonly quantizations?: readonly ProviderQuantization[];
   readonly maxPrice?: Readonly<Partial<Record<PriceClass, MaxPrice>>>;
+  readonly silence?: Readonly<Record<PriceClass, SilenceLimits>>;
 }
 
 // ─── Typed error classes ─────────────────────────────────────────────────────
@@ -110,6 +120,15 @@ export class OpenRouterNetworkError extends Error {
   ) {
     super(message);
     this.name = 'OpenRouterNetworkError';
+  }
+}
+
+/** A provider took the call and sent no output within `SilenceLimits.firstOutputMs`. */
+export class OpenRouterTimeoutError extends Error {
+  readonly kind = 'timeout' as const;
+  constructor(message: string) {
+    super(message);
+    this.name = 'OpenRouterTimeoutError';
   }
 }
 
@@ -242,11 +261,11 @@ const SPENT_LIMITS: ReadonlySet<string> = new Set(['openrouter_key_limit', 'open
 const DEFAULT_RETRY_AFTER_MS = 2000;
 const MIN_RETRY_AFTER_MS = 500;
 
-/** Whether the price cap may be why a call failed before any answer: a provider, or the lack of one,
- *  failed it. A refusal by OpenRouter itself (the key, the money, one of its own rate limits) would
+/** Whether the price cap may be why a call failed before any answer: a provider, its silence, or the
+ *  lack of one failed it. A refusal by OpenRouter itself (the key, the money, one of its own rate limits) would
  *  be the same without the cap. */
 function capMayBeWhy(err: TypedOpenRouterError): boolean {
-  return err instanceof OpenRouterNetworkError || (err instanceof OpenRouterRateLimitError && err.limitSource === undefined);
+  return err instanceof OpenRouterNetworkError || err instanceof OpenRouterTimeoutError || (err instanceof OpenRouterRateLimitError && err.limitSource === undefined);
 }
 
 /** The same routing with no price cap, cheapest provider first: how a call is sent again when the cap
@@ -273,6 +292,36 @@ function waitFor(ms: number, signal: AbortSignal | undefined): Promise<void> {
     if (signal?.aborted) done();
     else signal?.addEventListener('abort', done, { once: true });
   });
+}
+
+/** Aborts a request whose provider sends no output for too long. The clock runs only while the caller
+ *  waits for the provider: it stands still while a delta is being consumed, so a phone that reads
+ *  slowly never makes a healthy provider look silent. */
+class SilenceWatch {
+  /** Aborts with the caller's own signal, or when a wait runs out. */
+  readonly signal: AbortSignal;
+  expired = false;
+  private readonly controller = new AbortController();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(
+    private readonly limits: SilenceLimits | undefined,
+    caller: AbortSignal | undefined,
+  ) {
+    this.signal = limits && caller ? AbortSignal.any([caller, this.controller.signal]) : (caller ?? this.controller.signal);
+  }
+
+  waitForOutput(limit: keyof SilenceLimits): void {
+    if (!this.limits) return;
+    this.timer = setTimeout(() => {
+      this.expired = true;
+      this.controller.abort();
+    }, this.limits[limit]);
+  }
+
+  stop(): void {
+    clearTimeout(this.timer);
+  }
 }
 
 function requestBody(options: OpenRouterOptions, routing: ProviderRouting): string {
@@ -303,6 +352,7 @@ type TypedOpenRouterError =
   | OpenRouterInFlightBudgetError
   | OpenRouterRateLimitError
   | OpenRouterNetworkError
+  | OpenRouterTimeoutError
   | OpenRouterOutputLimitError;
 
 function isTypedOpenRouterError(err: unknown): err is TypedOpenRouterError {
@@ -312,6 +362,7 @@ function isTypedOpenRouterError(err: unknown): err is TypedOpenRouterError {
     err instanceof OpenRouterInFlightBudgetError ||
     err instanceof OpenRouterRateLimitError ||
     err instanceof OpenRouterNetworkError ||
+    err instanceof OpenRouterTimeoutError ||
     err instanceof OpenRouterOutputLimitError
   );
 }
@@ -497,7 +548,9 @@ export class OpenRouterClient {
    *   OpenRouterCreditError   on HTTP 402, or a 403 that names a spent spending limit
    *   OpenRouterInFlightBudgetError on the temporary 402, once `inFlightWaitMs` can't cover its wait
    *   OpenRouterRateLimitError on HTTP 429
-   *   OpenRouterNetworkError  on fetch throw or other transport failures
+   *   OpenRouterNetworkError  on fetch throw or other transport failures, and when a provider goes
+   *                           silent after its first delta (`SilenceLimits.outputGapMs`)
+   *   OpenRouterTimeoutError  when no provider sent a first delta (`SilenceLimits.firstOutputMs`)
    *   OpenRouterOutputLimitError when the answer was cut off and `failOnCutOff` is set
    * A failure the provider delivers mid-stream (`data: {"error":{"code":...}}`) raises the SAME
    * typed error its HTTP status would, so a credit exhaustion is never mistaken for a short reply.
@@ -507,9 +560,10 @@ export class OpenRouterClient {
    *  - a temporary 402 waits as long as OpenRouter asks, up to `inFlightWaitMs` in all, and logs
    *    `waiting for in-flight budget`;
    *  - a call under a price cap (`ProviderRouting.maxPrice` for its `priceClass`) that no provider
-   *    would take is sent once more without the cap, cheapest provider first, and logs `price cap
-   *    dropped`: a cap never fails a call. OpenRouter reports such a failure as a status, or as an
-   *    error frame in a `200` when a provider had already accepted the call.
+   *    would take, or that one took and left unanswered, is sent once more without the cap, and logs
+   *    `price cap dropped`: a cap never fails a call. It goes to the cheapest provider first, except a
+   *    short call left unanswered (`routingAfterFailure`). OpenRouter reports a refusal as a status, or
+   *    as an error frame in a `200` when a provider had already accepted the call.
    *
    * Whenever the stream settles — completed, failed, or aborted — logs exactly one `model call`
    * info line (design D4): `role`/`model`, `provider` and token-detail fields when present,
@@ -583,7 +637,7 @@ export class OpenRouterClient {
       );
     }
 
-    const send = (withRouting: ProviderRouting): Promise<Response> =>
+    const send = (withRouting: ProviderRouting, signal: AbortSignal): Promise<Response> =>
       fetchFn('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -591,7 +645,7 @@ export class OpenRouterClient {
           Authorization: `Bearer ${apiKey}`,
         },
         body: requestBody(options, withRouting),
-        signal: options.signal,
+        signal,
       });
 
     const aboutCall = { ...(options.role !== undefined ? { role: options.role } : {}), model: options.model };
@@ -614,13 +668,38 @@ export class OpenRouterClient {
       const { errorKind, status } = modelFailureOf(err);
       callLog.warn({ ...aboutCall, priceClass: options.priceClass, errorKind, ...(status !== undefined ? { status } : {}) }, 'price cap dropped');
       capped = false;
-      nextRouting = withoutPriceCap(routing);
+      nextRouting = err instanceof OpenRouterTimeoutError ? routingAfterFailure(routing, options.priceClass) : withoutPriceCap(routing);
       return true;
     }
 
-    /** Sends the call once and streams its answer, leaving the stream's facts in the captures above. */
+    const silence = options.priceClass === undefined ? undefined : routing.silence?.[options.priceClass];
+
+    /** One attempt under `SilenceLimits`. Silence before any output is a timeout; after some, the
+     *  stream has dropped, like any other that breaks off. */
     async function* attempt(): AsyncGenerator<ModelDelta> {
-      const response = await send(nextRouting);
+      const watch = new SilenceWatch(silence, options.signal);
+      let started = false;
+      watch.waitForOutput('firstOutputMs');
+      try {
+        for await (const delta of answer(watch.signal)) {
+          watch.stop();
+          started = true;
+          yield delta;
+          watch.waitForOutput('outputGapMs');
+        }
+      } catch (error_) {
+        if (!watch.expired || isTypedOpenRouterError(error_)) throw error_;
+        throw started
+          ? new OpenRouterNetworkError('OpenRouter: the provider went silent partway through its answer', error_)
+          : new OpenRouterTimeoutError('OpenRouter: the provider sent no output in time');
+      } finally {
+        watch.stop();
+      }
+    }
+
+    /** Sends the call once and streams its answer, leaving the stream's facts in the captures above. */
+    async function* answer(signal: AbortSignal): AsyncGenerator<ModelDelta> {
+      const response = await send(nextRouting, signal);
       const refusal = await responseError(response);
       if (refusal) throw refusal;
       const decoder = new TextDecoder();

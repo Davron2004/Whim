@@ -410,6 +410,7 @@ naming the secret and this section, and builds, uploads or restarts nothing.
 | `WHIM_PROVIDER_SORT` | no | OpenRouter provider order: `price`, `throughput` or `latency` |
 | `WHIM_PROVIDER_QUANTIZATIONS` | no | the quantizations OpenRouter may route to, comma-separated from `int4`, `int8`, `fp4`, `fp6`, `fp8`, `fp16`, `bf16`, `fp32`, `unknown`; unset sends no preference. Set it only after a flowbench comparison |
 | `WHIM_MAX_PRICE_SHORT`, `WHIM_MAX_PRICE_CODE` | no | the most a provider may charge, as `<input>/<output>` in USD per million tokens, for the short calls (unset is `0.10/0.30`) and for writing and repairing code (unset is `0.30/1.00`); `off` sends no cap. See "Price caps" |
+| `WHIM_FIRST_OUTPUT_SHORT_MS`, `WHIM_OUTPUT_GAP_SHORT_MS`, `WHIM_FIRST_OUTPUT_CODE_MS`, `WHIM_OUTPUT_GAP_CODE_MS` | no | how long a provider may send nothing before its first output, and between two pieces of it, on the short calls (unset is `15000` for both) and on writing and repairing code (unset is `45000` for both). See "Silent providers" |
 | `WHIM_QUEUE_MAX` | no | how many generations may wait in line for a slot; unset is `50`. `0` turns the line off: a generation that finds every slot busy is refused `server_busy` at once, as before the line (see "Rolling back and rotating the key") |
 | `WHIM_QUEUE_MAX_WAIT_MS` | no | how long a generation may wait in line before its stream ends in a `failure` saying Whim is busy; unset is `180000` |
 | `WHIM_PROVIDER_BREAKER_FAILURES` | no | consecutive upstream model failures (a 5xx, a rate limit, a network error or a timeout) that open the provider breaker; unset is `4`. `0` turns the breaker off, the lever if it ever opens wrongly (see Operating → Alerts) |
@@ -456,8 +457,8 @@ mandatory for this endpoint and cannot be disabled`): `z-ai/glm-5.3-flash`, `ste
 Rule out a candidate `WHIM_REWRITE_MODEL` against this before deploying it.
 
 `WHIM_PROVIDER_SORT` (optional) is `price`, `throughput`, or `latency`; when set, every request
-asks OpenRouter to route by it, except a call resent without its price cap, which asks for the
-cheapest ("Price caps"). Unset (default) sends no provider preference.
+asks OpenRouter to route by it, except a call resent without its price cap, which usually asks for the
+cheapest ("Price caps", "Silent providers"). Unset (default) sends no provider preference.
 
 `WHIM_PROVIDER_QUANTIZATIONS` (optional) limits every request to providers serving one of the
 listed quantizations (`provider.quantizations`). Entries are trimmed and empty ones dropped; a name
@@ -480,10 +481,8 @@ $0.10 to $3.65 per million output tokens. Two caps go out as `provider.max_price
 that fit are busy or failing (`429`, `5xx`), the server sends the call once more without the cap and
 with `sort: price`, so it goes to the cheapest provider there is, and logs `price cap dropped`
 (`role`, `model`, `priceClass`, `errorKind`, `status`). A second attempt at a failed call and the
-breaker's probe have no cap at all. The one gap is silence: a provider that accepts a capped call and
-then sends nothing until the time limit (60 s for questions and plans) fails that request, with no
-uncapped try. Such a timeout doesn't count towards the breaker. Nothing emails about a dropped cap.
-To see whether it happens:
+breaker's probe have no cap at all. Silence is covered too ("Silent providers"). Nothing emails about a
+dropped cap. To see whether it happens:
 
 ```sh
 gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="whim-server" AND jsonPayload.msg="price cap dropped"' --limit 20 --freshness 7d
@@ -492,6 +491,24 @@ gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.serv
 A steady trickle of `404`s means prices moved or a model changed: the caps were set for
 `deepseek/deepseek-v4.1-flash-1214`, so look at its providers' prices again and reset both when you
 change a model.
+
+### Silent providers
+
+A provider can accept a call and then send nothing. The server gives up on it when its first output
+takes longer than `WHIM_FIRST_OUTPUT_SHORT_MS` (15 s) on a short call or `WHIM_FIRST_OUTPUT_CODE_MS`
+(45 s) on a draft or repair. Thinking counts as output; keep-alive comments and empty frames don't. A
+call under a price cap is then sent once more without it, a short one in the operator's own order and a
+code one cheapest first, and logs `price cap dropped` with `errorKind: "timeout"`. A call with no cap
+left fails as a timeout: it counts towards the breaker, and a build sends that turn once more. A question
+or plan that nobody answers says so after 30 s, inside its 60 s limit.
+
+After the first output, a gap longer than `WHIM_OUTPUT_GAP_SHORT_MS` (15 s) or `WHIM_OUTPUT_GAP_CODE_MS`
+(45 s) ends the call as a dropped stream.
+
+The slowest first output in 134 calls measured by 2026-12-22 took 1.7 s on a short call and 1.1 s on a
+code one, mostly on fast providers. `ttftMs` on the `model call` lines shows today's, the time spent on a
+silent first try included. Raise the limits before using a model that hides its thinking: it looks silent
+until it starts to write.
 
 ### Output limits
 

@@ -18,8 +18,9 @@ import { ModelContentPolicy, cachedPolicy } from '../src/policy';
 import { CLASSIFIER_SYSTEM_MARKER } from '../src/policy/policy';
 import { InMemoryUsageStore } from '../src/usage-store';
 import { check, eq, section } from './harness';
+import { withFakeTime } from './fake-time';
 import { captureLogs, withMessage } from './log-capture';
-import { PROTOCOL_HEADERS, REFUSED, answerResponse, creditsResponse, machinePipeline, refusedResponse } from './route-doubles';
+import { PROTOCOL_HEADERS, REFUSED, answerResponse, creditsResponse, heldOpenResponse, machinePipeline, refusedResponse } from './route-doubles';
 import { readSseResponse } from './sse-reader';
 
 /** One model for every role, as production runs (decision #94), so every call feeds the breaker. */
@@ -35,11 +36,12 @@ interface Sent {
 }
 
 /** The app over an OpenRouter that answers each call with `answer`. `remainingUsd` is what the key's
- *  limit has left, `balanceUsd` what the account holds. Waits take no time and are added to `waits`. */
-function rig(answer: (call: Sent) => Response, { remainingUsd = 40, balanceUsd = 60 } = {}) {
+ *  limit has left, `balanceUsd` what the account holds, `breakerFailures` how many failed calls open
+ *  the breaker. Waits take no time and are added to `waits`. */
+function rig(answer: (call: Sent, signal: AbortSignal | null | undefined) => Response, { remainingUsd = 40, balanceUsd = 60, breakerFailures = 4 } = {}) {
   invalidateCreditCache();
   let now = NOW;
-  const config = { ...loadServerConfig({}), now: () => now };
+  const config = { ...loadServerConfig({}), providerBreakerFailures: breakerFailures, now: () => now };
   const sent: Sent[] = [];
   const waits: number[] = [];
   const openRouter = new OpenRouterClient(
@@ -49,7 +51,7 @@ function rig(answer: (call: Sent) => Response, { remainingUsd = 40, balanceUsd =
       if (body.messages[0]?.content.includes(CLASSIFIER_SYSTEM_MARKER)) kind = 'policy';
       const call = { kind, capped: body.provider.max_price !== undefined };
       sent.push(call);
-      return answer(call);
+      return answer(call, init?.signal);
     },
     providerRouting(config),
     async (ms) => { waits.push(ms); },
@@ -185,10 +187,53 @@ async function testBusyCheapProviders(): Promise<void> {
   eq('after an outage the probe has no cap, so busy cheap providers do not keep the breaker open', [(await recovering.breaker.admit()).ok, recovering.sent], [true, [{ kind: 'probe', capped: false }]]);
 }
 
+/** #275, #331: providers that take a call and never answer it. */
+async function testSilentProviders(): Promise<void> {
+  section('Cost guards: a provider that accepts a call and goes silent costs nobody a request');
+  for (const route of ['clarify', 'rewrite'] as const) {
+    await withFakeTime(async (time) => {
+      const cheapOnesSilent = rig((call, signal) => {
+        if (call.kind === 'policy') return allow();
+        return call.capped ? heldOpenResponse(signal) : reply();
+      });
+      const answered = cheapOnesSilent.post(route);
+      await time.until(() => cheapOnesSilent.sent.length === 2);
+      await time.pass(15_000);
+      eq(`${route}: silent under the price cap, it is answered after 15 s without it`, (await time.settled(answered)).status, 200);
+    });
+
+    await withFakeTime(async (time) => {
+      const allSilent = rig((call, signal) => (call.kind === 'policy' ? allow() : heldOpenResponse(signal)));
+      const refused = allSilent.post(route).then(refusalOf);
+      for (const sent of [2, 3]) {
+        await time.until(() => allSilent.sent.length === sent);
+        await time.pass(15_000);
+      }
+      eq(`${route}: silent with and without it, the person hears so after 30 s, not 60`, await time.settled(refused), [503, 'provider_unavailable', REFUSAL_HINTS.provider_unavailable]);
+    });
+  }
+
+  await withFakeTime(async (time) => {
+    const down = rig((call, signal) => (call.kind === 'policy' ? allow() : heldOpenResponse(signal)), { breakerFailures: 2 });
+    const stream = down.post('generate').then(readSseResponse);
+    // The plan's call under the cap, without it, and once more by the pipeline.
+    for (const sent of [2, 3, 4]) {
+      await time.until(() => down.sent.length === sent);
+      if (sent === 4) eq('generate: the plan silent with and without the cap is one failure to the breaker, not two', (await down.breaker.admit()).ok, true);
+      await time.pass(15_000);
+    }
+    const terminal = (await time.settled(stream)).events.at(-1)?.data as Extract<GenerationEvent, { type: 'failure' }>;
+    eq('generate: a build nobody answers ends in under a minute, as the provider being unavailable', [terminal.type, terminal.reason, terminal.cause], ['failure', REFUSAL_HINTS.provider_unavailable, 'provider_unavailable']);
+    eq('generate: ... and its row says so', await down.ledger(), [['failed', 'provider_unavailable']]);
+    eq('generate: ... and its two calls that no cap explains open a breaker set to two', (await down.breaker.admit()).ok, false);
+  });
+}
+
 export async function runCostGuardsTests(): Promise<void> {
   await testBalanceFloorAtTheRoutes();
   await testInFlightBudgetAtTheRoutes();
   await testSpentKeyLimitAtTheRoutes();
   await testBusyCheapProviders();
+  await testSilentProviders();
   invalidateCreditCache();
 }

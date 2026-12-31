@@ -17,7 +17,7 @@
  * `server/config-check.mjs` runs this same parse for `deploy/deploy.sh`.
  */
 import { MANIFESTS, keepLimit, latestVersion, type CategoryId } from '../../contract/src/disclosure-manifest';
-import type { MaxPrice, ProviderQuantization, ProviderRouting, ProviderSort } from './openrouter';
+import type { MaxPrice, ProviderQuantization, ProviderRouting, ProviderSort, SilenceLimits } from './openrouter';
 
 export interface ServerConfig {
   readonly nodeEnv: string;
@@ -54,6 +54,11 @@ export interface ServerConfig {
    *  writing and repairing code. `undefined` (the value `off`) sends no cap. */
   readonly maxPriceShort: MaxPrice | undefined;
   readonly maxPriceCode: MaxPrice | undefined;
+  /** `WHIM_FIRST_OUTPUT_SHORT_MS`, `WHIM_OUTPUT_GAP_SHORT_MS` and their `_CODE_` pair: how long a
+   *  provider may send nothing, before its first output and between two pieces of it, on the same two
+   *  kinds of call as the price caps. */
+  readonly silenceShort: SilenceLimits;
+  readonly silenceCode: SilenceLimits;
   readonly limitGenerationsPerDeviceDay: number;
   readonly limitGenerationsPerDay: number;
   readonly maxConcurrentGenerations: number;
@@ -387,12 +392,13 @@ function readMaxPrice(env: NodeJS.ProcessEnv, name: string, fallback: string): M
 /** The provider routing the composition root hands the OpenRouter client (design D3, beta-1 D12,
  *  cost-guardrails D4). */
 export function providerRouting(
-  config: Pick<ServerConfig, 'providerSort' | 'providerQuantizations' | 'maxPriceShort' | 'maxPriceCode'>,
+  config: Pick<ServerConfig, 'providerSort' | 'providerQuantizations' | 'maxPriceShort' | 'maxPriceCode' | 'silenceShort' | 'silenceCode'>,
 ): ProviderRouting {
   return {
     sort: config.providerSort,
     quantizations: config.providerQuantizations,
     maxPrice: { short: config.maxPriceShort, code: config.maxPriceCode },
+    silence: { short: config.silenceShort, code: config.silenceCode },
   };
 }
 
@@ -426,6 +432,17 @@ export function loadServerConfig(env: NodeJS.ProcessEnv, opts?: { now?: () => nu
     providerQuantizations: readProviderQuantizations(env, 'WHIM_PROVIDER_QUANTIZATIONS'),
     maxPriceShort: readMaxPrice(env, 'WHIM_MAX_PRICE_SHORT', '0.10/0.30'),
     maxPriceCode: readMaxPrice(env, 'WHIM_MAX_PRICE_CODE', '0.30/1.00'),
+    // The slowest first output measured by 2026-12-22 took 1.7 s on a short call and 1.1 s on a code
+    // one (134 calls), so these cut only a provider that is stuck. Code waits longer because giving
+    // up on it costs a 15,000-token prompt, and the draft so far when it stalls partway.
+    silenceShort: Object.freeze({
+      firstOutputMs: readPositiveInt(env, 'WHIM_FIRST_OUTPUT_SHORT_MS', 15_000),
+      outputGapMs: readPositiveInt(env, 'WHIM_OUTPUT_GAP_SHORT_MS', 15_000),
+    }),
+    silenceCode: Object.freeze({
+      firstOutputMs: readPositiveInt(env, 'WHIM_FIRST_OUTPUT_CODE_MS', 45_000),
+      outputGapMs: readPositiveInt(env, 'WHIM_OUTPUT_GAP_CODE_MS', 45_000),
+    }),
     limitGenerationsPerDeviceDay: readPositiveInt(env, 'WHIM_LIMIT_GENERATIONS_PER_DEVICE_DAY', 10),
     limitGenerationsPerDay: readPositiveInt(env, 'WHIM_LIMIT_GENERATIONS_PER_DAY', 100),
     maxConcurrentGenerations: readPositiveInt(env, 'WHIM_MAX_CONCURRENT_GENERATIONS', 3),

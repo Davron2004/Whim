@@ -66,6 +66,7 @@ function kindOf(kind: unknown, code: number | undefined): ModelErrorKind {
   if (code !== undefined && code >= 500) return 'server';
   if (kind === 'rate_limit') return 'rate_limit';
   if (kind === 'network' && code === undefined) return 'network';
+  if (kind === 'timeout') return 'timeout';
   if (kind === 'auth' || code === 401) return 'auth';
   if (kind === 'credit' || code === 402) return 'credit';
   if (code !== undefined && code >= 400 && code < 500) return 'client';
