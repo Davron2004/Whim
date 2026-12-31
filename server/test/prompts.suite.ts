@@ -431,6 +431,10 @@ async function testEditTurnPrompt(): Promise<void> {
 
   // The plan turn does not render the source (design D2) — so it must not claim to.
   const planUser = userContent(buildPlanMessages({ request: EDIT_WITH_SOURCE, schemaContext: '', storageSurface: SURFACE_LIST }));
+  check('plan (edit): the turn is held to the same change-only-this rule as the code turn (#106)', planUser.includes(MINIMAL_EDIT_RULE));
+  for (const [what, request] of [['edit, no source', EDIT_WITHOUT_SOURCE], ['new app', NEW_APP_REQUEST]] as const) {
+    check(`plan (${what}): no change-only-this rule`, !userContent(buildPlanMessages({ request, schemaContext: '' })).includes(MINIMAL_EDIT_RULE));
+  }
   check('plan (edit): no current-source block', !planUser.includes(CURRENT_SOURCE_HEADING));
   check('plan (edit): does not claim the source is included', !planUser.includes(SOURCE_INCLUDED_CLAIM));
   check('plan (edit): still names the storage locations', planUser.includes('habitCompletionHistory'));
