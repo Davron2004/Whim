@@ -223,7 +223,13 @@ Wrong answers in 10 clarify calls each, `deepseek/deepseek-v4.1-flash-1214`, loc
 | Where are my kids on a map | limit | 0 | 0 |
 
 Three wordings that left the verdict to the model failed: it listed the parts of a request correctly and still answered `limit`, or, worded
-more loosely, let real limits through. So the model lists the parts and the server decides (`somethingCanBeDone`).
+more loosely, let real limits through. So the model lists the parts and the server decides (`server/src/generation/plan-replies.ts`).
+
+Measured again on 2026-12-31, after the server began to read both replies in one place and the list was capped at 12: the same 14 prompts, 10 runs
+each, 0 wrong on both sides. Eleven rewrites of requests with an impossible extra all ended in the left-out row. When clarify is skipped, a rewrite of
+the impossible prompts lists the ask as impossible and may still plan it ("Track their location live"), so nothing left means no plan, whatever is
+written beside it. The rewrite called "Remind me to drink water every hour" possible in 4 of 4 runs until its prompt said what
+"remind me" means; after that it was refused in 3 of 3, and "track my water and remind me" kept its plan with the left-out row in 2 of 2.
 
 Ten plain requests, twice each: the old prompt offered a reminder without saying that it works only while the app is open in 5 of 20 runs,
 the new one in 1 of 20 (a medication tracker).

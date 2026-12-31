@@ -135,6 +135,17 @@ emitted, after which the stream closes; a client-aborted stream ends without one
 - **WHEN** the pipeline emits a `result` carrying a summary
 - **THEN** the framed SSE event's parsed summary is byte-equal to what the pipeline emitted, marks included
 
+### Requirement: A request with nothing left to make is refused plainly
+When clarify or rewrite settles that nothing the person asked for can be made, and there is no usable `limit` to answer with, the server SHALL answer `422` with `error: 'content_policy'`, the code for a refusal of the words themselves, and its own hint: "Whim can’t make this as asked, because it needs something an app can’t do. Try describing something else." The ledger row SHALL be `refused` with the failure reason `nothing_left`, which no content policy refusal has. The code is not a new one, so every released build goes back to the person's words with the hint.
+
+#### Scenario: A released build is told where the words are
+- **WHEN** a client at protocol level 2 asks for a rewrite of "a chat with my friends" and nothing is left of it
+- **THEN** it gets `422 content_policy` with that hint and no `rewrittenPrompt`, and shows Describe with the words kept and the hint as a notice
+
+#### Scenario: The ledger tells it from a policy refusal
+- **WHEN** a clarify is refused because nothing is left
+- **THEN** its row is `refused` / `nothing_left`, and its model calls are credited to the device
+
 ### Requirement: Rewrite endpoint over the real rewrite model
 `POST /v1/rewrite` SHALL validate `RewriteRequest` and respond with a `RewriteResponse` JSON body whose
 `rewrittenPrompt` is produced by a real call to the configured **rewrite model** through the injectable
@@ -142,7 +153,8 @@ model client — a small, fast model distinct from the engineer model, its id a 
 the environment. The rewrite SHALL turn a casual prompt into a detailed one in the user's own terms; SDK or
 engineering internals SHALL NOT appear in the returned text. Its token usage SHALL be credited to the
 calling device through the same `UsageStore` as generation. A model failure that is not upstream SHALL yield a `502` with an
-`ApiError` body — the endpoint SHALL NOT return the original prompt disguised as a rewrite. The endpoint
+`ApiError` body — the endpoint SHALL NOT return the original prompt disguised as a rewrite, nor the raw text of
+a reply it could not read. The endpoint
 stays unary: no SSE, and no `rewrite` member is added to the `GenerationEvent` stage vocabulary.
 
 When the request carries `clarifications`, the rewrite SHALL reflect those answers. The response MAY carry
@@ -166,6 +178,10 @@ An upstream failure of the rewrite model call that remains after the endpoint's 
 - **WHEN** the model client raises an auth failure (`401`) during a rewrite
 - **THEN** the response is `502` with an `ApiError` body, and no `RewriteResponse` containing the unmodified
   input prompt is returned
+
+#### Scenario: Two replies that can't be read
+- **WHEN** both rewrite replies are prose, or JSON cut short
+- **THEN** the response is `502` with `error: 'model_failure'`, holds none of their text, and no third call is made
 
 #### Scenario: Clarify answers reach the rewrite
 - **WHEN** a `RewriteRequest` carrying clarification answers is posted against a scripted model client

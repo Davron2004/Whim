@@ -146,7 +146,7 @@ async function testModelClientAdapter(): Promise<void> {
     const expected: Record<ModelCallLabel, { max_tokens: number; max_price: typeof short | undefined }> = {
       policy: { max_tokens: 48, max_price: short },
       clarify: { max_tokens: 2000, max_price: short },
-      rewrite: { max_tokens: 2003, max_price: short },
+      rewrite: { max_tokens: 2005, max_price: short },
       summary: { max_tokens: 800, max_price: short },
       plan: { max_tokens: 8000, max_price: short },
       probe: { max_tokens: 1, max_price: undefined },
@@ -162,7 +162,7 @@ async function testModelClientAdapter(): Promise<void> {
     }
   }
 
-  // A rewrite repeats the request twice, so its limit grows with it: the longest allowed prompt must
+  // A rewrite repeats the request up to three times (asks, prompt, plan), so its limit grows with it: the longest allowed prompt must
   // fit in the language that takes the most tokens (Amharic, 0.744 a byte, measured 2026-12-28).
   {
     const { maxPromptBytes } = loadServerConfig({});
@@ -175,9 +175,9 @@ async function testModelClientAdapter(): Promise<void> {
     };
     const longest = 'በ'.repeat(Math.floor(maxPromptBytes / 3));
     const limit = await rewriteLimit(longest);
-    check('adapter: the longest allowed Amharic prompt can be rewritten, prompt and plan', limit >= 2 * 0.744 * maxPromptBytes, String(limit));
-    eq('adapter: the same bytes of Russian get the same room', await rewriteLimit('п'.repeat(maxPromptBytes / 2)), 2000 + 1.5 * maxPromptBytes);
-    eq('adapter: the limit has a ceiling whatever is sent beside the prompt', await rewriteLimit('a'.repeat(65_536)), 32_000);
+    check('adapter: the longest allowed Amharic prompt can be rewritten: asks, prompt and plan', limit >= 3 * 0.744 * maxPromptBytes, String(limit));
+    eq('adapter: the same bytes of Russian get the same room', await rewriteLimit('п'.repeat(maxPromptBytes / 2)), 2000 + 2.25 * maxPromptBytes);
+    eq('adapter: the limit has a ceiling whatever is sent beside the prompt', await rewriteLimit('a'.repeat(65_536)), 40_000);
   }
 
   // A cut-off answer fails every call but the two that can use one.

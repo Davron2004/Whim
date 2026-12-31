@@ -768,7 +768,11 @@ model.
 
 ### Requirement: Clarify and plan writing stay inside what a mini-app can do
 The clarify and plan-writing prompts SHALL be built from one list of things a mini-app cannot do (at least: network and live data, notifications while closed, other people's devices), SHALL instruct the model not to offer them, and clarify SHALL answer a request whose core needs one of them with a `limit` naming the reason and the nearest buildable alternative instead of questions.
-The core is what is left when every impossible part is taken out of the request. If anything the person asked for is left and useful on its own, the impossible parts are extras and there is no `limit`, however many there are. If all that is left is something the person did not ask for, or a step that needs the part taken out, it is a `limit`. Both prompts SHALL have the model first list what the request asks for and mark what an app can't do. The server SHALL decide from that list whether there is a `limit`, SHALL drop a clarify question the model marks as needing something an app can't do, and SHALL put the row that says what is left out last in the plan.
+The core is what is left when every impossible part is taken out of the request. If anything the person asked for is left and useful on its own, the impossible parts are extras and there is no `limit`, however many there are. If all that is left is something the person did not ask for, or a step that needs the part taken out, it is a `limit`. Both prompts SHALL have the model first list what the request asks for and mark what an app can't do. The server SHALL decide from that list whether there is a `limit`, SHALL drop a clarify question the model marks as needing something an app can't do, and SHALL put the row that says what is left out last in the plan, once, marked `leftOut`. An ask counts as resting on another only when the model names another ask in its list; "none", or an ask naming itself, is not a dependency.
+Clarify and rewrite replies SHALL be read as untrusted data into one validated shape, and a reply that can't be read SHALL NOT be shown to anyone. The server SHALL ask the model once more, and never a third time, when:
+- clarify finds nothing left and gives no usable `limit` (missing, or a field empty or over 200 characters);
+- a rewrite can't be read, has no plan rows, finds nothing left, or lists something an app can't do with no left-out row.
+A left-out row beside a list in which everything can be done SHALL be dropped. When both replies find nothing left, or the second can't be had, clarify and rewrite SHALL answer that the request can't be made, with no questions and no plan (generation-server, "A request with nothing left to make is refused plainly"). The list SHALL be asked for with at most 12 entries.
 
 #### Scenario: Weather request
 - **WHEN** a user asks for a weather app
@@ -801,6 +805,22 @@ The core is what is left when every impossible part is taken out of the request.
 #### Scenario: What is left feeds on the impossible part
 - **WHEN** a user asks for "an app that reads my text messages and summarises them"
 - **THEN** clarify returns a `limit`, because there is nothing to summarise without reading the messages
+
+#### Scenario: Nothing is left and clarify gives no limit
+- **WHEN** a user asks for "an app to chat with my friends", and clarify lists that one ask as impossible with `limit: null`
+- **THEN** clarify is asked once more; a usable `limit` in the second reply is the answer, and without one the person is told Whim can't make it as asked
+
+#### Scenario: Clarify failed and the rewrite is emptied
+- **WHEN** clarify answered `502`, and both rewrite replies list only impossible asks, with or without a plan beside them
+- **THEN** no plan is returned, none of the replies' text is shown, and the person is told Whim can't make it as asked
+
+#### Scenario: The left-out row is forgotten
+- **WHEN** a rewrite lists "ping my roommates" as impossible and its `leftOut` is `null`
+- **THEN** the rewrite is asked for once more, and the reply that has the row is the answer
+
+#### Scenario: "none" is not a dependency
+- **WHEN** clarify marks "spin a wheel" as possible with `feedsOn: "none"`, beside an impossible ping
+- **THEN** there is no `limit`, and a question whose `needs` is "none" is kept
 
 #### Scenario: List and registry agree
 - **WHEN** the capability registry gains a capability that the list names as missing
@@ -922,7 +942,7 @@ When a plan, generate or repair turn still fails upstream after its one resend, 
 - **THEN** the run ends with the generic internal-error reason and the code `internal_error`, not `provider_unavailable`, and a `402` on the resend still ends as `credit_exhausted`
 
 ### Requirement: Every model call has an output limit, and a cut-off answer is a failed call
-Every model call SHALL state a `max_tokens` decided by its kind in one exhaustive table: 64000 for writing code, 24000 for a repair, 8000 for the internal plan, 2000 for clarify, 800 for the summary, 48 for the safety check and 1 for the breaker probe. A rewrite, which states the request twice, SHALL have 2000 plus 1.5 tokens for every UTF-8 byte of the user message, up to 32000, so the longest allowed prompt fits in any script.
+Every model call SHALL state a `max_tokens` decided by its kind in one exhaustive table: 64000 for writing code, 24000 for a repair, 8000 for the internal plan, 2000 for clarify, 800 for the summary, 48 for the safety check and 1 for the breaker probe. A rewrite, which states the request up to three times (as its list of asks, as the rewritten prompt and as plan rows), SHALL have 2000 plus 2.25 tokens for every UTF-8 byte of the user message, up to 40000, so the longest allowed prompt fits in any script.
 
 A call whose answer the provider reports as cut off at that limit (`finish_reason: 'length'`) SHALL fail with `errorKind: 'output_limit'` instead of completing, except the safety check, which judges its text as it always does, and the probe. It is not an upstream failure. The partial text SHALL never be checked, built, shaped into an answer or delivered:
 - a cut-off draft or repair ends the run in one `failure` saying the app was too big to make in one go, with the ledger code `output_limit` and no resend;
@@ -940,7 +960,7 @@ A call whose answer the provider reports as cut off at that limit (`finish_reaso
 
 #### Scenario: The longest prompt can be rewritten in a token-heavy script
 - **WHEN** a rewrite is asked for a 16384-byte prompt in Amharic (about 0.75 tokens a byte)
-- **THEN** its `max_tokens` is at least twice the prompt's own tokens
+- **THEN** its `max_tokens` is at least three times the prompt's own tokens
 
 #### Scenario: A new kind of call must decide its limit
 - **WHEN** a new model-call label is added without an entry in the table

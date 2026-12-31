@@ -30,8 +30,8 @@ import type { Clarification, GenerateRequest, Usage, WireAppRecord } from '@whim
 const REWRITE_TEST_ROSTER: ModelRoster = defaultModelRoster('vendor/rewrite-test', 'vendor/engineer-test');
 function scriptedRewriteApp() {
   const model = new ScriptedModelClient(REWRITE_TEST_ROSTER, [
-    { role: 'rewrite', deltas: ['Build a todo list app with add, complete, and delete actions.'] },
-    { role: 'rewrite', deltas: ['Build a todo list app with add, complete, and delete actions.'] },
+    { role: 'rewrite', deltas: [JSON.stringify({ rewrittenPrompt: 'Build a todo list app with add, complete, and delete actions.' })] },
+    { role: 'rewrite', deltas: [JSON.stringify({ rewrittenPrompt: 'Build a todo list app with add, complete, and delete actions.' })] },
   ]);
   return createApp({
     pipeline: createStubPipeline(0),
@@ -180,11 +180,11 @@ async function testStubPipelineEndpoints(): Promise<void> {
 
   // §5.5 — a re-prompt's app context validates and reaches the model turn unchanged: the route
   // adds nothing and drops nothing (spec "A rewrite for an edit carries the app it is changing").
-  // Two identical turns: a prose reply has no `plan`, which the route re-asks for once.
+  // Two identical turns: a reply with no `plan` is asked for once more.
   {
     const model = new ScriptedModelClient(REWRITE_TEST_ROSTER, [
-      { role: 'rewrite', deltas: ['Track habits and show a streak count.'] },
-      { role: 'rewrite', deltas: ['Track habits and show a streak count.'] },
+      { role: 'rewrite', deltas: [JSON.stringify({ rewrittenPrompt: 'Track habits and show a streak count.' })] },
+      { role: 'rewrite', deltas: [JSON.stringify({ rewrittenPrompt: 'Track habits and show a streak count.' })] },
     ]);
     const app = createApp({
       pipeline: createStubPipeline(0),
@@ -600,7 +600,7 @@ async function testStubRewritePreservesFailMarker(): Promise<void> {
   section('Stub rewrite passes the [[fail]] marker through untouched (F5)');
 
   const model = new ScriptedModelClient(REWRITE_TEST_ROSTER, [
-    { role: 'rewrite', deltas: ['Build a todo list app with add, complete, and delete actions.'] },
+    { role: 'rewrite', deltas: [JSON.stringify({ rewrittenPrompt: 'Build a todo list app with add, complete, and delete actions.' })] },
   ]);
   const app = createApp({
     pipeline: createStubPipeline(0),
@@ -784,8 +784,8 @@ async function testStubFlowMarkers(): Promise<void> {
 
   {
     const model = new ScriptedModelClient(REWRITE_TEST_ROSTER, [
-      { role: 'rewrite', deltas: ['Split a bill with tip.'] },
-      { role: 'rewrite', deltas: ['Split a bill with tip.'] },
+      { role: 'rewrite', deltas: [JSON.stringify({ rewrittenPrompt: 'Split a bill with tip.' })] },
+      { role: 'rewrite', deltas: [JSON.stringify({ rewrittenPrompt: 'Split a bill with tip.' })] },
     ]);
     const app = createApp({ pipeline: createStubPipeline(0), usageStore: new InMemoryUsageStore(), model, roster: REWRITE_TEST_ROSTER });
     const rewritten = (await (await post(app, '/v1/rewrite', { prompt: 'a tip splitter [[future:update]]' }, DEVICE_HEADER)).json()) as { rewrittenPrompt: string };
