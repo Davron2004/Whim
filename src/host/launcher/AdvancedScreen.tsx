@@ -15,7 +15,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Clipboard, View } from 'react-native';
 import type { ViewInstance } from 'react-native';
-import { LAYOUT, SPACE, TYPE_SCALE } from '../../design/tokens';
+import { LAYOUT, SPACE } from '../../design/tokens';
 import type { ColorRole } from '../../design/tokens';
 import { ConfirmSheet } from '../ui/ConfirmSheet';
 import { GroupedRow, GroupedSection } from '../ui/GroupedList';
@@ -24,7 +24,7 @@ import { Text } from '../ui/Text';
 import { TextField } from '../ui/TextField';
 import { useToast } from '../ui/Toast';
 import { useTokens } from '../ui/tokens';
-import { drawnTextScale, iconBesideText, makeStyles } from '../ui/tokens-pure';
+import { besideFirstLine, iconBesideText, makeStyles } from '../ui/tokens-pure';
 import { COPY, LEGAL_COPY, serverProbeLabel } from './copy';
 import KeyboardShell from './KeyboardShell';
 import type { LegalLanguage } from './legal-language';
@@ -91,8 +91,7 @@ const styles = makeStyles((t) => ({
   // The lines under the field start where the field's label and a section header do.
   checkLine: { flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: SPACE[1], paddingHorizontal: LAYOUT.listRowPaddingHorizontal },
   caption: { paddingHorizontal: LAYOUT.listRowPaddingHorizontal },
-  // The glyph centres on the line's first row of text, which scales with the text size.
-  checkGlyph: { marginTop: Math.max(0, (TYPE_SCALE.footnote.lineHeight * drawnTextScale(t.fontScale) - iconBesideText(t, CHECK_GLYPH)) / 2) },
+  checkGlyph: besideFirstLine(t, 'footnote', iconBesideText(t, CHECK_GLYPH)).mark,
   checkText: { flex: 1 },
 }));
 

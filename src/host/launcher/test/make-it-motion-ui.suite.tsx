@@ -14,7 +14,7 @@ import { MAKE_IT_EMBER, PlanPage } from '../PlanPage';
 import MakingPage from '../MakingPage';
 import { MakingSheet } from '../MakingSheet';
 import { useTokens } from '../../ui/tokens';
-import { LAYOUT } from '../../../design/tokens';
+import { LAYOUT, TYPE_SCALE } from '../../../design/tokens';
 import { ambientOpacity, springConfig, timingOf } from '../../ui/tokens-pure';
 import { StyleSheet, accessibilitySettings, emitAccessibility } from './native-host';
 import { animations, elapse, elapseSprings, frameStyles, holdAnimations, holdWrites, isStep, measureWarnings, measuring, ReduceMotion } from './native-reanimated';
@@ -279,8 +279,8 @@ export async function runMakeItMotionUiTests(h: Harness): Promise<void> {
     const style = flat(marker(tree));
     return { y: Object.assign({}, ...((style.transform as Style[] | undefined) ?? [])).translateY as number, opacity: style.opacity as number };
   };
-  /** The y the marker sits at on row `i`: the 20 pt ring centred in the 44 row. */
-  const rowMarkY = (i: number) => i * 56 + (44 - 20) / 2;
+  /** The y the marker sits at on row `i`: the 20 pt ring centred on the first line of a row two lines tall. */
+  const rowMarkY = (i: number) => i * 56 + (TYPE_SCALE.body.lineHeight - 20) / 2;
 
   await h.test('Step list: on a repair the marker moves down from the check to the new "Fixing a problem" row on snappy, staying on the check until that row is laid out', async () => {
     const tree = await renderScreen(page('check'), { createNodeMock: nodeMock });

@@ -406,7 +406,7 @@ export async function runConsentGateUiTests(h: Harness): Promise<void> {
   }
 
   await h.test('first-run sheet: a summary row’s icon sits beside the title’s first line, at the top of the tall row, not centred on it, at default and largest text', async () => {
-    const flatStyle = (node: TestRenderer.ReactTestInstance) => Object.assign({}, ...[node.props.style].flat(Infinity)) as { alignSelf?: string; marginTop?: number };
+    const flatStyle = (node: TestRenderer.ReactTestInstance) => Object.assign({}, ...[node.props.style].flat(Infinity)) as { alignItems?: string; marginTop?: number };
     try {
       for (const scale of [1, 2]) {
         windowMetrics.fontScale = scale;
@@ -418,7 +418,9 @@ export async function runConsentGateUiTests(h: Harness): Promise<void> {
             let wrapper = icon.parent;
             while (wrapper && hostType(wrapper) !== 'View') wrapper = wrapper.parent;
             const placed = flatStyle(wrapper!);
-            h.eq(placed.alignSelf, 'flex-start', `${title} at ${scale}x: the icon is pinned to the top of the row, not centred on its height`);
+            let holder = wrapper!.parent!;
+            while (hostType(holder) !== 'View') holder = holder.parent!;
+            h.eq(flatStyle(holder).alignItems, 'flex-start', `${title} at ${scale}x: the icon is pinned to the top of the row, not centred on its height`);
             h.eq((placed.marginTop ?? 0) + (icon.props.size as number) / 2, (TYPE_SCALE.body.lineHeight * scale) / 2, `${title} at ${scale}x: the icon’s centre is the middle of the title’s first line`);
           }
         } finally {

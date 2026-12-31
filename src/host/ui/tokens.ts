@@ -2,7 +2,7 @@
  * tokens — the shell's one scheme hook (design-system-v1 D2; decision #75 amends #62). Launcher
  * components read colours only through `useTokens()`, which follows the phone: appearance from
  * `useColorScheme`, Increase Contrast and Reduce Motion from `AccessibilityInfo`, text size from
- * `useWindowDimensions().fontScale`. No provider, no palette or theme prop: a change of any of
+ * `useWindowDimensions().fontScale`, and how tall its lines are drawn from `LineRuler`. No provider, no palette or theme prop: a change of any of
  * them re-renders every subscriber with the new tokens, without a restart.
  *
  * Styles are built per combination with `makeStyles((t) => …)` (memoised; see tokens-pure.ts).
@@ -12,7 +12,7 @@ import { useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Platform, useColorScheme, useWindowDimensions } from 'react-native';
 import { log } from '../logging';
 import { CHANNELS } from '../logging/channels';
-import { resolveTokens, type ShellTokens } from './tokens-pure';
+import { resolveTokens, type LineHeights, type ShellTokens } from './tokens-pure';
 
 export type { ShellTokens } from './tokens-pure';
 
@@ -75,10 +75,36 @@ function createAccessibilityStore() {
 
 const accessibility = createAccessibilityStore();
 
+/** The line heights the phone was measured to draw, by text size (`LineRuler`). */
+function createDrawnLines() {
+  let measured: ReadonlyMap<number, LineHeights> = new Map();
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    at: (fontScale: number): LineHeights | undefined => measured.get(fontScale),
+    set(fontScale: number, lines: LineHeights): void {
+      measured = new Map(measured).set(fontScale, lines);
+      for (const listener of [...listeners]) listener();
+    },
+    /** For a test: a phone nothing has been measured on. */
+    forget(): void {
+      measured = new Map();
+    },
+  };
+}
+
+export const drawnLines = createDrawnLines();
+
 /** The tokens for the phone's current appearance and accessibility settings. */
 export function useTokens(): ShellTokens {
   const scheme = useColorScheme();
   const { fontScale } = useWindowDimensions();
   const { reduceMotion, increaseContrast } = useSyncExternalStore(accessibility.subscribe, accessibility.snapshot);
-  return resolveTokens({ scheme, fontScale, reduceMotion, increaseContrast, platform: Platform.OS });
+  const lines = useSyncExternalStore(drawnLines.subscribe, () => drawnLines.at(fontScale));
+  return resolveTokens({ scheme, fontScale, reduceMotion, increaseContrast, platform: Platform.OS, lines });
 }

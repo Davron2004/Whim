@@ -34,7 +34,7 @@ import { button, captureTimeouts, freshApp, hostType, press, screenReaderElement
 import ReportScreen, { ReportPage } from '../ReportScreen';
 import { reportClientOptions } from '../transport-shared';
 import { testAppInfo } from './client-fixtures';
-import { resolveTokens } from '../../ui/tokens-pure';
+import { resolveTokens, textAt } from '../../ui/tokens-pure';
 import { contrastRatio, labFromHex } from '../../../design/tints';
 import type { StoreAccess } from '../store-access';
 
@@ -401,7 +401,7 @@ function documentedTileSizes(): Record<string, number> {
 function gridFitViolations(scale: number, columns: number): string[] {
   const violations: string[] = [];
   for (let width = 280; width <= 1100; width += 1) {
-    const grid = gridLayout(width, scale);
+    const grid = gridLayout(width, textAt(scale));
     if (grid.kind !== 'grid' || grid.columns !== columns) {
       violations.push(`${width} pt at ${scale}: not ${columns} columns`);
       continue;
@@ -1919,21 +1919,21 @@ export async function runShellSurfacesUiTests(h: Harness): Promise<void> {
     const documented = documentedTileSizes();
     h.eq([documented.inline, documented.sheets, documented.grid, documented.hero], [TILE_SIDE.inline, TILE_SIDE.menu, TILE_SIDE.grid, TILE_SIDE.hero], `the sizes system.md §3.2 lists (${JSON.stringify(documented)})`);
     for (const width of [320, 390, 430]) {
-      const grid = gridLayout(width, 1);
+      const grid = gridLayout(width, textAt(1));
       h.ok(grid.kind === 'grid' && grid.columns === 4 && grid.columnWidth === Math.floor((width - 40) / 4) && grid.tile === 64, `${width} pt: four columns of (screen − 40) / 4, rounded down, with the 64 tile`);
       h.ok(grid.kind === 'grid' && grid.columnWidth >= 64 && grid.cellHeight >= 84, `${width} pt: each cell at least 64 × 84`);
     }
-    const large = gridLayout(390, 1.35);
+    const large = gridLayout(390, textAt(1.35));
     h.ok(large.kind === 'grid' && large.columns === 3, '135%: three columns');
-    const list = gridLayout(390, 2);
+    const list = gridLayout(390, textAt(2));
     h.ok(list.kind === 'list' && list.tile === 40, '200%: a list of rows with the 40 tile');
     const cell = (part: string) => SYSTEM_MD.split('\n').find((l) => l.startsWith(`| ${part} |`)) ?? '';
     const glyph = cell('Glyph');
     h.eq([TILE.glyph * 100, TILE.glyphStroke], [Number(/(\d{1,3})% of the tile/.exec(glyph)?.[1]), Number(/stroke (\d{1,2})/.exec(glyph)?.[1])], `the glyph as §3.2 draws it (${glyph})`);
     h.eq(TILE.badge, Number(/(\d{1,3}) pt/.exec(cell('Badge'))?.[1]), 'the badge as §3.2 sizes it');
     h.eq(TILE.corner * 100, Number(/corner (\d{1,2}(?:\.\d{1,2})?)% of side/.exec(SYSTEM_MD)?.[1]), 'the squircle corner §2.9 gives');
-    const grown = gridLayout(390, 1.3);
-    h.ok(grown.kind === 'grid' && grown.cellHeight > (gridLayout(390, 1) as { cellHeight: number }).cellHeight, 'a cell grows with its label’s text size');
+    const grown = gridLayout(390, textAt(1.3));
+    h.ok(grown.kind === 'grid' && grown.cellHeight > (gridLayout(390, textAt(1)) as { cellHeight: number }).cellHeight, 'a cell grows with its label’s text size');
   });
 
   await h.test('AppTile geometry: at any width a row of cells and the gutters fit the screen, rounded down so no cell wraps; a degenerate width still gives a real cell', async () => {
@@ -1941,13 +1941,13 @@ export async function runShellSurfacesUiTests(h: Harness): Promise<void> {
     const degenerate: string[] = [];
     for (const width of [0, -1, -390, 40, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
       for (const scale of [1, 1.35]) {
-        const grid = gridLayout(width, scale);
+        const grid = gridLayout(width, textAt(scale));
         if (grid.kind !== 'grid' || !Number.isFinite(grid.columnWidth) || grid.columnWidth <= 0) degenerate.push(`${width} at ${scale}`);
       }
     }
     h.eq(degenerate, [], 'a width of 0, negative, too small, NaN or infinite never yields a zero, negative or NaN cell');
     for (const width of [0, 320, 390, Number.NaN]) {
-      const list = gridLayout(width, 2);
+      const list = gridLayout(width, textAt(2));
       h.ok(list.kind === 'list' && list.tile === 40 && Number.isFinite(list.rowHeight) && list.rowHeight > 0, `width ${width}: the list at 200% is rows of the 40 tile`);
     }
   });

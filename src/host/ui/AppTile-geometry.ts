@@ -5,8 +5,8 @@
  * are not here.
  */
 
-import { LAYOUT, SHAPE, SPACE, TYPE_SCALE } from '../../design/tokens';
-import { drawnTextScale } from './tokens-pure';
+import { LAYOUT, SHAPE, SPACE, TYPE_SCALE, type TypeToken } from '../../design/tokens';
+import type { ShellTokens } from './tokens-pure';
 
 export type TileSize = 'inline' | 'menu' | 'grid' | 'hero';
 
@@ -51,22 +51,23 @@ export function listRowPadding(largeText: boolean): number {
   return largeText ? SPACE[4] : SPACE[5];
 }
 
-/** The home grid for a screen `width` wide at text size `fontScale`: four columns of
+/** The home grid for a screen `width` wide at the text size of `t`: four columns of
  *  `⌊(width − 40) / 4⌋` (rounded down, so a row of cells never outgrows the gutters and a last cell
  *  cannot drop to its own row; a width that leaves no room, or is not a number, gets the 64 pt touch
  *  minimum rather than a zero or NaN cell) with the 64 tile
  *  and a two-line `caption` label; three from 135%; a list of rows with the 40 tile from 200%.
  *  Heights grow with the label's text size; `labelLine` is one line of the label at this size. */
-export function gridLayout(width: number, fontScale: number): GridLayout {
-  const scale = Math.max(1, drawnTextScale(fontScale));
-  if (scale >= GRID.listFrom) {
+export function gridLayout(width: number, t: Pick<ShellTokens, 'fontScale' | 'lines'>): GridLayout {
+  // Text under the default size leaves the cells as they are.
+  const line = (type: TypeToken) => Math.max(TYPE_SCALE[type].lineHeight, t.lines[type]);
+  if (t.fontScale >= GRID.listFrom) {
     // Every row is as tall as one that says its state under its name, so the rhythm does not change
     // with which apps have a state line. Its padding keeps two rows' text apart.
-    const lines = (TYPE_SCALE.body.lineHeight + TYPE_SCALE.caption.lineHeight) * scale;
+    const lines = line('body') + line('caption');
     return { kind: 'list', tile: TILE_SIDE.menu, rowHeight: Math.max(LAYOUT.listRowMinHeight, lines + 2 * LAYOUT.listRowPaddingVertical), gutter: LAYOUT.gutter };
   }
-  const columns = scale >= GRID.largeTextFrom ? GRID.largeTextColumns : GRID.columns;
-  const label = GRID.labelLines * TYPE_SCALE.caption.lineHeight * scale;
+  const columns = t.fontScale >= GRID.largeTextFrom ? GRID.largeTextColumns : GRID.columns;
+  const label = GRID.labelLines * line('caption');
   const cellHeight = Math.max(GRID.minTouch.height, TILE_SIDE.grid + GRID.labelGap + label);
   const fitted = Math.floor((width - 2 * LAYOUT.gutter) / columns);
   return {
@@ -75,7 +76,7 @@ export function gridLayout(width: number, fontScale: number): GridLayout {
     columnWidth: Number.isFinite(fitted) && fitted > 0 ? fitted : GRID.minTouch.width,
     tile: TILE_SIDE.grid,
     cellHeight,
-    labelLine: TYPE_SCALE.caption.lineHeight * scale,
+    labelLine: line('caption'),
     rowGap: GRID.rowGap,
     gutter: LAYOUT.gutter,
   };

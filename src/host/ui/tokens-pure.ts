@@ -36,7 +36,12 @@ export interface ShellEnvironment {
   reduceMotion: boolean;
   fontScale: number;
   platform: string;
+  /** The line heights the phone draws at this text size, where they were measured (`LineRuler`). */
+  lines?: LineHeights;
 }
+
+/** One line's height, in pt, of each type-scale size as the phone draws it. */
+export type LineHeights = Readonly<Record<TypeToken, number>>;
 
 /** Everything a shell component styles from, for one combination of the phone's settings. */
 export interface ShellTokens {
@@ -51,6 +56,10 @@ export interface ShellTokens {
   readonly increaseContrast: boolean;
   readonly reduceMotion: boolean;
   readonly fontScale: number;
+  /** One line's height of each type-scale size at the phone's text size: what a layout makes room for
+   *  text by, or puts a mark beside a line by. Never a token's line height times `fontScale`: Android
+   *  14 and later draws a large size less enlarged than a small one. */
+  readonly lines: LineHeights;
   /** Text at or past 135%: paired buttons stack, the 128 ember drops to 64 (§6). */
   readonly largeText: boolean;
   readonly platform: ShellPlatform;
@@ -69,7 +78,8 @@ export function resolveTokens(env: Readonly<ShellEnvironment>): ShellTokens {
   const scheme: Scheme = env.scheme === 'dark' ? 'dark' : 'light';
   const platform: ShellPlatform = env.platform === 'ios' ? 'ios' : 'android';
   const fontScale = Number.isFinite(env.fontScale) && env.fontScale > 0 ? env.fontScale : 1;
-  const key = `${scheme}|${env.increaseContrast ? 'hc' : '-'}|${env.reduceMotion ? 'rm' : '-'}|${fontScale}|${platform}`;
+  const lines = env.lines ?? textAt(fontScale).lines;
+  const key = `${scheme}|${env.increaseContrast ? 'hc' : '-'}|${env.reduceMotion ? 'rm' : '-'}|${fontScale}|${platform}|${env.lines ? Object.values(lines).join() : ''}`;
   const hit = resolved.get(key);
   if (hit) return hit;
   const base = COLORS[scheme];
@@ -87,6 +97,7 @@ export function resolveTokens(env: Readonly<ShellEnvironment>): ShellTokens {
     increaseContrast: env.increaseContrast,
     reduceMotion: env.reduceMotion,
     fontScale,
+    lines,
     largeText: fontScale >= LARGE_TEXT_FROM,
     platform,
     touchTarget: LAYOUT.touchTarget[platform],
@@ -143,11 +154,21 @@ export const TABULAR = { fontVariant: ['tabular-nums' as const] };
 /** §2.7: text scales to 200%. */
 export const MAX_FONT_SCALE = 2;
 
-/** How much larger than the design text is drawn at the phone's text size: iOS goes on to 357%, text
- *  stops at `MAX_FONT_SCALE`. Whatever is sized to hold or sit beside text multiplies by this, never by
- *  the phone's own scale. */
-export function drawnTextScale(fontScale: number): number {
-  return Math.min(fontScale, MAX_FONT_SCALE);
+/** Text at `fontScale` on a phone that enlarges every size alike, as iOS and Android up to 13 do:
+ *  iOS goes on to 357%, text stops at `MAX_FONT_SCALE`. What `ShellTokens.lines` holds until, and
+ *  unless, the phone's own lines are measured. */
+export function textAt(fontScale: number): Pick<ShellTokens, 'fontScale' | 'lines'> {
+  const scale = Math.min(fontScale, MAX_FONT_SCALE);
+  const lines = Object.fromEntries(Object.entries(TYPE_SCALE).map(([type, spec]) => [type, spec.lineHeight * scale])) as Record<TypeToken, number>;
+  return { fontScale, lines: Object.freeze(lines) };
+}
+
+/** How far down a mark `size` tall and the words of `type` beside it start, in a row that starts both
+ *  at its top (`alignItems: 'flex-start'`), so the mark is centred on the words' first line however
+ *  many lines they take. */
+export function besideFirstLine(t: Pick<ShellTokens, 'lines'>, type: TypeToken, size: number): { mark: { marginTop: number }; words: { marginTop: number } } {
+  const slack = (t.lines[type] - size) / 2;
+  return { mark: { marginTop: Math.max(0, slack) }, words: { marginTop: Math.max(0, -slack) } };
 }
 
 /** §6: how far an icon beside text grows with it; past this a row keeps its width for the words. */

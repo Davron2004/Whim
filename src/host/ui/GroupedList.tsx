@@ -19,13 +19,13 @@
 
 import React from 'react';
 import { Pressable, StyleSheet, Switch, Text as RNText, View } from 'react-native';
-import { LAYOUT, RADII, SPACE, TYPE_SCALE } from '../../design/tokens';
+import { LAYOUT, RADII, SPACE } from '../../design/tokens';
 import type { IconName } from '../../design/icons/names';
 import { haptics } from '../haptics';
 import { Icon } from './Icon';
 import { wrappingType } from './Text';
 import { useTokens, type ShellTokens } from './tokens';
-import { drawnTextScale, hitSlopFor, iconBesideText, makeStyles, MAX_FONT_SCALE } from './tokens-pure';
+import { besideFirstLine, hitSlopFor, iconBesideText, makeStyles, MAX_FONT_SCALE } from './tokens-pure';
 
 export type GroupedSurface = 'canvas' | 'sheet';
 
@@ -104,7 +104,7 @@ const styles = makeStyles((t) => ({
     paddingHorizontal: ROW.paddingHorizontal,
   },
   /** The icon (or dot) and the texts, centred in the row as one block beside whatever trails it. */
-  lead: { flex: 1, flexDirection: 'row' as const, gap: SPACE[3] },
+  lead: { flex: 1, flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: SPACE[3] },
   texts: { flex: 1 },
   title: { ...wrappingType(t, 'body') },
   subtitle: { ...wrappingType(t, 'footnote'), color: t.colors['text-2'], marginTop: LAYOUT.gapTitleToSubtitle / 2 },
@@ -116,12 +116,6 @@ const styles = makeStyles((t) => ({
   dotSlot: { width: iconBesideText(t, ROW.icon), height: iconBesideText(t, ROW.icon), alignItems: 'center' as const, justifyContent: 'center' as const },
   dot: { width: ROW.dot, height: ROW.dot, borderRadius: ROW.dot / 2 },
 }));
-
-/** How far a row's icon (or the dot's slot) sits below the title's top to centre on its first line: a
- *  title that wraps or has a subtitle is taller than that line, and the icon belongs beside the line. */
-function iconTopOffset(t: ShellTokens): number {
-  return Math.max(0, (TYPE_SCALE.body.lineHeight * drawnTextScale(t.fontScale) - iconBesideText(t, ROW.icon)) / 2);
-}
 
 /** Where the separator over a row starts: under the title above it, past an icon at its size. */
 function separatorInset(t: ShellTokens, row: GroupedRowProps): number {
@@ -261,7 +255,8 @@ export function GroupedRow(props: Readonly<GroupedRowProps>) {
   // A trailing value takes width the title needs: at large text (system.md §6, paired things stack)
   // it goes under the title instead.
   const stacked = trailing?.kind === 'value' && t.largeText;
-  const iconPlace = { alignSelf: 'flex-start' as const, marginTop: iconTopOffset(t) };
+  // A title that wraps or has a subtitle is taller than its first line, and the icon belongs beside that.
+  const beside = besideFirstLine(t, 'body', iconBesideText(t, ROW.icon));
   return (
     <View style={s.line}>
       <Pressable
@@ -275,16 +270,16 @@ export function GroupedRow(props: Readonly<GroupedRowProps>) {
       >
         <View style={s.lead}>
           {icon ? (
-            <View style={iconPlace}>
+            <View style={beside.mark}>
               <Icon name={icon} size={iconBesideText(t, ROW.icon)} color={t.colors['text-2']} />
             </View>
           ) : null}
           {dot ? (
-            <View style={[s.dotSlot, iconPlace]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <View style={[s.dotSlot, beside.mark]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
               <View style={[s.dot, { backgroundColor: t.colors[dot] }]} />
             </View>
           ) : null}
-          <View style={s.texts}>
+          <View style={[s.texts, icon || dot ? beside.words : null]}>
             <RNText style={[s.title, { color: titleColor(t, destructive, disabled) }]} maxFontSizeMultiplier={MAX_FONT_SCALE}>
               {title}
             </RNText>

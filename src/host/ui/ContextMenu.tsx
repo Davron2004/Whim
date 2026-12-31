@@ -34,7 +34,7 @@ import { OverlayModal, useOverlayTurn, useScrimCount } from './OverlayModal';
 import { wrappingType } from './Text';
 import { TopHighlight } from './TopHighlight';
 import { useTokens } from './tokens';
-import { iconBesideText, makeStyles, MAX_FONT_SCALE, springConfig } from './tokens-pure';
+import { besideFirstLine, iconBesideText, makeStyles, MAX_FONT_SCALE, springConfig } from './tokens-pure';
 
 export interface MenuRow {
   /** Stable identity among its siblings. */
@@ -123,12 +123,12 @@ const styles = makeStyles((t) => ({
   },
   row: {
     minHeight: MENU.row,
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    gap: SPACE[3],
+    justifyContent: 'center' as const,
     paddingHorizontal: SPACE[4],
     paddingVertical: SPACE[2],
   },
+  /** The icon beside the label's first line, the two centred in the row as one block. */
+  lead: { flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: SPACE[3] },
   label: { ...wrappingType(t, 'body'), flexShrink: 1 },
   separator: { height: StyleSheet.hairlineWidth, backgroundColor: t.colors.separator, marginVertical: SPACE[1] },
   // Laid out unseen until its size places it.
@@ -274,6 +274,7 @@ function MenuCard({ title, anchor, rows, open, onClose, onChoose, appear, scale 
   const rowsMotion = useAnimatedStyle(() => ({ opacity: swap.value }));
   const shown = menuOrder(step ?? rows);
 
+  const beside = besideFirstLine(t, 'body', iconBesideText(t, MENU.icon));
   const renderRow = (row: MenuRow, look: 'plain' | 'danger', onPress = () => choose(row)) => {
     const color = look === 'danger' ? t.colors['danger-text'] : t.colors.text;
     return (
@@ -284,10 +285,14 @@ function MenuCard({ title, anchor, rows, open, onClose, onChoose, appear, scale 
         accessibilityRole="button"
         accessibilityLabel={row.label}
       >
-        <Icon name={row.icon} size={iconBesideText(t, MENU.icon)} color={color} />
-        <RNText style={[s.label, { color }]} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-          {row.label}
-        </RNText>
+        <View style={s.lead}>
+          <View style={beside.mark}>
+            <Icon name={row.icon} size={iconBesideText(t, MENU.icon)} color={color} />
+          </View>
+          <RNText style={[s.label, beside.words, { color }]} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+            {row.label}
+          </RNText>
+        </View>
       </Pressable>
     );
   };
