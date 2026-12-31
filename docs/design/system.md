@@ -802,10 +802,6 @@ it. **Closing the making sheet keeps the draft**: the composer reads "Continue "
 restores text, answers and plan edits. **Platform:** iOS sheets close by drag, close or scrim; Android
 adds back everywhere; inside a running app Android back goes back in the app, then closes it.
 
-**The first change before consent** is the exception to "the app stays open": a change sent from the Whim
-sheet opens the first-run sheet, which closes the running app. After Agree it continues as a change made
-from Home (Describe, plan, Making), so closing its Failure page lands on Home, not the app.
-
 ## 10. Do and don't
 
 | Do | Don't |

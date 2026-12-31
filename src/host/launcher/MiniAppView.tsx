@@ -138,6 +138,8 @@ export interface MiniAppStageProps {
   /** The tokens the open app's frame is held to (those captured at its delivery), or `null` while
    *  nothing is delivered: the shell's status-bar strip and status bar follow them over the app. */
   onFrame: (pinned: ShellTokens | null) => void;
+  /** A full screen of the launcher's covers the open app: a screen reader reads that one only. */
+  covered?: boolean;
   /** The screen the launcher shows: drawn under the open app's layers and over its page, so Home can
    *  sit under an app growing out of it or shrinking back into it (`AppMorph`). */
   children?: React.ReactNode;
@@ -163,7 +165,7 @@ function openingOf(launch: MiniAppLaunch | null): string | null {
 }
 
 /** The container: the pool's WebViews, and the open app's `MiniAppView` over its own. */
-export function MiniAppStage({ launch, onFrame, children }: Readonly<MiniAppStageProps>) {
+export function MiniAppStage({ launch, onFrame, covered = false, children }: Readonly<MiniAppStageProps>) {
   const tokens = useTokens();
   // An open app's area keeps the settings it was delivered with (app-launcher "Settings changed
   // while an app runs apply next time"; system.md: no live theme frame); before its delivery, and
@@ -270,7 +272,13 @@ export function MiniAppStage({ launch, onFrame, children }: Readonly<MiniAppStag
   const open = launch !== null && !switching && pool.launch !== null;
   const homeUnder = open && launch.morph?.homeUnder === true;
   return (
-    <View ref={setFrame} collapsable={false} style={open ? [styles.root, { backgroundColor: bg, paddingBottom: keyboard }] : styles.root}>
+    <View
+      ref={setFrame}
+      collapsable={false}
+      style={open ? [styles.root, { backgroundColor: bg, paddingBottom: keyboard }] : styles.root}
+      accessibilityElementsHidden={covered}
+      importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}
+    >
       {/* Every WebView, waiting or bound, is this one element: the same page, the same settings, the
           same native view manager (whose network refusal, decision #74, every instance gets). Its
           slot, a native view for the WebView's whole life, carries layout, visibility, touch and
