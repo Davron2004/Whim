@@ -23,6 +23,7 @@ export const CATEGORY_IDS = [
   'connection-logs',
   'reports',
   'waitlist',
+  'beta-testers',
 ] as const;
 export type CategoryId = (typeof CATEGORY_IDS)[number];
 
@@ -438,7 +439,27 @@ const MANIFEST_V2: DisclosureManifest<CategoryId> = {
         {
           name: 'Beta waitlist',
           description:
-            'The email address, phone type, news consent and its record given on Whim’s website to join the beta, the sign-up wording seen, and the fingerprint of an address removed from the list',
+            'The email address, phone type, news consent and its record given on Whim’s website to get news about Whim, the sign-up wording seen, and the fingerprint of an address removed from the list',
+        },
+      ],
+      excludes: { 'phone-id': 'The phone ID' },
+      keep: { kind: 'max-days', days: 730, after: 'collection' },
+      consent: 'user-act',
+      toggle: 'none',
+      onScreen: false,
+      savedData: 'none',
+      store: NO_STORE_TYPE,
+    },
+    {
+      // Website-only, as the waitlist: `/beta` sends Android testers to the group and says what
+      // joining shows us; joining is the act that consents to it. The list lives in Google Groups,
+      // so no hosting company of ours holds it.
+      id: 'beta-testers',
+      surface: 'website',
+      rows: [
+        {
+          name: 'Android testers group',
+          description: 'The Google address, Google profile name and joining date of each member of the public Google group for Android testers, which the group’s owners can see',
         },
       ],
       excludes: { 'phone-id': 'The phone ID' },
@@ -481,7 +502,7 @@ const MANIFEST_V2: DisclosureManifest<CategoryId> = {
     },
     { id: 'safety', description: 'Handle reports and keep Whim safe', advertisingOrTracking: false },
     { id: 'legal', description: 'Meet legal obligations', advertisingOrTracking: false },
-    { id: 'beta', description: 'Invite people who sign up to test Whim, and email them news about Whim only with their express consent', advertisingOrTracking: false },
+    { id: 'beta', description: 'Run the Android test for people who join its group, and email news about Whim to people who asked for it, only with their express consent', advertisingOrTracking: false },
   ],
   uses: [
     { category: 'request-material', roles: ['anycognition', 'ai-providers', 'hosting-providers'], purposes: ['build', 'operate'] },
@@ -505,9 +526,12 @@ const MANIFEST_V2: DisclosureManifest<CategoryId> = {
     { category: 'error-details', roles: SERVER_HOLDERS, purposes: OPERATE_ONLY },
     { category: 'error-details', roles: ['authorities'], purposes: ['legal'] },
     { category: 'error-details', roles: ['successor'], purposes: OPERATE_ONLY },
-    { category: 'waitlist', roles: [...SERVER_HOLDERS, 'platform'], purposes: ['beta'] },
+    { category: 'waitlist', roles: SERVER_HOLDERS, purposes: ['beta'] },
     { category: 'waitlist', roles: ['authorities'], purposes: ['legal'] },
     { category: 'waitlist', roles: ['successor'], purposes: ['beta'] },
+    { category: 'beta-testers', roles: ['anycognition', 'platform'], purposes: ['beta'] },
+    { category: 'beta-testers', roles: ['authorities'], purposes: ['legal'] },
+    { category: 'beta-testers', roles: ['successor'], purposes: ['beta'] },
   ],
   promises: [
     {
