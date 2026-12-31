@@ -32,6 +32,33 @@ export interface SeedSpec {
   bundleSource: string;
 }
 
+/** Install one example, unless an app already uses its id: the example itself (another run may be
+ *  installing it at this moment), or one made from it that outlived it, which the log says. */
+async function seedOne(index: AppIndex, access: StoreAccess, seed: SeedSpec): Promise<void> {
+  if (index.has(seed.id)) return;
+  // A seed fixture that defines no app is a build bug, not a runtime condition to route
+  // through the failure screen — there is no user attempt or previous version to protect here,
+  // just a generated fixture that shipped broken.
+  if (!bundleDefinesApp(seed.bundleSource)) {
+    throw new Error(`seed fixture "${seed.id}" defines no app (bundle is ${seed.bundleSource.length} bytes)`);
+  }
+  const spec: InstallSpec = {
+    id: seed.id,
+    name: seed.name,
+    record: seed.record,
+    bundleSource: seed.bundleSource,
+    prompt: seed.prompt,
+    example: true,
+    ...(Object.hasOwn(EXAMPLE_TILES, seed.id) ? { tile: { kind: 'fixed', tile: EXAMPLE_TILES[seed.id] } as const } : {}),
+  };
+  try {
+    await access.install(spec);
+  } catch (e) {
+    if (!(e instanceof AppIdTakenError)) throw e;
+    if (!index.has(seed.id)) log.info(CHANNELS.app, 'example not installed: an app made from it uses its id', { appId: seed.id });
+  }
+}
+
 /**
  * Seed the examples once. No-op when the marker already records this seed version (idempotent;
  * deleted examples stay deleted). Each example is store-first, index-second via `StoreAccess`, and
@@ -46,29 +73,6 @@ export async function seedFirstRun(
   seedVersion: number = SEED_VERSION,
 ): Promise<void> {
   if (index.seedVersion() >= seedVersion) return;
-  for (const s of seeds) {
-    if (index.has(s.id)) continue; // never double-install
-    // A seed fixture that defines no app is a build bug, not a runtime condition to route
-    // through the failure screen — there is no user attempt or previous version to protect here,
-    // just a generated fixture that shipped broken.
-    if (!bundleDefinesApp(s.bundleSource)) {
-      throw new Error(`seed fixture "${s.id}" defines no app (bundle is ${s.bundleSource.length} bytes)`);
-    }
-    const spec: InstallSpec = {
-      id: s.id,
-      name: s.name,
-      record: s.record,
-      bundleSource: s.bundleSource,
-      prompt: s.prompt,
-      example: true,
-      ...(Object.hasOwn(EXAMPLE_TILES, s.id) ? { tile: { kind: 'fixed', tile: EXAMPLE_TILES[s.id] } as const } : {}),
-    };
-    try {
-      await access.install(spec);
-    } catch (e) {
-      if (!(e instanceof AppIdTakenError)) throw e;
-      log.info(CHANNELS.app, 'example not installed: a copy of it keeps its id', { appId: s.id });
-    }
-  }
+  for (const seed of seeds) await seedOne(index, access, seed);
   index.markSeeded(seedVersion);
 }
