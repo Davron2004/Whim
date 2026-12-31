@@ -371,6 +371,33 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
     }
   });
 
+  await h.test('index authority: going back and pinning are refused for an app the index no longer holds', async () => {
+    const state = newDeviceState();
+    try {
+      const rig = accessOver(state);
+      const { b } = await group(state, rig.access);
+      const first = (await rig.access.activeId(b))!;
+      await rig.access.update(b, { record: b.record, bundleSource: 'B2', prompt: 'b2' });
+      const newest = (await rig.access.activeId(b))!;
+      await rig.access.fork(b);
+      const stale = rig.index.get(b.id)!;
+      await deleteApp(state, rig, stale);
+
+      const relaunched = accessOver(state);
+      const kv = deviceSnapshot(state);
+      const back = await rejection(relaunched.access.rollback(stale, first));
+      h.ok(back instanceof AppGoneError, `going back is refused with AppGoneError (got ${String(back)})`);
+      const pinned = await rejection(relaunched.access.pin(stale, first, 'known-good'));
+      h.ok(pinned instanceof AppGoneError, `so is pinning (got ${String(pinned)})`);
+      h.eq(deviceSnapshot(state), kv, 'no launcher record and no file changed');
+      await state.store.switchLineage('a', stale.lineageId);
+      h.eq((await state.store.active('a'))?.id, newest, 'its line, which the copy keeps alive, is still at its newest version');
+      h.eq(await state.store.listPins('a'), [], 'and nothing is pinned');
+    } finally {
+      disposeDeviceState(state);
+    }
+  });
+
   await h.test('index: a kill between the two writes of a new entry leaves no entry, and the sweep takes the copy\'s store', async () => {
     const state = newDeviceState();
     try {
