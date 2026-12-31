@@ -36,8 +36,9 @@ import { makeStyles, PRESS_RETENTION } from '../ui/tokens-pure';
 import { consentWhatsNewText, firstRunSentText, LEGAL_COPY } from './copy';
 import { disclosureOf } from './consent-disclosure';
 import KeyboardShell from './KeyboardShell';
+import LegalLanguageRow from './LegalLanguageRow';
 import { FIELDLESS_FOOTER_SHARE } from './keyboard-shell';
-import { otherLegalLanguage, privacyPolicyUrl, termsUrl, type LegalLanguage } from './legal-language';
+import { privacyPolicyUrl, termsUrl, type LegalLanguage } from './legal-language';
 
 export interface FirstRunSheetProps {
   visible: boolean;
@@ -216,9 +217,7 @@ function FirstRunBody(props: Readonly<Omit<FirstRunSheetProps, 'visible'>>) {
         <Text type="title2">{copy.consentTitle}</Text>
         <Text color="text-2">{copy.firstRunLead}</Text>
       </View>
-      <GroupedSection on="sheet">
-        <GroupedRow title={copy.firstRunLanguage} trailing={{ kind: 'value', text: copy.legalLanguageSwitch }} onPress={() => onLanguageChange(otherLegalLanguage(language))} />
-      </GroupedSection>
+      <LegalLanguageRow language={language} onChange={onLanguageChange} on="sheet" />
       <GroupedSection on="sheet">
         <GroupedRow icon="arrow-up" title={copy.firstRunSentTitle} subtitle={firstRunSentText(copy)} />
         <GroupedRow icon="smartphone" title={copy.firstRunStaysTitle} subtitle={copy.firstRunStays} />

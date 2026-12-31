@@ -12,8 +12,8 @@
  *
  * Every string comes from the active legal language's table (`LEGAL_COPY`), in the order spec
  * ai-data-consent "The disclosure names what is sent…" lists, and the privacy link opens that
- * language's policy. The switch at the top offers the other language in one tap (spec
- * legal-text-localization).
+ * language's policy. The Language row under the title and lead offers the other language in one tap
+ * (spec legal-text-localization).
  */
 import React from 'react';
 import { Linking, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
@@ -25,7 +25,7 @@ import { hitSlopFor, makeStyles, type ButtonVariant } from '../ui/tokens-pure';
 import { LEGAL_COPY, type LegalCopyTable } from './copy';
 import { disclosureOf } from './consent-disclosure';
 import { consentScreenActions, type ConsentActionRow, type ConsentScreenAction } from './consent-screen-actions';
-import LegalLanguageSwitch from './LegalLanguageSwitch';
+import LegalLanguageRow from './LegalLanguageRow';
 import { privacyPolicyUrl, type LegalLanguage } from './legal-language';
 import { useSystemBack } from './use-system-back';
 
@@ -55,10 +55,12 @@ const styles = makeStyles((t) => ({
   root: { flex: 1, backgroundColor: t.colors.bg },
   // The disclosure scrolls under the pinned actions; a hairline marks where it is cut off.
   scroll: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.colors.separator },
-  // The same inset under the platform header as Settings, Advanced and Report (wbp-d7): at half of
-  // it the language switch sat right against the header, its 44 pt touch target reaching into it.
-  content: { paddingHorizontal: LAYOUT.gutter, paddingTop: SPACE[4], paddingBottom: LAYOUT.gapBetweenGroups, gap: LAYOUT.gapInGroup },
-  section: { gap: SPACE[1], marginTop: SPACE[3] },
+  // The same inset under the platform header as Settings, Advanced and Report (wbp-d7).
+  content: { paddingHorizontal: LAYOUT.gutter, paddingTop: SPACE[4], paddingBottom: LAYOUT.gapBetweenGroups },
+  head: { gap: LAYOUT.gapInGroup, marginBottom: LAYOUT.gapBetweenGroups },
+  disclosure: { gap: LAYOUT.gapBetweenGroups },
+  section: { gap: SPACE[1] },
+  closing: { gap: LAYOUT.gapInGroup },
   bullet: { flexDirection: 'row' as const, gap: SPACE[2] },
   bulletText: { flex: 1 },
   privacyLink: { alignSelf: 'flex-start' as const },
@@ -111,39 +113,45 @@ export default function ConsentScreen({
   return (
     <View style={s.root}>
       <ScrollView style={s.scroll} contentContainerStyle={s.content}>
-        <LegalLanguageSwitch language={language} onChange={onLanguageChange} />
-        <Text type="title1">{copy.consentTitle}</Text>
-        <Text>{copy.consentLead}</Text>
+        <View style={s.head}>
+          <Text type="title1">{copy.consentTitle}</Text>
+          <Text>{copy.consentLead}</Text>
+        </View>
+        <LegalLanguageRow language={language} onChange={onLanguageChange} />
 
-        {sections.map((section) => (
-          <View key={section.title} style={s.section}>
-            <Text type="footnote" header color="text-2">
-              {section.title}
-            </Text>
-            {section.bullets?.map((item) => (
-              <View key={item} style={s.bullet}>
-                <Text color="text-2">•</Text>
-                <View style={s.bulletText}>
-                  <Text>{item}</Text>
+        <View style={s.disclosure}>
+          {sections.map((section) => (
+            <View key={section.title} style={s.section}>
+              <Text type="footnote" header color="text-2">
+                {section.title}
+              </Text>
+              {section.bullets?.map((item) => (
+                <View key={item} style={s.bullet}>
+                  <Text color="text-2">•</Text>
+                  <View style={s.bulletText}>
+                    <Text>{item}</Text>
+                  </View>
                 </View>
-              </View>
-            ))}
-            {section.body ? <Text>{section.body}</Text> : null}
+              ))}
+              {section.body ? <Text>{section.body}</Text> : null}
+            </View>
+          ))}
+
+          <View style={s.closing}>
+            <Text>{closing[0]}</Text>
+            <Text type="footnote" color="text-2">
+              {closing[1]}
+            </Text>
+
+            <TouchableOpacity
+              onPress={() => Linking.openURL(privacyPolicyUrl(language))}
+              hitSlop={hitSlopFor(TYPE_SCALE.headline.lineHeight, t)}
+              style={s.privacyLink}
+            >
+              <Text type="headline">{copy.privacyPolicyLabel}</Text>
+            </TouchableOpacity>
           </View>
-        ))}
-
-        <Text>{closing[0]}</Text>
-        <Text type="footnote" color="text-2">
-          {closing[1]}
-        </Text>
-
-        <TouchableOpacity
-          onPress={() => Linking.openURL(privacyPolicyUrl(language))}
-          hitSlop={hitSlopFor(TYPE_SCALE.headline.lineHeight, t)}
-          style={s.privacyLink}
-        >
-          <Text type="headline">{copy.privacyPolicyLabel}</Text>
-        </TouchableOpacity>
+        </View>
       </ScrollView>
 
       <View style={s.footer}>

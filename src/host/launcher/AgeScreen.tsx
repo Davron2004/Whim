@@ -11,8 +11,8 @@
  * features stay off because the flow stops here. `Back` and system back share `onClose`, which
  * stores nothing.
  *
- * Every string comes from the active legal language's table (`LEGAL_COPY`), with the same one-tap
- * language switch as the terms step (spec legal-text-localization).
+ * Every string comes from the active legal language's table (`LEGAL_COPY`), with the first-run
+ * sheet's Language row (spec legal-text-localization).
  */
 import React from 'react';
 import { ScrollView, View } from 'react-native';
@@ -21,7 +21,7 @@ import { Text } from '../ui/Text';
 import { useTokens } from '../ui/tokens';
 import { LEGAL_COPY } from './copy';
 import { fullScreenStyles } from './full-screen-styles';
-import LegalLanguageSwitch from './LegalLanguageSwitch';
+import LegalLanguageRow from './LegalLanguageRow';
 import type { LegalLanguage } from './legal-language';
 import type { AgeHold } from './age-check';
 import { useSystemBack } from './use-system-back';
@@ -46,9 +46,11 @@ export default function AgeScreen({ language, onLanguageChange, held, onClose }:
   return (
     <View style={s.root}>
       <ScrollView contentContainerStyle={s.content}>
-        <LegalLanguageSwitch language={language} onChange={onLanguageChange} />
         <Text type="title1">{under13 ? copy.ageUnder13Title : copy.ageBlockedTitle}</Text>
         <Text>{under13 ? copy.ageUnder13Body : copy.ageBlockedBody}</Text>
+        <View style={s.group}>
+          <LegalLanguageRow language={language} onChange={onLanguageChange} />
+        </View>
       </ScrollView>
       <View style={s.footer}>
         <Button label={copy.ageBack} variant="ink" onPress={onClose} />
