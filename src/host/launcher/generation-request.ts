@@ -8,7 +8,7 @@
  * into the Metro bundle graph (the same discipline `generation-client.ts` documents).
  */
 import type { Clarification, DeclaredField, GenerateRequest, RewriteRequest } from '@whim/contract';
-import { diffSchemas, emptyApplied, type AppliedSchema } from '../storage-engine/schema';
+import { diffSchemas, emptyApplied, type AppliedCollection, type AppliedSchema } from '../storage-engine/schema';
 import type { SchemaArtifact } from '../storage-engine/contract';
 import type { InstalledApp } from './app-index';
 import type { Change, StoreAccess } from './store-access';
@@ -91,6 +91,35 @@ export async function buildGenerateRequest(
       ...(declaredFields.length > 0 ? { declaredFields } : {}),
     },
   };
+}
+
+/**
+ * The collections and fields a change was written knowing of: everything its request told the server is
+ * stored or declared. Kept on the attempt (`PendingBuildRecord.knownSchema`), because the app goes on
+ * being used while the change is made: a field it gains meanwhile can have the id the change gave to one
+ * of its own, which matters when the change lands on a copy of the app's data (decision #95).
+ */
+export function knownSchemaOf(app: NonNullable<GenerateRequest['app']>): AppliedSchema {
+  const known = new Map<string, AppliedCollection>();
+  const collection = (id: string): AppliedCollection => {
+    const into = known.get(id) ?? { id, active: [], retired: [] };
+    known.set(id, into);
+    return into;
+  };
+  for (const { id, active, retired } of (app.appliedSchema as AppliedSchema | undefined)?.collections ?? []) known.set(id, { id, active: [...active], retired: [...retired] });
+  const schema = app.schema as Partial<SchemaArtifact>;
+  const declared = [
+    ...Object.values(schema.collections ?? {}).flatMap((c) => {
+      collection(c.id); // known even when every field of it is retired
+      return Object.values(c.fields).map((f) => ({ collection: c.id, id: f.id, type: f.type }));
+    }),
+    ...(app.declaredFields ?? []),
+  ];
+  for (const { collection: id, ...field } of declared) {
+    const { active, retired } = collection(id);
+    if (![...active, ...retired].some((held) => held.id === field.id)) retired.push(field);
+  }
+  return { collections: [...known.values()] };
 }
 
 /** What an empty store holds once a version declaring `schema` has opened it, by the engine's own diff. */

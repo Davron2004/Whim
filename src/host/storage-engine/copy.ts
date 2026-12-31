@@ -9,20 +9,23 @@
  * schema read just before the snapshot) before the copy resolves. Any failure deletes the file
  * the copy wrote and rejects with a `DataCopyError`.
  *
- * This module is the only place in `src/` that may contain the SQL keyword for that statement
- * (the storage suite scans for it). The engine's two-DDL-forms rule is about what the engine runs
- * against a live store; this runs no DDL and lives outside `Engine` for that reason.
+ * This module is the only place in `src/` that may contain the SQL keyword for that statement, or one
+ * that removes a table or a column (the storage suite scans for both). The engine's two-DDL-forms rule
+ * is about what the engine runs against a live store. What is removed here is removed from a store no
+ * code has ever opened, and from no other: only `NewStore` can do it, and only the statement above,
+ * which refuses a target that holds anything, makes a `NewStore`.
  *
  * Pure over an injected opener: `copy-device.ts` (op-sqlite) and `copy-node.ts` (node:sqlite).
  */
 
 import { BUSY_TIMEOUT_MS } from './busy-timeout';
-import { readAppliedSchema } from './engine';
+import { BURNED_ID_RE } from './contract';
+import { APPLIED_KEY, META_TABLE, readAppliedSchema } from './engine';
 import { SqlBindValue } from './marshal';
-import { AppliedSchema } from './schema';
+import { AppliedCollection, AppliedSchema } from './schema';
 import { SqlExecutor } from './sql-executor';
 import { messageOf } from '../logging/message-of';
-import { CopyReport, DataCopyError, DataCopyErrorKind, isSupersetSchema } from './copy-contract';
+import { CopyReport, CopyStorage, DataCopyError, DataCopyErrorKind, isSupersetSchema, splitByKnown } from './copy-contract';
 
 /** One connection to one store file. */
 export interface CopyConnection {
@@ -110,26 +113,79 @@ function removeQuietly(opener: CopyOpener, appId: string): void {
   }
 }
 
-/** Open the copy, check it, close it; returns its size in bytes. */
-function verify(opener: CopyOpener, to: string, sourceSchema: AppliedSchema): number {
-  const target = opener.open(to);
-  try {
-    const check = firstValue(target.sql, 'PRAGMA quick_check');
-    if (check !== 'ok') throw new DataCopyError('verify_failed', `data copy failed verification: quick_check returned ${String(check)}`);
-    if (!isSupersetSchema(readAppliedSchema(target.sql), sourceSchema)) {
-      throw new DataCopyError('verify_failed', 'data copy failed verification: the copy lacks part of the source schema');
+function checkFile(sql: SqlExecutor): void {
+  const check = firstValue(sql, 'PRAGMA quick_check');
+  if (check !== 'ok') throw new DataCopyError('verify_failed', `data copy failed verification: quick_check returned ${String(check)}`);
+}
+
+/** A burned id as an SQL name. */
+function named(id: string): string {
+  if (!BURNED_ID_RE.test(id)) throw new DataCopyError('verify_failed', `data copy failed verification: "${id}" is not a burned id`);
+  return `"${id}"`;
+}
+
+/** The columns a collection's table has: the engine's own record id, then its fields. None: no table. */
+function columnsOf(sql: SqlExecutor, collection: string): Set<string> {
+  return new Set(sql.execute(`PRAGMA table_info(${named(collection)})`).rows.map(row => String(row.name)));
+}
+
+/**
+ * The store one copy has just written. `write` is the only way to have one, and it takes a file that did
+ * not exist or was empty: no app has opened what it holds, and none can before the copy resolves, since
+ * no entry names it yet. That is what allows `finish` to take something out of it. A source, or a store
+ * an app has run on, can never be one.
+ */
+class NewStore {
+  private constructor(
+    private readonly opener: CopyOpener,
+    private readonly appId: string,
+  ) {}
+
+  static async write(opener: CopyOpener, source: CopyConnection, appId: string): Promise<NewStore> {
+    await source.runAsync('VACUUM INTO ?', [`${source.dir}/${storeFileName(appId)}`]);
+    return new NewStore(opener, appId);
+  }
+
+  /** Open the copy, check it holds everything `sourceSchema` names, leave in it only what `known` names
+   *  (when given), and close it; returns its size in bytes. */
+  async finish(sourceSchema: AppliedSchema, known: AppliedSchema | undefined): Promise<number> {
+    const target = this.opener.open(this.appId);
+    try {
+      checkFile(target.sql);
+      if (!isSupersetSchema(readAppliedSchema(target.sql), sourceSchema)) {
+        throw new DataCopyError('verify_failed', 'data copy failed verification: the copy lacks part of the source schema');
+      }
+      if (known) await this.keepOnly(target, known);
+      return Number(firstValue(target.sql, 'PRAGMA page_count')) * Number(firstValue(target.sql, 'PRAGMA page_size'));
+    } finally {
+      target.sql.close();
     }
-    return Number(firstValue(target.sql, 'PRAGMA page_count')) * Number(firstValue(target.sql, 'PRAGMA page_size'));
-  } finally {
-    target.sql.close();
+  }
+
+  /** No transaction holds the statements together: a copy cut short here is one whose file is deleted. */
+  private async keepOnly(target: CopyConnection, known: AppliedSchema): Promise<void> {
+    const { kept, gained } = splitByKnown(readAppliedSchema(target.sql), known);
+    if (gained.collections.length === 0 && gained.fields.length === 0) return;
+    target.sql.execute('PRAGMA synchronous = FULL');
+    for (const collection of gained.collections) await target.runAsync(`DROP TABLE ${named(collection)}`, []);
+    for (const { collection, id } of gained.fields) await target.runAsync(`ALTER TABLE ${named(collection)} DROP COLUMN ${named(id)}`, []);
+    await target.runAsync(`UPDATE "${META_TABLE}" SET v = ? WHERE k = ?`, [JSON.stringify(kept), APPLIED_KEY]);
+    checkFile(target.sql);
+    const agrees = ({ id, active, retired }: AppliedCollection): boolean => {
+      const columns = columnsOf(target.sql, id);
+      return columns.size === 1 + active.length + retired.length && [...active, ...retired].every(f => columns.has(f.id));
+    };
+    if (!kept.collections.every(agrees) || gained.collections.some(c => columnsOf(target.sql, c).size > 0)) {
+      throw new DataCopyError('verify_failed', 'data copy failed verification: the copy’s tables and its schema disagree');
+    }
   }
 }
 
 /**
- * Copy store `from` into a new store `to`. A target that already holds data is refused with `io`
+ * Copy store `from` into a new store `to`, without what `known` does not name when it is given. A target that already holds data is refused with `io`
  * and left as it is. Every other failure deletes whatever the copy wrote before rejecting.
  */
-export async function copyStore(opener: CopyOpener, args: { from: string; to: string }): Promise<CopyReport> {
+export async function copyStore(opener: CopyOpener, args: Parameters<CopyStorage>[0]): Promise<CopyReport> {
   const started = Date.now();
   assertStoreId(args.from);
   assertStoreId(args.to);
@@ -159,10 +215,10 @@ export async function copyStore(opener: CopyOpener, args: { from: string; to: st
     source.sql.execute('PRAGMA synchronous = FULL');
     source.sql.execute(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
 
-    const target = `${source.dir}/${storeFileName(args.to)}`;
     wroteTarget = true;
+    let written: NewStore;
     try {
-      await source.runAsync('VACUUM INTO ?', [target]);
+      written = await NewStore.write(opener, source, args.to);
     } catch (err) {
       if (messageOf(err).includes(TARGET_EXISTS)) {
         wroteTarget = false;
@@ -173,7 +229,7 @@ export async function copyStore(opener: CopyOpener, args: { from: string; to: st
 
     let bytes: number;
     try {
-      bytes = verify(opener, args.to, sourceSchema);
+      bytes = await written.finish(sourceSchema, args.known);
     } catch (err) {
       throw classify(err, 'verify');
     }

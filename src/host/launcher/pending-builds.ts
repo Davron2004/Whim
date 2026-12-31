@@ -21,6 +21,7 @@
  */
 
 import type { KVBackend } from '../version-store/fs/kv-fs';
+import type { AppliedSchema } from '../storage-engine/schema';
 import { log } from '../logging';
 import { CHANNELS } from '../logging/channels';
 
@@ -77,6 +78,10 @@ export interface PendingBuildRecord {
    *  copy's data starts as. The copy does not exist until the change lands on it, under this record's
    *  `id`, so the record is a tile of its own meanwhile, and `editingAppId` is absent. */
   copyOf?: { id: string; data: 'fresh' | 'copy' };
+  /** The collections and fields a change's request said its app's store has or its versions declare
+   *  (`generation-request.ts#knownSchemaOf`), written down before the request goes out. A copy the change
+   *  lands on gets the data of these and of nothing the app has gained since (`StoreAccess.landChange`). */
+  knownSchema?: AppliedSchema;
   /** True when no journal can be associated with this record's current attempt. */
   journalUnavailable?: true;
   /** Present only in state `interrupted`: the person stopped the attempt (Stop). Absent, an
@@ -285,6 +290,16 @@ export class PendingBuildStore {
       ...(availability === 'unavailable' ? { journalUnavailable: true } : { journalUnavailable: undefined }),
       updatedAt: Date.now(),
     };
+    this.kv.set(PENDING_KEY(id), JSON.stringify(updated));
+    this.current.set(id, { record: updated, durability: 'persisted' });
+  }
+
+  /** Write down what the change `id`'s request was built on (`PendingBuildRecord.knownSchema`). Throws when
+   *  it cannot be kept, so no change is asked for whose landing could not tell what the app gained since. */
+  setKnownSchema(id: string, knownSchema: AppliedSchema): void {
+    const rec = this.get(id);
+    if (!rec) throw new Error('no pending attempt to write the known schema on');
+    const updated: PendingBuildRecord = { ...rec, knownSchema, updatedAt: Date.now() };
     this.kv.set(PENDING_KEY(id), JSON.stringify(updated));
     this.current.set(id, { record: updated, durability: 'persisted' });
   }

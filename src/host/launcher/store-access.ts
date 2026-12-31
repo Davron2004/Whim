@@ -25,6 +25,7 @@
 import type { VersionStore, Snapshot, SnapshotContent, Declaration, Pin, FileChange } from '../version-store';
 import type { AppManifest, AppRecord } from '../bridge/contract';
 import type { SchemaArtifact } from '../storage-engine/contract';
+import type { AppliedSchema } from '../storage-engine/schema';
 import { AppIndex, InstalledApp } from './app-index';
 import { appNameFrom } from './app-name';
 import { parsePromptEnvelope } from './prompt-envelope';
@@ -98,6 +99,10 @@ export interface UpdateSpec {
   source?: string;
   /** The structured prompt tracked as this snapshot (honest product string; surfaces in #6). */
   prompt: string;
+  /** The collections and fields the change was written knowing of (`generation-request.ts#knownSchemaOf`).
+   *  A copy it lands on with the app's data gets those and nothing the app has gained since, whose ids
+   *  the change may have used too. Absent: the copy gets the whole store. */
+  knownSchema?: AppliedSchema;
 }
 
 /** What a change of an app is made from, and where it goes: the version it was asked on, and, when
@@ -431,6 +436,8 @@ export class StoreAccess {
    *   • asked for on a copy: a new app from that version, under `copyId`, which the attempt holds;
    *   • made from a version that is no longer the newest (another change landed first): a copy with
    *     the app's data, so neither change is dropped from the app it was made for.
+   * Either copy's data is the app's as it is now, less the collections and fields it has gained since the
+   * change was asked for (`UpdateSpec.knownSchema`).
    * A copy and its change become an app in one write (`addCopy`).
    */
   async landChange(change: Change, spec: UpdateSpec, copyId?: string): Promise<InstalledApp> {
@@ -864,30 +871,30 @@ export class StoreAccess {
       this.index.put(entry);
       return entry;
     };
-    if (data === 'copy' && seam) return this.copyData(seam, this.engineAppId(source), id, commit);
+    if (data === 'copy' && seam) return this.copyData(seam, { from: this.engineAppId(source), to: id, known: change?.knownSchema }, commit);
     await this.deleteStorage(id); // a stray file never leaks into a fresh copy
     return commit();
   }
 
   /**
    * The data step of a `'copy'` (copy-app-data D2, steps 2–6), inside the repo's `serial`
-   * section, for a `copyAppId` no entry uses: journal → stray guard → snapshot (verified by
+   * section, for a target id no entry uses: journal → stray guard → snapshot (verified by
    * `copyStorage`) → `commit` (the index entry) → clear the journal. A failure before the commit
    * deletes the copy's store and then clears the journal; when that delete fails the record stays,
    * and the next launch's sweep finishes it.
    */
   private async copyData(
     seam: { copy: CopyStorage; journal: DataCopyJournal },
-    sourceAppId: string,
-    copyAppId: string,
+    args: Parameters<CopyStorage>[0],
     commit: () => InstalledApp,
   ): Promise<InstalledApp> {
+    const { from: sourceAppId, to: copyAppId } = args;
     seam.journal.put({ copyAppId, sourceAppId, startedAt: this.now() });
     this.copying.add(copyAppId);
     let committed: InstalledApp;
     try {
       await this.deleteStorage(copyAppId); // a stray file never leaks into the copy
-      await seam.copy({ from: sourceAppId, to: copyAppId });
+      await seam.copy(args);
       committed = commit();
     } catch (e) {
       await this.discardCopy(seam.journal, copyAppId);

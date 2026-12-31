@@ -26,6 +26,9 @@ import { DataCopyJournal } from '../data-copy-journal';
 import { JOURNAL_KEY, LAST_RUN_KEY } from '../run-journal';
 import { promptEnvelope } from '../prompt-envelope';
 import type { KVBackend } from '../../version-store/fs/kv-fs';
+import { createStorageEngine, peekAppliedSchema } from '../../storage-engine';
+import type { SchemaArtifact, StorageEngine } from '../../storage-engine/contract';
+import { burnedIdFloor } from '../../storage-engine/schema';
 import { APP_BUNDLES } from '../../../runtime/generated/app-bundles';
 import { rebuild, sharerOf } from './change-rig';
 import { failNativeCopiesWith, hasDatabase, savedUserData, saveUserData } from './native-storage';
@@ -390,6 +393,44 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
       });
     });
   }
+
+  await h.test('older version: a field the app gains while a copy with its data is changed stays out of that copy, which starts from what the change was written for (#333)', async () => {
+    await scenario(async ({ tree, kv, sent }, streams) => {
+      const versions = await threeVersions(tree, WATER, 1);
+      const drinks = phoneOf(tree).index.get(WATER)!.record.schemaArtifact!;
+      const withNote = structuredClone(drinks);
+      withNote.collections.Drinks.fields.note = { id: 'f2', type: 'text', default: '' };
+      const inStore = (appId: string, schema: SchemaArtifact, body: (engine: StorageEngine) => void) => {
+        const engine = createStorageEngine({ appId, mode: 'persistent' });
+        engine.open(schema);
+        body(engine);
+        engine.close();
+      };
+      inStore(WATER, drinks, (engine) => engine.records.append('Drinks', { at: 1 }));
+
+      await longPress(tree, NAMES[WATER]);
+      await chooseRow(tree, COPY.actionChangeIt);
+      await describeWords(tree, WORDS);
+      await waitFor(() => asked(tree), 'the older-version page');
+      await press(row(tree, COPY.olderVersionCopy));
+      await waitFor(() => textOf(sheetModal(tree)).includes(COPY.copyQuestionTitle), 'the data question');
+      await press(row(tree, COPY.copyQuestionData));
+      await makeIt(tree, streams);
+      const [record] = new PendingBuildStore(kv).list();
+      const drinksColumn = { id: 'c1', active: [{ id: 'f1', type: 'date' }], retired: [] };
+      h.eq([bodyOf(sent, '/v1/generate')?.app?.appliedSchema, record.knownSchema], [{ collections: [drinksColumn] }, { collections: [drinksColumn] }], 'the attempt keeps what its request said the store holds');
+
+      // Meanwhile a change of the app itself, with a field of its own under the same next id, is opened and used.
+      inStore(WATER, withNote, (engine) => engine.records.append('Drinks', { at: 2, note: 'the app’s own' }));
+      await land(kv, streams[0], NAMES[WATER]);
+
+      const copy = phoneOf(tree).index.get(record.id)!;
+      h.eq([copy.dataCopied, (await idsOf(phoneOf(tree).access.history(copy))).slice(1)], [true, [versions[0]]], 'setup: the copy landed with the data');
+      h.eq([peekAppliedSchema({ appId: copy.id }), burnedIdFloor(peekAppliedSchema({ appId: WATER }))], [{ collections: [drinksColumn] }, { c1: 2 }], 'the copy’s store never had the app’s new field, and the app’s has it');
+      inStore(copy.id, withNote, (engine) => h.eq(engine.records.list('Drinks').map((drink) => [drink.at, drink.note]), [[1, ''], [2, '']], 'the copy has every record, and a field of its own under that id starts empty'));
+      inStore(WATER, withNote, (engine) => h.eq(engine.records.list('Drinks').map((drink) => drink.note), ['', 'the app’s own'], 'the app’s note is where it was'));
+    });
+  });
 
   await h.test('older version: Whim killed after the copy was written and before the change landed shows a stopped tile, and no copy; Try again makes the same change on the same copy, unasked', async () => {
     await scenario(async ({ tree, kv, sent }, streams) => {

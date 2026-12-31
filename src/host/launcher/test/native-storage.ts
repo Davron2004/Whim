@@ -152,8 +152,10 @@ export function open({ name, location }: { name: string; location?: string }) {
       return { rows: [], insertId: Number(result.lastInsertRowid), rowsAffected: Number(result.changes) };
     },
     getDbPath: () => `/storage/${name}`,
-    /** Only a data copy runs a statement off the JS thread. */
-    async execute(sql: string, params: unknown[]) {
+    /** Only a data copy runs statements off the JS thread: the one that writes the copy, and those that
+     *  leave out of it what its code does not know. */
+    async execute(sql: string, params: unknown[]): Promise<unknown> {
+      if (/^(ALTER|DROP|UPDATE)\b/.test(sql)) return this.executeSync(sql, params);
       copyInto(db, sql, String(params[0]));
       return { rows: [], insertId: 0, rowsAffected: 0 };
     },
