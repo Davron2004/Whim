@@ -48,6 +48,7 @@ import type {
 } from 'react-native';
 import Animated, { scrollTo, useAnimatedRef, useAnimatedStyle, useEvent, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnUI } from 'react-native-worklets';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import {
   KeyboardController,
@@ -252,6 +253,10 @@ export function useKeyboardOverlap(frame: React.RefObject<ViewInstance | null>, 
   const frameBottom = useSharedValue(0);
   // The keyboard as the library last reported it, the Done bar left out: its height, and how far up it is.
   const keyboard = useSharedValue({ height: 0, progress: 0 });
+  // Whether the frame has seen the keyboard move. From then on where the keyboard is, is what it saw:
+  // what JS heard may be behind (the keyboard can go down again, on the UI thread, before JS hears that it
+  // came up). So what JS heard is weighed on the UI thread, after every frame that has run.
+  const seen = useSharedValue(false);
   const { height: windowHeight } = useKeyboardWindow();
   const windowSize = useSharedValue(windowHeight);
   useEffect(() => {
@@ -263,12 +268,18 @@ export function useKeyboardOverlap(frame: React.RefObject<ViewInstance | null>, 
       const bottom = Math.min(measured, windowSize.value - clearBelow);
       frameBottom.value = bottom;
       const settled = settledKeyboardHeight();
-      if (place && active && settled > 0) overlap.value = keyboardOverlap(coveredBy({ height: settled, progress: 1 }, bar), bottom, windowSize.value);
+      if (!place || !active || settled === 0) return;
+      scheduleOnUI(() => {
+        'worklet';
+        if (seen.value && keyboard.value.height === 0) return;
+        overlap.value = keyboardOverlap(coveredBy({ height: settled, progress: 1 }, bar), bottom, windowSize.value);
+      });
     });
-  }, [active, bar, clearBelow, frame, frameBottom, overlap, windowSize]);
+  }, [active, bar, clearBelow, frame, frameBottom, keyboard, overlap, seen, windowSize]);
   const onLayout = useCallback(() => measure(true), [measure]);
   const follow = (event: NativeEvent) => {
     'worklet';
+    seen.value = true;
     keyboard.value = { height: event.height, progress: event.progress };
     height.value = coveredBy(event, bar);
     overlap.value = active ? keyboardOverlap(height.value, frameBottom.value, windowSize.value) : 0;
@@ -278,6 +289,7 @@ export function useKeyboardOverlap(frame: React.RefObject<ViewInstance | null>, 
   // frame. Its padded-for `height` waits for the end, so the reveal still sees where it set off from.
   const setOff = (event: NativeEvent) => {
     'worklet';
+    seen.value = true;
     if (event.duration === 0) overlap.value = active ? keyboardOverlap(coveredBy(event, bar), frameBottom.value, windowSize.value) : 0;
   };
   useGenericKeyboardHandler({ onStart: setOff, onMove: follow, onInteractive: follow, onEnd: follow }, [active, bar]);
@@ -286,25 +298,32 @@ export function useKeyboardOverlap(frame: React.RefObject<ViewInstance | null>, 
   // from one it does not, or the reverse) moves the padding by the bar at once.
   useEffect(() => {
     const settled = settledKeyboardHeight();
-    if (settled > 0 && keyboard.value.height === 0) keyboard.value = { height: settled, progress: 1 };
-    height.value = coveredBy(keyboard.value, bar);
-    if (active) overlap.value = keyboardOverlap(height.value, frameBottom.value, windowSize.value);
-  }, [active, bar, frameBottom, height, keyboard, overlap, windowSize]);
+    scheduleOnUI(() => {
+      'worklet';
+      if (settled > 0 && !seen.value) keyboard.value = { height: settled, progress: 1 };
+      height.value = coveredBy(keyboard.value, bar);
+      if (active) overlap.value = keyboardOverlap(height.value, frameBottom.value, windowSize.value);
+    });
+  }, [active, bar, frameBottom, height, keyboard, overlap, seen, windowSize]);
   // A frame that mounts after the show has ended on the UI thread, before JS hears `keyboardDidShow`,
   // saw none of its frames and found it not yet settled: it is padded for it as JS hears it settle.
   useEffect(() => {
     const missed = () => {
       const settled = settledKeyboardHeight();
-      if (height.value > 0 || settled === 0) return;
-      keyboard.value = { height: settled, progress: 1 };
-      height.value = coveredBy(keyboard.value, bar);
+      if (settled === 0 || height.value > 0) return;
+      scheduleOnUI(() => {
+        'worklet';
+        if (seen.value) return;
+        keyboard.value = { height: settled, progress: 1 };
+        height.value = coveredBy(keyboard.value, bar);
+      });
       measure(true);
     };
     settleListeners.add(missed);
     return () => {
       settleListeners.delete(missed);
     };
-  }, [bar, height, keyboard, measure]);
+  }, [bar, height, keyboard, measure, seen]);
   useEffect(() => {
     if (!active) {
       overlap.value = 0;

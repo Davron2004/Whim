@@ -30,7 +30,7 @@ import { button, freshApp, press, textOf, unmountScreen, hostType } from './reac
 import { testAppInfo } from './client-fixtures';
 import { Keyboard, Platform, StyleSheet, keyboardShows, refuseModalPresentations, setColorScheme, useSafeAreaInsets } from './native-host';
 import { dismissals, dragKeyboard, emitKeyboardEvent, endKeyboard, keyboardRequests, keyboardState, keyboardSubscriptions, keyboardWindow, moveKeyboard, resetKeyboard, startKeyboard, stepKeyboard } from './native-keyboard-controller';
-import { elapse, elapseSprings, emitNativeEvent, holdAnimations } from './native-reanimated';
+import { elapse, elapseSprings, emitNativeEvent, holdAnimations, holdWrites, onUi } from './native-reanimated';
 
 type Tree = TestRenderer.ReactTestRenderer;
 type Node = TestRenderer.ReactTestInstance;
@@ -948,6 +948,44 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
       h.eq(framePadding(tree), overlapOf(SCREEN_FRAME, keyboardWindow.height - half), 'the hide lowers it in its frames');
       await TestRenderer.act(async () => { endKeyboard(0); emitKeyboardEvent('keyboardDidHide', 0); });
       h.eq(framePadding(tree), 0, 'and ends it at no keyboard');
+    });
+  });
+
+  await h.test('a frame that mounts after a show has ended, and follows the whole hide on the UI thread before JS hears of the show, is not padded for the keyboard that has gone, by the late keyboardDidShow or a layout after it (#207)', async () => {
+    for (const device of [IOS, ANDROID_15]) {
+      for (const [name, wrap] of [['a screen', (page: React.ReactElement) => page], ['a sheet', (page: React.ReactElement) => sheeted(page)]] as const) {
+        const gate = mountsLater(wrap(name === 'a screen' ? advanced() : compose()));
+        await on(device, gate.element, async ({ tree }) => {
+          await TestRenderer.act(async () => { emitKeyboardEvent('keyboardWillShow', KEYBOARD_HEIGHT); startKeyboard(KEYBOARD_HEIGHT); endKeyboard(KEYBOARD_HEIGHT); });
+          await TestRenderer.act(async () => gate.open());
+          await TestRenderer.act(async () => { frames(tree)[0].props.onLayout(); });
+          const rest = framePadding(tree);
+          // The person puts the keyboard away: its frames run on the UI thread while JS is still behind.
+          await TestRenderer.act(async () => { startKeyboard(0); stepKeyboard(KEYBOARD_HEIGHT / 2); endKeyboard(0); });
+          await TestRenderer.act(async () => emitKeyboardEvent('keyboardDidShow', KEYBOARD_HEIGHT));
+          h.eq(framePadding(tree), rest, `${device.name}, ${name}: the late report of the show pads nothing`);
+          await TestRenderer.act(async () => { frames(tree)[0].props.onLayout(); });
+          h.eq(framePadding(tree), rest, `${device.name}, ${name}: nor does a layout while JS still believes it`);
+          await TestRenderer.act(async () => { emitKeyboardEvent('keyboardWillHide', 0); emitKeyboardEvent('keyboardDidHide', 0); });
+          h.eq(framePadding(tree), rest, `${device.name}, ${name}: and none is left once JS has caught up`);
+          await keyboard(device, true);
+          h.ok(Number(framePadding(tree)) > Number(rest), `${device.name}, ${name}: the next show is padded for as ever`);
+        }, name === 'a screen' ? { frame: SCREEN_FRAME, field: [300, 60] } : { frame: [0, 844], field: [300, 60] });
+      }
+    }
+  });
+
+  await h.test('a hide that runs on the UI thread between JS hearing of the show and its padding for it landing there still ends the frame at no keyboard (#207)', async () => {
+    const gate = mountsLater(advanced());
+    await on(IOS, gate.element, async ({ tree }) => {
+      await TestRenderer.act(async () => { emitKeyboardEvent('keyboardWillShow', KEYBOARD_HEIGHT); startKeyboard(KEYBOARD_HEIGHT); endKeyboard(KEYBOARD_HEIGHT); });
+      await TestRenderer.act(async () => gate.open());
+      await TestRenderer.act(async () => { frames(tree)[0].props.onLayout(); });
+      const land = holdWrites();
+      await TestRenderer.act(async () => emitKeyboardEvent('keyboardDidShow', KEYBOARD_HEIGHT));
+      await TestRenderer.act(async () => onUi(() => { startKeyboard(0); stepKeyboard(KEYBOARD_HEIGHT / 2); endKeyboard(0); }));
+      await TestRenderer.act(async () => land.release());
+      h.eq(framePadding(tree), 0, 'the padding JS asked for lands after the hide, and pads nothing');
     });
   });
 
