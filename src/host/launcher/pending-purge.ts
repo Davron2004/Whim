@@ -20,6 +20,7 @@ import type { RunJournalStore } from './run-journal';
 import { dropPendingBuild } from './build-lifecycle';
 import { log } from '../logging';
 import { CHANNELS } from '../logging/channels';
+import { messageOf } from '../logging/message-of';
 
 /** What a purge removes: an installed app, or a pending-build attempt (Discard). */
 export type PurgeKind = 'app' | 'attempt';
@@ -115,7 +116,7 @@ export class PendingPurgeStore {
     } catch (e) {
       log.warn(CHANNELS.app, 'stored discard marker is unreadable', {
         appId: id,
-        detail: e instanceof Error ? e.message : String(e),
+        detail: messageOf(e),
       });
       return undefined;
     }
@@ -130,7 +131,7 @@ export class PendingPurgeStore {
     } catch (e) {
       log.warn(CHANNELS.app, 'stored purge record is unreadable', {
         appId: id,
-        detail: e instanceof Error ? e.message : String(e),
+        detail: messageOf(e),
       });
       return {};
     }
@@ -188,12 +189,12 @@ function removeAttempt({ pending, journal }: PurgeDeps, id: string): void {
   try {
     dropPendingBuild(pending, id);
   } catch (e) {
-    errors.push(e instanceof Error ? e.message : String(e));
+    errors.push(messageOf(e));
   }
   try {
     journal.delete(id);
   } catch (e) {
-    errors.push(e instanceof Error ? e.message : String(e));
+    errors.push(messageOf(e));
   }
   const left = [
     ...(pending.has(id) ? ['record'] : []),
@@ -207,8 +208,17 @@ function removeAttempt({ pending, journal }: PurgeDeps, id: string): void {
   pending.forgetRetained(id);
 }
 
-/** At launch, before the first grid render: finish every purge a closed process left armed. One
- *  that fails keeps its marker for the next launch and does not stop the others. */
+/** The changes left behind by an app that is gone: a delete finished by an older build left its app's
+ *  failed change, with the person's words, where nothing shows it. An app whose record is unreadable is
+ *  not gone, one whose purge is armed takes its change along, and a change asked for on a copy is not
+ *  its app's: its own tile says what became of it. */
+function leftByGoneApps({ index, pending, purges }: PurgeDeps): PendingBuildRecord[] {
+  return pending.list().filter(({ editingAppId }) => editingAppId !== undefined && !index.has(editingAppId) && !purges.has('app', editingAppId));
+}
+
+/** At launch, before the first grid render: finish every purge a closed process left armed, then
+ *  remove what deletes finished by an older build left (`leftByGoneApps`). One that fails is left for
+ *  the next launch and does not stop the others. */
 export async function completeInterruptedPurges(deps: PurgeDeps): Promise<void> {
   for (const marker of deps.purges.list()) {
     try {
@@ -217,8 +227,15 @@ export async function completeInterruptedPurges(deps: PurgeDeps): Promise<void> 
       log.error(CHANNELS.app, 'interrupted purge did not complete', {
         kind: marker.kind,
         appId: marker.id,
-        detail: e instanceof Error ? e.message : String(e),
+        detail: messageOf(e),
       });
+    }
+  }
+  for (const { id } of leftByGoneApps(deps)) {
+    try {
+      removeAttempt(deps, id);
+    } catch (e) {
+      log.error(CHANNELS.app, 'the change of a deleted app could not be removed', { appId: id, detail: messageOf(e) });
     }
   }
 }
