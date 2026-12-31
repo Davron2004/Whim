@@ -495,6 +495,114 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
     }
   }
 
+  for (const id of [WATER, 'reading-list', 'sleep-log']) {
+    for (const copied of [false, true]) {
+      await h.test(`version record: the server’s checker takes the ${id} source unchanged as a change of ${copied ? 'a copy just made to start fresh' : 'an app never opened'}, and both versions open`, async () => {
+        const source = fs.readFileSync(path.join(process.cwd(), `fixtures/${id}.app.tsx`), 'utf8');
+        const schemaArtifact = runStaticChecks(source).manifest?.schema as SchemaArtifact;
+        const record = { appId: id, name: id, manifest: { capabilities: ['storage'] }, schemaArtifact };
+        for (const first of ['change', 'before'] as const) {
+          const state = newDeviceState();
+          try {
+            const { access } = accessOver(state);
+            const installed = await access.install({ id, name: id, prompt: 'v1', record, bundleSource: 'V1', source });
+            if (copied) await within(state, access, installed, async () => null); // the app itself was used
+            const app = copied ? await access.fork(installed) : installed;
+            const change = await changeFrom(access, app);
+            const request = await buildGenerateRequest(access, readApplied(state), change, 'bigger text');
+            h.eq([request.app?.appliedSchema, (request.app?.declaredFields ?? []).length > 0], [{ collections: [] }, true], 'setup: the store holds nothing, and the saved version declares fields');
+            h.eq(serverErrors(request, source), [], 'nothing in it is refused');
+            const wire = { ...pourOverDelivery(), manifest: record.manifest, schema: schemaArtifact as unknown as WireAppRecord['schema'] };
+            const landed = await deliverResult({ access, appId: 'unused', change, text: 'bigger text', wire });
+            const [after, before] = (await access.timeline(landed)).map((version) => version.id);
+            for (const version of first === 'change' ? [after, before] : [before, after]) {
+              await access.rollback(landed, version);
+              h.eq(await openRefusal(state, access, landed), null, `it opens (${first} first)`);
+            }
+          } finally {
+            disposeDeviceState(state);
+          }
+        }
+      });
+    }
+  }
+
+  await h.test('version record: a change of an app never opened needs a default on a new field, and on one its version gives a default, as opening the version before first shows', async () => {
+    type Field = { id: string; type: 'text' | 'int'; default?: string | number };
+    // v1 declares f1 alone, v2 adds f2 with a default; the change is made from v2, and neither was opened.
+    const attempt = async (extra: Record<string, Field>, first: 'change' | 'v1'): Promise<{ checked: string[]; opened: (string | null)[] }> => {
+      const state = newDeviceState();
+      try {
+        const { access } = accessOver(state);
+        const { manifest, schemaArtifact } = APP_RECORDS[WATER];
+        const app = await access.install({ id: WATER, name: WATER, prompt: 'v1', record: { appId: WATER, name: WATER, manifest, schemaArtifact }, bundleSource: 'V1' });
+        await deliverResult({ access, appId: 'unused', change: await changeFrom(access, app), text: 'amounts', wire: waterWithAmountDelivery() });
+        const change = await changeFrom(access, app);
+        const request = await buildGenerateRequest(access, readApplied(state), change, 'a label');
+        const drinks = schemaArtifact!.collections.Drinks;
+        const schema = { ...schemaArtifact!, collections: { Drinks: { ...drinks, fields: { ...drinks.fields, ...extra } } } };
+        await deliverResult({ access, appId: 'unused', change, text: 'a label', wire: waterWith(schema) });
+        const [v3, , v1] = (await access.timeline(app)).map((version) => version.id);
+        const opened: (string | null)[] = [];
+        for (const version of first === 'v1' ? [v1, v3] : [v3, v1]) {
+          await access.rollback(app, version);
+          opened.push(await openRefusal(state, access, app));
+        }
+        const literals = Object.fromEntries(Object.entries(extra).map(([name, f]) => [name, { id: f.id, type: f.type, ...(f.default === undefined ? {} : { default: JSON.stringify(f.default) }) }]));
+        return { checked: serverCheck(request, waterSource(literals)), opened };
+      } finally {
+        disposeDeviceState(state);
+      }
+    };
+    const amount: Field = { id: 'f2', type: 'int', default: 0 };
+    const label: Field = { id: 'f3', type: 'text', default: '' };
+    const refusal = 'launch refused: missing_default';
+    for (const first of ['change', 'v1'] as const) {
+      h.eq(await attempt({ amount, label }, first), { checked: [], opened: [null, null] }, `with those defaults, and none on v1’s own field, both open (${first} first)`);
+    }
+    h.eq(await attempt({ amount, label: { id: 'f3', type: 'text' } }, 'v1'), { checked: ['missing_default'], opened: [null, refusal] }, 'a new field without a default is refused, as the store would');
+    h.eq(await attempt({ amount: { id: 'f2', type: 'int' }, label }, 'v1'), { checked: ['missing_default'], opened: [null, refusal] }, 'so is v2’s field without the default v2 gave it');
+  });
+
+  await h.test('version record: on a fresh copy of an app whose store let a version drop a default, a change opened after version 1 is refused like that version, keeps the data, and the next change is asked for the default', async () => {
+    const state = newDeviceState();
+    try {
+      const { access, index } = accessOver(state);
+      const [v1] = await waterCounterChanged(state, access, index, [waterWithAmountDelivery()]);
+      await within(state, access, index.get(WATER)!, async () => null); // the app's store now holds f2
+      const bare = waterWith(drinksWithout({ f2: 'int' }));
+      const bareSource = waterSource({ field_f2: { id: 'f2', type: 'int' } });
+      const third = await changeFrom(access, index.get(WATER)!);
+      h.eq(serverCheck(await buildGenerateRequest(access, readApplied(state), third, 'tidy'), bareSource), [], 'setup: v3 may drop f2’s default, since the store holds f2');
+      await deliverResult({ access, appId: 'unused', change: third, text: 'tidy', wire: bare });
+
+      const copy = await access.fork(index.get(WATER)!);
+      const change = await changeFrom(access, copy);
+      h.eq(serverCheck(await buildGenerateRequest(access, readApplied(state), change, 'bigger text'), bareSource), [], 'the checker cannot see that v1 lacks f2');
+      await deliverResult({ access, appId: 'unused', change, text: 'bigger text', wire: bare });
+      const [v4, v3] = (await access.timeline(copy)).map((version) => version.id);
+      await access.rollback(copy, v1);
+      await within(state, access, copy, async (s) => {
+        await outcome(s, 'storage.records.append', { collection: 'Drinks', record: { at: 7 } });
+      });
+      for (const version of [v3, v4]) {
+        await access.rollback(copy, version);
+        h.eq(await openRefusal(state, access, copy), 'launch refused: missing_default', 'the change is refused exactly as the version it was made from is');
+      }
+      const next = await buildGenerateRequest(access, readApplied(state), await changeFrom(access, copy), 'fix it');
+      h.eq(serverCheck(next, bareSource), ['missing_default'], 'the next change is asked for the default');
+      const repaired = waterSource({ field_f2: { id: 'f2', type: 'int', default: '0' } });
+      h.eq(serverCheck(next, repaired), [], 'and with it is accepted');
+      await deliverResult({ access, appId: 'unused', change: await changeFrom(access, copy), text: 'fix it', wire: waterWithAmountDelivery() });
+      await within(state, access, copy, async (s) => {
+        const { records } = (await outcome(s, 'storage.records.list', { collection: 'Drinks' })) as { records: Record<string, unknown>[] };
+        h.eq(records.map((r) => [r.at, r.field_f2]), [[7, 0]], 'then the copy opens with what was saved in it');
+      });
+    } finally {
+      disposeDeviceState(state);
+    }
+  });
+
   await h.test('version record: a change on a copy that starts fresh keeps clear of the field its version had dropped, which only a default lets it name again, as on the copy’s own store', async () => {
     const state = newDeviceState();
     try {
@@ -583,6 +691,7 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
     h.eq(await openBoth({ body, mood: { id: 'f3', type: 'int' } }, 'skipped'), { checked: ['missing_default'], opened: refusal }, 'a field without a default would lock the change out once v2 has opened');
     for (const first of ['change', 'skipped'] as const) {
       h.eq(await openBoth({ body, mood }, first), { checked: [], opened: 'both open' }, `the same collection with defaults is accepted, and both open (${first} first)`);
+      h.eq(await openBoth({ body: { id: 'f2', type: 'text' }, mood }, first), { checked: [], opened: 'both open' }, `v2’s own field needs no default, as v2 gives it none (${first} first)`);
     }
   });
 
@@ -692,16 +801,21 @@ function burnedOf(request: GenerateRequest): AppliedSchema {
   return burnedSchema(request.app?.appliedSchema as unknown as AppliedSchema, request.app?.declaredFields)!;
 }
 
+/** What the server's check stage gives the checker of `request`, storage-wise. */
+function checkInputs(request: GenerateRequest): Parameters<typeof runStaticChecks>[1] {
+  return { appliedSchema: request.app?.appliedSchema as unknown as AppliedSchema, declaredFields: request.app?.declaredFields, baseSchema: request.app?.schema };
+}
+
 /** The schema diagnostics the server's checker reports for `source` as the change `request` asks for,
- *  given what the server's check stage gives it (the request's applied schema and declared fields). */
+ *  given what the server's check stage gives it (`checkInputs`). */
 function serverCheck(request: GenerateRequest, source: string): string[] {
-  const report = runStaticChecks(source, { appliedSchema: request.app?.appliedSchema as unknown as AppliedSchema, declaredFields: request.app?.declaredFields });
+  const report = runStaticChecks(source, checkInputs(request));
   return report.diagnostics.map((d) => d.kind).filter((kind) => SCHEMA_KINDS.has(kind));
 }
 
 /** Every error the server's checker reports for `source` as the change `request` asks for. */
 function serverErrors(request: GenerateRequest, source: string): string[] {
-  const report = runStaticChecks(source, { appliedSchema: request.app?.appliedSchema as unknown as AppliedSchema, declaredFields: request.app?.declaredFields });
+  const report = runStaticChecks(source, checkInputs(request));
   return report.diagnostics.filter((d) => d.severity === 'error').map((d) => `${d.kind}: ${d.message}`);
 }
 
@@ -725,6 +839,11 @@ function drinksWithout(extra: Record<string, 'text' | 'int'>): SchemaArtifact {
   const drinks = schema.collections.Drinks;
   const fields = Object.fromEntries(Object.entries(drinks.fields).map(([name, f]) => [name, { id: f.id, type: f.type }]));
   return { ...schema, collections: { Drinks: { ...drinks, fields } } };
+}
+
+/** Why `entry`'s active version is refused at launch; `null` when it opens. */
+async function openRefusal(state: DeviceState, access: StoreAccess, entry: InstalledApp): Promise<string | null> {
+  return within(state, access, entry, async () => null).catch((e: unknown) => (e as Error).message);
 }
 
 /** Counts the store's reads of one version (the whole version, or only its declaration) from here on. */

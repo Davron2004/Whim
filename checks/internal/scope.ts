@@ -21,6 +21,9 @@ export interface CheckContext {
   /** Fields a saved version declares that `appliedSchema` does not hold (an edit turn): burned ids
    *  with a fixed type and no column. Absent means none. */
   declaredFields?: readonly DeclaredField[];
+  /** The schema the version being changed declares, as the request carries it (an edit turn; not
+   *  validated). */
+  baseSchema?: unknown;
   /** The storage surface of the source this candidate REPLACES, when the caller has one (an
    *  edit turn). Absent for a first generation — continuity is then unconstrained. */
   previousSurface?: StorageSurface;
@@ -426,6 +429,7 @@ export function buildContext(
   appliedSchema: AppliedSchema | undefined,
   previousSurface?: StorageSurface,
   declaredFields?: readonly DeclaredField[],
+  baseSchema?: unknown,
 ): CheckContext {
-  return { source, sourceFile, appliedSchema, declaredFields, previousSurface, report };
+  return { source, sourceFile, appliedSchema, declaredFields, baseSchema, previousSurface, report };
 }
