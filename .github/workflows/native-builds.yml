@@ -1,0 +1,102 @@
+# Compiles both phone apps, which `invariants.yml` never does: a dependency bump or a native edit
+# that breaks Gradle or Xcode would otherwise surface only in a local build. Unsigned, no secrets,
+# nothing is kept or published.
+#
+# NOT a required check: it is path-filtered, and a required check that never starts would block the
+# pull request. A draft pull request runs nothing, as in the main workflow. The server suite pins
+# this shape (deploy-config.suite.ts).
+name: native-builds
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - package.json
+      - package-lock.json
+      - 'android/**'
+      - 'ios/**'
+      - 'src/native/**'
+      - 'patches/**'
+      - Gemfile
+      - Gemfile.lock
+      - release/whim-release.xcconfig
+      - .github/workflows/native-builds.yml
+  # Mondays. Catches what no pull request changes (a new runner image), and keeps the caches that
+  # pull requests read from main alive.
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-builds-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  android-build:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            package-lock.json
+            android/**/*.gradle
+            android/**/gradle-wrapper.properties
+      # No dependency lifecycle script runs, as in scripts/worktree.sh: neither build needs one.
+      - run: npm ci --ignore-scripts
+      - name: Build generated runtime modules
+        run: npm run build
+      - name: Install the NDK the project pins
+        run: |
+          ndk=$(sed -nE 's/^ *ndkVersion = "([^"]+)"$/\1/p' android/build.gradle)
+          test -n "$ndk"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" > /dev/null
+      # android/gradle.properties points Gradle at one developer machine's JDK; the command line wins.
+      - name: Build the offline APK
+        working-directory: android
+        run: ./gradlew :app:assembleOffline -Dorg.gradle.java.home="$JAVA_HOME"
+
+  ios-build:
+    if: ${{ !github.event.pull_request.draft }}
+    # The Xcode major the store builds are made with (arm64, free for a public repository).
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # Ruby 4 for Bundler 4; installs and caches the gems Gemfile.lock pins. Not an `actions/*`
+      # action, so pinned to a commit: its tags can move.
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
+        with:
+          ruby-version: '4.0'
+          bundler-cache: true
+      - run: npm ci --ignore-scripts
+      - name: Build generated runtime modules
+        run: npm run build
+      - name: Cache CocoaPods downloads
+        uses: actions/cache@v5
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: cocoapods-${{ runner.os }}-${{ hashFiles('ios/Podfile.lock') }}
+          restore-keys: cocoapods-${{ runner.os }}-
+      # --deployment: fail instead of rewriting a Podfile.lock that no longer matches.
+      - name: Install pods
+        run: bundle exec pod install --deployment --project-directory=ios
+      - name: Build the Release app for the simulator
+        working-directory: ios
+        run: xcodebuild -workspace Whim.xcworkspace -scheme Whim -configuration Release -sdk iphonesimulator -derivedDataPath build/sim ARCHS=arm64 CODE_SIGNING_ALLOWED=NO -quiet build

@@ -4092,6 +4092,89 @@ function toolingCiTriggerTests(): void {
   checkCaught('  red: a renamed required job fails', planted('  isolation-suite:\n', '  isolation:\n'), 'no isolation-suite job');
 }
 
+const NATIVE_BUILD_TRIGGERS = `  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - package.json
+      - package-lock.json
+      - 'android/**'
+      - 'ios/**'
+      - 'src/native/**'
+      - 'patches/**'
+      - Gemfile
+      - Gemfile.lock
+      - release/whim-release.xcconfig
+      - .github/workflows/native-builds.yml
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:`;
+
+/** The command lines that make each native job a build, each as a whole line so nothing appended to
+ *  one can swallow its exit code. */
+const NATIVE_BUILD_COMMANDS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['android-build', ['./gradlew :app:assembleOffline -Dorg.gradle.java.home="$JAVA_HOME"']],
+  ['ios-build', [
+    'bundle exec pod install --deployment --project-directory=ios',
+    'xcodebuild -workspace Whim.xcworkspace -scheme Whim -configuration Release -sdk iphonesimulator -derivedDataPath build/sim ARCHS=arm64 CODE_SIGNING_ALLOWED=NO -quiet build',
+  ]],
+]);
+
+/** The workflow that compiles both phone apps: it starts on a ready pull request that touches a
+ *  native build input, weekly and by hand, cancels only a superseded run of the same pull request,
+ *  can read the repository and nothing else, and is never a required check (it is path-filtered, so
+ *  a required one would stay unreported and block the merge). */
+function nativeBuildCiProblems(workflow: string): string[] {
+  const code = workflow.split('\n').filter((line) => !line.trim().startsWith('#')).join('\n');
+  const problems: string[] = [];
+  const topLevel = (key: string): string | undefined => new RegExp(`^${key}:\\n((?: .*\\n|\\n)*)`, 'm').exec(code)?.[1]?.trimEnd();
+  if (topLevel('on') !== NATIVE_BUILD_TRIGGERS) problems.push(`unexpected triggers: ${JSON.stringify(topLevel('on'))}`);
+  if (topLevel('permissions') !== '  contents: read' || /^ +permissions:/m.test(code)) problems.push('permissions are not exactly contents: read');
+  if (topLevel('concurrency') !== '  group: native-builds-${{ github.event.pull_request.number || github.run_id }}\n  cancel-in-progress: true') problems.push('concurrency does not cancel exactly the superseded runs of one pull request');
+  if (/\bsecrets\b/.test(code)) problems.push('reads a secret');
+  for (const [, action, ref] of code.matchAll(/\buses: ([^@\s]+)@(\S+)/g)) {
+    if (!action!.startsWith('actions/') && !/^[0-9a-f]{40}$/.test(ref!)) problems.push(`${action} is not pinned to a commit`);
+  }
+  if (/\bnpm ci\b(?! --ignore-scripts$)/m.test(code)) problems.push('npm ci runs dependency lifecycle scripts');
+  const jobs = (/^jobs:\n([\s\S]*)$/m.exec(code)?.[1] ?? '').split(/^(?= {2}[\w-]+:$)/m).filter((block) => /^ {2}[\w-]+:/.test(block));
+  const ids = jobs.map((block) => /^ {2}([\w-]+):/.exec(block)![1]!);
+  if (ids.join() !== [...NATIVE_BUILD_COMMANDS.keys()].join()) problems.push(`unexpected jobs: ${ids.join()}`);
+  jobs.forEach((block, index) => {
+    const id = ids[index]!;
+    const lines = block.split('\n');
+    if (!lines.includes('    if: ${{ !github.event.pull_request.draft }}')) problems.push(`${id}: not exactly the draft condition`);
+    if (lines.some((line) => /^ {4}name:/.test(line))) problems.push(`${id}: a job name could take a required check's name`);
+    if (!/^ {4}timeout-minutes: \d+$/m.test(block)) problems.push(`${id}: no timeout`);
+    if (block.includes('continue-on-error:')) problems.push(`${id}: continue-on-error hides a failure`);
+    if (/^ {6,8}(?:- )?if:/m.test(block)) problems.push(`${id}: a step is conditional`);
+    for (const command of NATIVE_BUILD_COMMANDS.get(id) ?? []) if (!lines.includes(`        run: ${command}`)) problems.push(`${id}: does not run ${command}`);
+  });
+  return problems;
+}
+
+function toolingNativeBuildCiTests(): void {
+  section('Tooling: CI compiles both phone apps, unsigned, outside the required checks');
+  const ci = readRepoFile('.github/workflows/native-builds.yml');
+  const planted = (from: string, to: string): string[] => nativeBuildCiProblems(plant(ci, from, to));
+  checkClean('the native workflow has its triggers, permissions, timeouts and both builds', nativeBuildCiProblems(ci));
+  checkCaught('  red: a dropped path lets a native change merge unbuilt', planted("      - 'src/native/**'\n", ''), 'unexpected triggers');
+  checkCaught('  red: a lost weekly run fails', planted("  schedule:\n    - cron: '17 4 * * 1'\n", ''), 'unexpected triggers');
+  checkCaught('  red: a write permission fails', planted('  contents: read\n', '  contents: write\n'), 'permissions are not exactly contents: read');
+  checkCaught('  red: a job that widens its own permissions fails', planted('    timeout-minutes: 45\n', '    timeout-minutes: 45\n    permissions: write-all\n'), 'permissions are not exactly contents: read');
+  checkCaught('  red: cancelling across pull requests fails', planted('github.event.pull_request.number || github.run_id', 'github.ref'), 'concurrency does not cancel');
+  checkCaught('  red: a secret fails', planted('    timeout-minutes: 60\n', '    timeout-minutes: 60\n    env:\n      KEY: ${{ secrets.SIGNING_KEY }}\n'), 'reads a secret');
+  checkCaught('  red: a third-party action on a tag fails', nativeBuildCiProblems(ci.replace(/ruby\/setup-ruby@[0-9a-f]{40}/, 'ruby/setup-ruby@v1')), 'ruby/setup-ruby is not pinned to a commit');
+  checkCaught('  red: an install that runs lifecycle scripts fails', planted('npm ci --ignore-scripts\n', 'npm ci\n'), 'npm ci runs dependency lifecycle scripts');
+  checkCaught('  red: a job that runs on drafts fails', planted('    if: ${{ !github.event.pull_request.draft }}\n', ''), 'android-build: not exactly the draft condition');
+  checkCaught('  red: a job renamed to a required check fails', planted('  ios-build:\n', '  ios-build:\n    name: quality-gate\n'), "ios-build: a job name could take a required check's name");
+  checkCaught('  red: an unbounded job fails', planted('    timeout-minutes: 60\n', ''), 'ios-build: no timeout');
+  checkCaught('  red: a swallowed Gradle failure fails', planted('"$JAVA_HOME"\n', '"$JAVA_HOME" || true\n'), 'android-build: does not run ./gradlew');
+  checkCaught('  red: a pod install that may rewrite the lockfile fails', planted('pod install --deployment', 'pod install'), 'ios-build: does not run bundle exec pod install');
+  checkCaught('  red: a Debug simulator build fails', planted('-configuration Release', '-configuration Debug'), 'ios-build: does not run xcodebuild');
+  checkCaught('  red: a failure-swallowing job fails', planted('  ios-build:\n', '  ios-build:\n    continue-on-error: true\n'), 'ios-build: continue-on-error hides a failure');
+  checkCaught('  red: a conditional build step fails', planted('        working-directory: ios\n', '        if: false\n        working-directory: ios\n'), 'ios-build: a step is conditional');
+  checkCaught('  red: a missing platform fails', nativeBuildCiProblems(ci.slice(0, ci.indexOf('  ios-build:\n'))), 'unexpected jobs: android-build');
+}
+
 function toolingPlaywrightTests(playwrightVersion: string, seccompFiles: readonly string[]): void {
   section('Tooling: Playwright version sites');
   const rels = ['.devcontainer/devcontainer.json', '.devcontainer/run-loop.sh', '.devcontainer/Dockerfile', '.github/workflows/invariants.yml'];
@@ -4990,6 +5073,7 @@ export async function runDeployConfigTests(): Promise<void> {
   toolingPlaywrightTests(playwrightVersion, composeContext.seccompFiles);
   toolingNpxPinTests();
   toolingCiTriggerTests();
+  toolingNativeBuildCiTests();
   imageClosureTests(files);
   imageResolveStepTests(files);
   composeTests(files, composeContext);
