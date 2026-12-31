@@ -25,7 +25,7 @@ import { haptics } from '../haptics';
 import { Icon } from './Icon';
 import { wrappingType } from './Text';
 import { useTokens, type ShellTokens } from './tokens';
-import { hitSlopFor, iconBesideText, makeStyles, MAX_FONT_SCALE } from './tokens-pure';
+import { drawnTextScale, hitSlopFor, iconBesideText, makeStyles, MAX_FONT_SCALE } from './tokens-pure';
 
 export type GroupedSurface = 'canvas' | 'sheet';
 
@@ -120,7 +120,7 @@ const styles = makeStyles((t) => ({
 /** How far a row's icon (or the dot's slot) sits below the title's top to centre on its first line: a
  *  title that wraps or has a subtitle is taller than that line, and the icon belongs beside the line. */
 function iconTopOffset(t: ShellTokens): number {
-  return Math.max(0, (TYPE_SCALE.body.lineHeight * Math.min(t.fontScale, MAX_FONT_SCALE) - iconBesideText(t, ROW.icon)) / 2);
+  return Math.max(0, (TYPE_SCALE.body.lineHeight * drawnTextScale(t.fontScale) - iconBesideText(t, ROW.icon)) / 2);
 }
 
 /** Where the separator over a row starts: under the title above it, past an icon at its size. */

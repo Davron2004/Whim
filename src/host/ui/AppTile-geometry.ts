@@ -6,6 +6,7 @@
  */
 
 import { LAYOUT, SHAPE, SPACE, TYPE_SCALE } from '../../design/tokens';
+import { drawnTextScale } from './tokens-pure';
 
 export type TileSize = 'inline' | 'menu' | 'grid' | 'hero';
 
@@ -57,7 +58,7 @@ export function listRowPadding(largeText: boolean): number {
  *  and a two-line `caption` label; three from 135%; a list of rows with the 40 tile from 200%.
  *  Heights grow with the label's text size; `labelLine` is one line of the label at this size. */
 export function gridLayout(width: number, fontScale: number): GridLayout {
-  const scale = Math.max(1, fontScale);
+  const scale = Math.max(1, drawnTextScale(fontScale));
   if (scale >= GRID.listFrom) {
     // Every row is as tall as one that says its state under its name, so the rhythm does not change
     // with which apps have a state line. Its padding keeps two rows' text apart.

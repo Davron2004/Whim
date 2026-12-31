@@ -143,6 +143,13 @@ export const TABULAR = { fontVariant: ['tabular-nums' as const] };
 /** §2.7: text scales to 200%. */
 export const MAX_FONT_SCALE = 2;
 
+/** How much larger than the design text is drawn at the phone's text size: iOS goes on to 357%, text
+ *  stops at `MAX_FONT_SCALE`. Whatever is sized to hold or sit beside text multiplies by this, never by
+ *  the phone's own scale. */
+export function drawnTextScale(fontScale: number): number {
+  return Math.min(fontScale, MAX_FONT_SCALE);
+}
+
 /** §6: how far an icon beside text grows with it; past this a row keeps its width for the words. */
 const MAX_ICON_SCALE = 1.5;
 

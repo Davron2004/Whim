@@ -22,7 +22,7 @@ import { KeyboardTextInput } from '../launcher/KeyboardShell';
 import { Icon } from './Icon';
 import { wrappingType } from './Text';
 import { useTokens, type ShellTokens } from './tokens';
-import { hitSlopFor, iconBesideText, makeStyles, MAX_FONT_SCALE, typeStyle } from './tokens-pure';
+import { drawnTextScale, hitSlopFor, iconBesideText, makeStyles, MAX_FONT_SCALE, typeStyle } from './tokens-pure';
 
 /** What both fields take from `TextInput`; look and behaviour come from the props below. */
 type InputProps = Pick<
@@ -81,7 +81,7 @@ export function fieldBorder(t: ShellTokens, focused: boolean, error: boolean): {
 /** A text area's outer height for `lines` lines of `body` at the phone's text size: the lines, its
  *  padding and its border. */
 export function areaHeight(lines: number, fontScale: number): number {
-  const lineHeight = TYPE_SCALE.body.lineHeight * Math.min(fontScale, MAX_FONT_SCALE);
+  const lineHeight = TYPE_SCALE.body.lineHeight * drawnTextScale(fontScale);
   return lines * lineHeight + 2 * (FIELD.area.vertical + FIELD.border);
 }
 
