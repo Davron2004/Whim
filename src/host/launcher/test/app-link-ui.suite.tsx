@@ -16,12 +16,15 @@ import FailurePage from '../FailurePage';
 import { appLinkFor } from '../app-link';
 import { AppIndex, type InstalledApp } from '../app-index';
 import { PendingBuildStore } from '../pending-builds';
+import { PendingPurgeStore } from '../pending-purge';
 import { createMmkvBackend } from '../../version-store/fs/mmkv-backend';
 import { SEED_VERSION } from '../seed';
 import { resetNativeStorage } from './native-storage';
 import { Linking, linkListenerCount, openLink } from './native-host';
 import { button, press, renderScreen, unmountScreen } from './react-screen';
 import { testAppInfo } from './client-fixtures';
+import { settle, waitFor } from './rendered-launcher';
+import { tiles } from './home-rig';
 
 const app: InstalledApp = { id: 'timer', name: 'Timer', createdAt: 1, lineageId: 'main', record: { appId: 'timer', name: 'Timer', manifest: { capabilities: [] } } };
 export async function runAppLinkUiTests(h: Harness): Promise<void> {
@@ -71,6 +74,60 @@ export async function runAppLinkUiTests(h: Harness): Promise<void> {
       h.eq(opened, [app.id], 'same-app link does not reload the stored bundle');
     } finally { await unmountScreen(tree); StoreAccess.prototype.activeLaunch = originalActiveLaunch; }
   });
+  // app-data-copy "On every launch, before any app's store is opened": a store the launch is about to
+  // delete must not be opened first, by a tap or by a link.
+  for (const { step, method } of [
+    { step: 'the sweep of unfinished data copies', method: 'sweepDataCopies' },
+    { step: 'the completion of an interrupted delete', method: 'remove' },
+  ] as const) {
+    await h.test(`Launch order: no tile shows and no app link opens until ${step} has settled`, async () => {
+      resetNativeStorage();
+      const kv = createMmkvBackend('whim.launcher');
+      const index = new AppIndex(kv);
+      index.markSeeded(SEED_VERSION);
+      index.put(app);
+      const going: InstalledApp = { ...app, id: 'going', name: 'Going', createdAt: 2 };
+      index.put(going);
+      new PendingPurgeStore(kv).armApp(going);
+
+      const { activeLaunch } = StoreAccess.prototype;
+      const original = StoreAccess.prototype[method] as (...args: unknown[]) => Promise<void>;
+      const events: string[] = [];
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      StoreAccess.prototype.activeLaunch = async (target) => {
+        events.push(`opened ${target.id}`);
+        return { app: target, source: 'window.__WHIM_APP_MODULE__ = {};', versionId: 'g1' };
+      };
+      StoreAccess.prototype[method] = async function (this: StoreAccess, ...args: unknown[]) {
+        events.push('started');
+        await held;
+        await original.apply(this, args);
+        events.push('settled');
+      };
+      Linking.initialURL = appLinkFor(app.id);
+      let tree: TestRenderer.ReactTestRenderer | undefined;
+      try {
+        tree = await renderScreen(<LauncherRoot deviceLocale={() => 'en-US'} />);
+        await waitFor(() => events.length > 0, `${step} to start`);
+        await TestRenderer.act(async () => openLink(appLinkFor(app.id)));
+        await settle();
+        h.eq(events, ['started'], 'while it runs neither the link Whim was opened with nor one that arrives opens the app');
+        h.eq([tiles(tree).length, tree.root.findAllByType(HomeScreen).length, tree.root.findAllByType(MiniAppView).length], [0, 0, 0], 'and there is no tile to tap');
+        release();
+        await waitFor(() => tree!.root.findAllByType(MiniAppView).length === 1, 'the held link to open its app');
+        h.eq(events, ['started', 'settled', `opened ${app.id}`], 'the link is followed, once, after it has settled');
+        h.eq(index.list().map((a) => a.id), [app.id], 'with the interrupted delete finished');
+      } finally {
+        release();
+        if (tree) await unmountScreen(tree);
+        Linking.initialURL = null;
+        StoreAccess.prototype.activeLaunch = activeLaunch;
+        StoreAccess.prototype[method] = original;
+      }
+    });
+  }
+
   await h.test('App link: leaving clarify aborts its request and its late response cannot navigate', async () => {
     resetNativeStorage();
     const kv = createMmkvBackend('whim.launcher');
