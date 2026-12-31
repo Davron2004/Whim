@@ -26,6 +26,11 @@ import { messageOf } from '../logging/message-of';
  */
 export type AppliedSchemaReader = (appId: string) => AppliedSchema;
 
+/** The most entries `declaredFields` may have (the contract's `MAX_DECLARED_FIELDS`, whose value cannot be
+ *  imported here): the server refuses a request with more, so an app over it could never be changed
+ *  again. What stays behind is the oldest, whose ids are the least likely to be allocated again. */
+export const DECLARED_FIELDS_MAX = 512;
+
 /**
  * `GenerateRequest.app` for the edit flow (design D5/D13). `undefined` for the new-app flow
  * (`editing` absent), which sends no `app` at all — unchanged from before this change.
@@ -64,7 +69,11 @@ export async function buildGenerateRequest(
     return [];
   });
   const appliedSchema = readApplied(access.engineAppId(app));
-  const declaredFields = fieldsNotHeld(appliedSchema, declared);
+  const notHeld = fieldsNotHeld(appliedSchema, declared);
+  const declaredFields = notHeld.slice(0, DECLARED_FIELDS_MAX);
+  if (declaredFields.length < notHeld.length) {
+    log.warn(CHANNELS.gen, 'more declared fields than a request may carry, so the oldest stay behind', { found: notHeld.length, sent: declaredFields.length });
+  }
   return {
     prompt,
     ...answers,
@@ -72,7 +81,7 @@ export async function buildGenerateRequest(
       ...(source != null ? { source } : {}),
       manifest: app.record.manifest as unknown as Record<string, unknown>,
       schema: (app.record.schemaArtifact ?? {}) as unknown as Record<string, unknown>,
-      appliedSchema: appliedSchema as unknown as Record<string, unknown>,
+      appliedSchema,
       ...(declaredFields.length > 0 ? { declaredFields } : {}),
     },
   };
@@ -82,14 +91,15 @@ export async function buildGenerateRequest(
  * Every field a saved version declares that `applied` does not hold — a version delivered and never
  * opened, or one a rollback left behind — once per collection and id, the first declaration's type
  * kept (a burned id's type never changes, so later ones agree). Collections the store does not hold
- * yet are included: their ids are burned the same way.
+ * yet are included: their ids are burned the same way. Newest first: `declared` is each app's versions
+ * from the newest back, and within one a higher id is a newer field, since ids only ever count up.
  */
 function fieldsNotHeld(applied: AppliedSchema, declared: readonly SchemaArtifact[]): DeclaredField[] {
   const held = new Set(applied.collections.flatMap((c) => [...c.active, ...c.retired].map((f) => `${c.id}/${f.id}`)));
   const fields: DeclaredField[] = [];
   for (const schema of declared) {
     for (const collection of Object.values(schema.collections)) {
-      for (const field of Object.values(collection.fields)) {
+      for (const field of Object.values(collection.fields).sort((a, b) => ordinal(b.id) - ordinal(a.id))) {
         const key = `${collection.id}/${field.id}`;
         if (held.has(key)) continue;
         held.add(key);
@@ -98,6 +108,11 @@ function fieldsNotHeld(applied: AppliedSchema, declared: readonly SchemaArtifact
     }
   }
   return fields;
+}
+
+/** The number in a burned id: `f12` is 12. */
+function ordinal(burnedId: string): number {
+  return Number(burnedId.slice(1));
 }
 
 /** The rewrite turn's view of the app a re-prompt is changing: `RewriteRequest.app`, named so

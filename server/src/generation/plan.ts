@@ -158,12 +158,8 @@ export function validatePlan(plan: Plan, request: GenerateRequest): PlanValidati
     };
   }
 
-  const appliedSchema = request.app?.appliedSchema;
-  if (
-    appliedSchema &&
-    Object.keys(appliedSchema).length > 0 &&
-    !plan.capabilities.includes(STORAGE_CAPABILITY)
-  ) {
+  const stored = request.app?.appliedSchema?.collections ?? [];
+  if (stored.length > 0 && !plan.capabilities.includes(STORAGE_CAPABILITY)) {
     return {
       ok: false,
       reason: 'This app already has stored data, but the plan drops the `storage` capability.',

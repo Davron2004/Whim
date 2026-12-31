@@ -23,7 +23,7 @@ import { STORAGE_FIXTURE_NAME, STORAGE_FIXTURE_SCHEMAS, STORAGE_FIXTURE_TOTALS, 
 import { createEngine, readAppliedSchema } from '../../src/host/storage-engine/engine';
 import { createNodeSqlExecutor } from '../../src/host/storage-engine/bindings/node-sqlite';
 import { FIELD_TYPES, type JsonValue, type ListQuery, type SchemaArtifact, type StorageEngine } from '../../src/host/storage-engine/contract';
-import type { WireAppRecord } from '@whim/contract';
+import { GenerateRequest, type WireAppRecord } from '@whim/contract';
 
 const DEVICE_HEADER = { 'x-whim-device': '33333333-3333-4333-8333-333333333333', ...PROTOCOL_HEADERS };
 const VERSIONS: readonly StorageFixtureVersion[] = ['v1', 'v2'];
@@ -173,8 +173,11 @@ async function testCheckStage(records: Map<StorageFixtureVersion, WireAppRecord>
   const executor = createNodeSqlExecutor(':memory:');
   const engine = createEngine(executor);
   engine.open(v1.schema as unknown as SchemaArtifact);
-  const appliedSchema = readAppliedSchema(executor) as unknown as Record<string, unknown>;
+  const appliedSchema = readAppliedSchema(executor);
   engine.close();
+  // Read back from a real store with a field of every type: the wire's shape may refuse no real app's edit (#213).
+  const onTheWire = GenerateRequest.safeParse({ prompt: 'p', app: { manifest: {}, schema: {}, appliedSchema } });
+  eq('the contract takes a real store\'s applied schema, and changes nothing in it', onTheWire.data?.app?.appliedSchema, appliedSchema);
   eq('v2: the check stage reports nothing against v1\'s applied schema', kinds(await stage.check(v2.source, { appliedSchema })), []);
 
   const v1Types = new Set(Object.values(STORAGE_FIXTURE_SCHEMAS.v1.collections).flatMap((c) => Object.values(c.fields).map((f) => f.type)));

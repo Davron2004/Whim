@@ -245,12 +245,14 @@ export type ClarifyResponse = z.infer<typeof ClarifyResponse>;
  *  regenerates under `manifest`/`appliedSchema` rather than treat compiled bundle output as
  *  source. `manifest` and `schema` stay required within `app`.
  *
- *  `app.appliedSchema` is an OPTIONAL record carrying the storage group's **accumulated**
+ *  `app.appliedSchema` is OPTIONAL, carrying the storage group's **accumulated**
  *  applied-schema union — the database's `_meta` monotone union (#38), not the app's own
  *  `schema` artifact above. It is the diff baseline the harness's schema checks run against and
  *  the source of the burned-ID allocation floor. When absent, the baseline is the empty applied
  *  schema. `schema` and `appliedSchema` are deliberately separate optional-vs-required fields
- *  that can legitimately differ.
+ *  that can legitimately differ. Its shape is the storage engine's own `AppliedSchema`: anything
+ *  else refuses the request as `invalid_request` before admission, because the schema checks and
+ *  the floor read it without looking again.
  *
  *  `app.declaredFields` is OPTIONAL: the fields a saved version of the app (or of an app sharing
  *  its store) declares that `appliedSchema` does not hold — a version delivered and never opened,
@@ -264,18 +266,22 @@ export type ClarifyResponse = z.infer<typeof ClarifyResponse>;
  *  its closed field-type set, imported from the engine's dependency-free contract module), and
  *  the list is capped at `MAX_DECLARED_FIELDS`; anything else refuses the request as
  *  `invalid_request` before admission. */
-const DeclaredField = z.object({
-  collection: z.string().regex(BURNED_ID_RE),
-  id: z.string().regex(BURNED_ID_RE),
-  type: z.enum(FIELD_TYPES),
-});
+const BurnedId = z.string().regex(BURNED_ID_RE);
+const DeclaredField = z.object({ collection: BurnedId, id: BurnedId, type: z.enum(FIELD_TYPES) });
 export type DeclaredField = z.infer<typeof DeclaredField>;
+
+/** One column of the store: active, or retired (its id burned and its type remembered). */
+const AppliedColumn = z.object({ id: BurnedId, type: z.enum(FIELD_TYPES) });
+const AppliedSchemaShape = z.object({
+  collections: z.array(z.object({ id: BurnedId, active: z.array(AppliedColumn), retired: z.array(AppliedColumn) })),
+});
 
 /** `GenerateRequest.app.declaredFields`' length cap. The list holds only fields of saved versions
  *  the store never created — versions delivered and not opened, or left behind by a rollback —
  *  deduplicated per collection and id; a generated app declares tens of fields in its whole life,
  *  so 512 is several times any real history while bounding the work (and the prompt text) one
- *  request can ask of the checker. */
+ *  request can ask of the checker. The device keeps the newest ones when it has more
+ *  (`src/host/launcher/generation-request.ts`). */
 export const MAX_DECLARED_FIELDS = 512;
 
 export const GenerateRequest = z.object({
@@ -286,7 +292,7 @@ export const GenerateRequest = z.object({
       source: z.string().optional(),
       manifest: ManifestShape,
       schema: SchemaShape,
-      appliedSchema: SchemaShape.optional(),
+      appliedSchema: AppliedSchemaShape.optional(),
       declaredFields: z.array(DeclaredField).max(MAX_DECLARED_FIELDS).optional(),
     })
     .optional(),

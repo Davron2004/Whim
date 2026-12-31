@@ -10,6 +10,7 @@ import { check, eq, section } from './harness';
 import { createCheckStage, preflightSource } from '../src/generation/stages/check';
 import { createBuildStage } from '../src/generation/stages/build';
 import { assembleRecord } from '../src/generation/record';
+import type { AppliedSchema } from '../../src/host/storage-engine/schema';
 
 const repoRoot = path.resolve(process.cwd());
 
@@ -70,7 +71,7 @@ async function testCheckStageSeverityMapping(): Promise<void> {
 
   // The allocation floor is threaded through: an applied schema whose collection's floor the
   // candidate violates surfaces id_below_floor through this same stage, unmodified.
-  const appliedSchema = { collections: [{ id: 'c1', active: [{ id: 'f1', type: 'text' }, { id: 'f5', type: 'text' }], retired: [] }] };
+  const appliedSchema: AppliedSchema = { collections: [{ id: 'c1', active: [{ id: 'f1', type: 'text' }, { id: 'f5', type: 'text' }], retired: [] }] };
   const belowFloorSource = `
 import { defineApp, Screen, Text, type SchemaArtifact } from 'vc-sdk';
 const SCHEMA: SchemaArtifact = {
