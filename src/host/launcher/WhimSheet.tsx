@@ -88,6 +88,8 @@ export interface WhimSheetProps {
 
 /** The send button's disc. */
 const SEND = 32;
+/** Above and below the words in the send area. */
+const INPUT_PADDING = SPACE[1];
 
 const styles = makeStyles((t) => ({
   // A grouped section keeps `gapBetweenGroups` under itself; the head and the send area match it. The
@@ -111,9 +113,10 @@ const styles = makeStyles((t) => ({
     flex: 1,
     padding: 0,
     margin: 0,
-    maxHeight: areaHeight(FIELD.area.maxLines, t.fontScale),
+    maxHeight: areaHeight(FIELD.area.maxLines, t),
   },
-  send: { width: SEND, height: SEND, borderRadius: SEND / 2, alignItems: 'center' as const, justifyContent: 'center' as const },
+  // Centred on the field's one line, and on its last as it grows.
+  send: { marginBottom: Math.max(0, (t.lines.body + 2 * INPUT_PADDING - SEND) / 2), width: SEND, height: SEND, borderRadius: SEND / 2, alignItems: 'center' as const, justifyContent: 'center' as const },
 }));
 
 /** "What should change?" with the arrow that sends it inside its trailing edge. */
@@ -149,7 +152,7 @@ function SendArea({ text, onChangeText, onSend }: Readonly<Pick<WhimSheetProps, 
         placeholderTextColor={t.colors['text-2']}
         maxFontSizeMultiplier={MAX_FONT_SCALE}
         accessibilityLabel={COPY.whimSheetAsk}
-        style={[s.input, { minHeight: SEND, paddingVertical: SPACE[1] }]}
+        style={[s.input, { minHeight: SEND, paddingVertical: INPUT_PADDING }]}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
       />

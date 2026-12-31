@@ -753,7 +753,7 @@ Every launcher screen and sheet page with a text input SHALL keep the focused fi
 #### Scenario: A field whose row does not fit
 
 - **WHEN** a focused field and what belongs to it (the report note's include row, a plan row's Save and Cancel) are together taller than the room above the keyboard
-- **THEN** the field itself is kept whole in view, its top included, and the rest is a scroll away
+- **THEN** the field itself is kept whole in view, its top included; what is under it (Save and Cancel) shows whole too when the two fit without what is above the field, and the rest is a scroll away
 
 ### Requirement: A copy reads Copy and an app that shares data reads Shares data
 A launcher entry made from another entry, by Make a copy or by a change asked for on a copy, SHALL show "Copy" as its tile label. An entry that shares its saved data with another installed app SHALL show "Shares data" instead (`linked-apps`), so "Copy" always means an app with data of its own.

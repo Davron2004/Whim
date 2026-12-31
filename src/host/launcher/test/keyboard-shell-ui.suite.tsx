@@ -833,6 +833,8 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
     h.eq(revealOffset({ offset: 10, viewport: 400 }, alone(5, 50), 16), 0, 'never to an offset above the content’s top');
     h.eq(revealOffset(at, inTallBlock, 16), 316, 'a block taller than the viewport gives way to its field, which is scrolled just clear of the end');
     h.eq(revealOffset({ offset: 600, viewport: 400 }, inTallBlock, 16), 484, 'or of the start, never to the block’s bottom with the field’s top cut off');
+    const planRow = { block: { top: 470, bottom: 880 }, field: { top: 540, bottom: 800 }, caretLast: true };
+    h.eq(revealOffset({ offset: 380, viewport: 440 }, planRow, 16), 456, 'a block that fits but for what is above its field gives that up: the row under the field, its Save, shows whole and the margin clear');
     h.eq(revealOffset({ offset: 0, viewport: 400 }, alone(500, 1000), 16), 484, 'a field taller than the viewport comes in from below as far as its top');
     h.eq(revealOffset({ offset: 550, viewport: 400 }, alone(500, 1000), 16), null, 'and is left alone where it fills the viewport: the person scrolled or tapped there');
     h.eq(revealOffset({ offset: 550, viewport: 400 }, alone(500, 1000, true), 16), 616, 'while they write at its end, its last line is kept clear of the viewport’s end');

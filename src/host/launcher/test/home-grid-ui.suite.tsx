@@ -21,7 +21,7 @@ import { gridLayout, TILE_SIDE } from '../../ui/AppTile-geometry';
 import { TilePlate } from '../../ui/AppTile';
 import { MENU } from '../../ui/ContextMenu';
 import { Ember, RESTING_ACTIVITY } from '../../ui/Ember';
-import { resolveTokens } from '../../ui/tokens-pure';
+import { resolveTokens, textAt } from '../../ui/tokens-pure';
 import { HomeSkeleton } from '../HomeSkeleton';
 import { COLORS, LAYOUT, ON_PLATE, SHAPE, TILE_RIM, TINTS, TYPE_SCALE } from '../../../design/tokens';
 import { ICON_PATHS } from '../../../design/icons/paths';
@@ -1021,7 +1021,7 @@ export async function runHomeGridUiTests(h: Harness): Promise<void> {
         h.eq(bar.props.accessibilityState, { busy: true }, 'one busy element for a screen reader');
         const skeletonCells = bar.children.map((c) => c as TestRenderer.ReactTestInstance);
         h.eq(skeletonCells.length, 5, `one cell per known app at ${scale * 100}%`);
-        const layout = gridLayout(390, scale);
+        const layout = gridLayout(390, textAt(scale));
         const widths = skeletonCells.map((c) => flat(c).width);
         const heights = skeletonCells.map((c) => flat(c).minHeight);
         const realCell = frameOf(tile(real, 'App 1'));
@@ -1039,7 +1039,7 @@ export async function runHomeGridUiTests(h: Harness): Promise<void> {
     for (const scale of [1, 1.35, 2]) {
       await resetPhone();
       windowMetrics.fontScale = scale;
-      const layout = gridLayout(390, scale);
+      const layout = gridLayout(390, textAt(scale));
       const skeleton = await renderScreen(<HomeSkeleton count={2} />);
       await settle();
       const real = await renderHome({ apps: [app('App 1', 1), app('App 2', 2)] });

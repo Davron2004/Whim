@@ -220,7 +220,10 @@ Sizes in pt/dp; tracking in em.
   hero, quoted exactly, italic, `title3`, `text`. Inline mentions: body italic in quotes. Never
   paraphrased, never coloured.
 - Text scales to 200%, and so does the room a layout makes for it, though iOS's own setting goes on past it. Containers take `minHeight`, never `height`; single-line labels may truncate,
-  prose never does. Accessibility layouts in §6.
+  prose never does. Accessibility layouts in §6. That room is counted in lines as the phone draws them
+  (`ShellTokens.lines`), never a line height times the text scale: Android 14 and later enlarges a large
+  size less than a small one. A mark beside words that may wrap is centred on their first line
+  (`besideFirstLine`).
 - No text animates in; streamed text appears as it arrives.
 
 **Whim Syntax, simplified.** Whim's prose is marked by the role a span plays, not grammar. Four

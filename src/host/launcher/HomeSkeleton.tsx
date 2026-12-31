@@ -36,8 +36,8 @@ const noop = () => undefined;
 export function HomeSkeleton({ count }: Readonly<HomeSkeletonProps>) {
   const t = useTokens();
   const s = styles(t);
-  const { width, fontScale } = useWindowDimensions();
-  const layout = gridLayout(width, fontScale);
+  const { width } = useWindowDimensions();
+  const layout = gridLayout(width, t);
   const cells = Array.from({ length: Math.max(0, count) }, (_, i) => i);
   const side = layout.tile;
   const plate = <SkeletonBlock width={side} height={side} radius={SHAPE.tileCorner * side} />;

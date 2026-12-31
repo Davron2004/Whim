@@ -18,7 +18,7 @@
  *   the pinned footer, and an inset as well would count the keyboard twice.
  * - When the visible part of the scroll view or its content changes while a field in it is focused,
  *   the shell scrolls that field (or the block it names, like a plan row with its Save and Cancel,
- *   while the whole block fits) fully into view, `REVEAL_MARGIN` clear of the keyboard and the footer; while the keyboard rises,
+ *   as much of the block as fits with the field whole) fully into view, `REVEAL_MARGIN` clear of the keyboard and the footer; while the keyboard rises,
  *   on the UI thread in each of its frames (`followOffset`).
  */
 
@@ -99,8 +99,9 @@ export interface FocusedSpans {
 
 /**
  * The offset that shows the focused block whole, `margin` clear of the viewport's edges, or `null`
- * when it already shows. A block the viewport is too short for (large text, a small phone) gives way
- * to the field itself, so what is written in never loses its top to a row under it. A field that does
+ * when it already shows. A block the viewport is too short for (large text, a small phone) gives up
+ * what is above the field first (a plan row's label), so its Save shows whole, then what is under it
+ * too, so what is written in never loses its top to a row under it. A field that does
  * not fit either shows its last line while the caret is on it, else as much of itself as the viewport
  * holds, from its top when it comes in from below. A worklet: a rising keyboard runs it on the UI
  * thread every frame (`followOffset`).
@@ -111,7 +112,9 @@ export function revealOffset(
   margin: number,
 ): number | null {
   'worklet';
-  const { top, bottom } = block.bottom - block.top <= viewport - 2 * margin ? block : field;
+  const room = viewport - 2 * margin;
+  const top = block.bottom - block.top <= room ? block.top : field.top;
+  const bottom = block.bottom - top <= room ? block.bottom : field.bottom;
   // Where the start sits at the viewport's start, and the end at its end. Between the two, what fits
   // shows whole, and what does not fills the viewport.
   const start = top - margin;

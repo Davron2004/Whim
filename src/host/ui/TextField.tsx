@@ -16,13 +16,13 @@
 import React, { useState } from 'react';
 import { Pressable, Text as RNText, View } from 'react-native';
 import type { TextInputProps, ViewInstance } from 'react-native';
-import { LAYOUT, RADII, SPACE, TYPE_SCALE } from '../../design/tokens';
+import { LAYOUT, RADII, SPACE } from '../../design/tokens';
 import { COPY } from '../launcher/copy';
 import { KeyboardTextInput } from '../launcher/KeyboardShell';
 import { Icon } from './Icon';
 import { wrappingType } from './Text';
 import { useTokens, type ShellTokens } from './tokens';
-import { drawnTextScale, hitSlopFor, iconBesideText, makeStyles, MAX_FONT_SCALE, typeStyle } from './tokens-pure';
+import { besideFirstLine, hitSlopFor, iconBesideText, makeStyles, MAX_FONT_SCALE, typeStyle } from './tokens-pure';
 
 /** What both fields take from `TextInput`; look and behaviour come from the props below. */
 type InputProps = Pick<
@@ -80,9 +80,8 @@ export function fieldBorder(t: ShellTokens, focused: boolean, error: boolean): {
 
 /** A text area's outer height for `lines` lines of `body` at the phone's text size: the lines, its
  *  padding and its border. */
-export function areaHeight(lines: number, fontScale: number): number {
-  const lineHeight = TYPE_SCALE.body.lineHeight * drawnTextScale(fontScale);
-  return lines * lineHeight + 2 * (FIELD.area.vertical + FIELD.border);
+export function areaHeight(lines: number, t: Pick<ShellTokens, 'lines'>): number {
+  return lines * t.lines.body + 2 * (FIELD.area.vertical + FIELD.border);
 }
 
 const styles = makeStyles((t) => ({
@@ -96,7 +95,7 @@ const styles = makeStyles((t) => ({
   },
   input: { ...typeStyle(t, 'body'), color: t.colors.text, flex: 1, padding: 0, margin: 0 },
   clear: { marginLeft: SPACE[2], alignItems: 'center' as const, justifyContent: 'center' as const },
-  helperRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: SPACE[1], paddingHorizontal: FIELD.captionInset, marginTop: FIELD.labelGap },
+  helperRow: { flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: SPACE[1], paddingHorizontal: FIELD.captionInset, marginTop: FIELD.labelGap },
   helper: { ...wrappingType(t, 'footnote'), color: t.colors['text-2'], flexShrink: 1 },
   error: { ...wrappingType(t, 'footnote'), color: t.colors['danger-text'], flexShrink: 1 },
 }));
@@ -112,6 +111,7 @@ interface FieldFrameProps {
 /** The label above a field and its error or helper line under it. */
 function FieldFrame({ t, label, error, helper, children }: Readonly<FieldFrameProps>) {
   const s = styles(t);
+  const beside = besideFirstLine(t, 'footnote', iconBesideText(t, FIELD.helperIcon));
   return (
     <View>
       {label ? (
@@ -122,8 +122,10 @@ function FieldFrame({ t, label, error, helper, children }: Readonly<FieldFramePr
       {children}
       {error ? (
         <View style={s.helperRow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <Icon name="circle-alert" size={iconBesideText(t, FIELD.helperIcon)} color={t.colors['danger-text']} />
-          <TextLine style={s.error}>{error}</TextLine>
+          <View style={beside.mark}>
+            <Icon name="circle-alert" size={iconBesideText(t, FIELD.helperIcon)} color={t.colors['danger-text']} />
+          </View>
+          <TextLine style={[s.error, beside.words]}>{error}</TextLine>
         </View>
       ) : null}
       {!error && helper ? (
@@ -237,8 +239,8 @@ export function TextArea(props: Readonly<TextFieldProps>) {
           s.input,
           {
             flex: undefined,
-            minHeight: areaHeight(FIELD.area.minLines, t.fontScale),
-            maxHeight: areaHeight(FIELD.area.maxLines, t.fontScale),
+            minHeight: areaHeight(FIELD.area.minLines, t),
+            maxHeight: areaHeight(FIELD.area.maxLines, t),
             borderWidth: border.width,
             borderColor: border.color,
             paddingVertical: FIELD.area.vertical - FIELD.border + inset,

@@ -365,7 +365,7 @@ export default function HomeScreen({
   const s = styles(t);
   const toast = useToast();
   const { width, fontScale } = useWindowDimensions();
-  const layout = gridLayout(width, fontScale);
+  const layout = gridLayout(width, t);
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const [copying, setCopying] = useState<{ app: InstalledApp; open: boolean } | null>(null);

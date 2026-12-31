@@ -18,7 +18,7 @@ import { Ember } from '../../ui/Ember';
 import { measured as measuredPlace, SheetAnchors, tileAnchor, usePlace, type PlaceRef } from '../../ui/SheetAnchor';
 import { Text } from '../../ui/Text';
 import { useTokens } from '../../ui/tokens';
-import { emberLook, springConfig, timingOf } from '../../ui/tokens-pure';
+import { emberLook, springConfig, textAt, timingOf } from '../../ui/tokens-pure';
 import { Platform, StyleSheet, accessibilitySettings, emitAccessibility, holdModalDismissals } from './native-host';
 import { pan } from './native-gesture-handler';
 import { animations, elapse, elapseSprings, frameStyles, holdAnimations, holdHops, holdReactions, holdWrites, isStep, jsThreadReads, measuredRect, measureWarnings, measuring, onUi, ReduceMotion, runningAnimations } from './native-reanimated';
@@ -79,7 +79,7 @@ function Rig({ start, activity, hosted = true }: Readonly<{ start: Start; activi
     );
   return (
     <SheetAnchors>
-      <AppTile layout={gridLayout(390, 1)} name="Tea" state="making" tint="slate" glyph="circle" activity={activity} onPress={() => setPage('making')} onLongPress={() => {}} anchor={tileAnchor(RUN)} />
+      <AppTile layout={gridLayout(390, textAt(1))} name="Tea" state="making" tint="slate" glyph="circle" activity={activity} onPress={() => setPage('making')} onLongPress={() => {}} anchor={tileAnchor(RUN)} />
       <ComposerBar onPress={() => setPage('describe')} />
       {hosted ? (
         <View>
@@ -308,7 +308,7 @@ function Steered({ showing, tile, onClose }: Readonly<{ showing: Showing; tile: 
   useTokens();
   return (
     <SheetAnchors>
-      {tile ? <AppTile layout={gridLayout(390, 1)} name="Tea" state="making" tint="slate" glyph="circle" activity={0.5} onPress={() => {}} onLongPress={() => {}} anchor={tileAnchor(RUN)} /> : null}
+      {tile ? <AppTile layout={gridLayout(390, textAt(1))} name="Tea" state="making" tint="slate" glyph="circle" activity={0.5} onPress={() => {}} onLongPress={() => {}} anchor={tileAnchor(RUN)} /> : null}
       <ComposerBar onPress={() => {}} />
       <MakingSheet content={showing.page === null ? null : { key: showing.page, node: <Text type="body">{showing.page}</Text> }} onClose={onClose} anchor={showing.anchor} />
     </SheetAnchors>

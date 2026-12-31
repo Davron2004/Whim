@@ -28,7 +28,7 @@ import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, Text as RNText, View, type FlatListProps } from 'react-native';
 import Animated, { Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import type { SummaryKind, SummaryMark } from '@whim/contract';
-import { LAYOUT, RADII, SPACE, TINTS, TYPE_SCALE, type ColorRole, type TypeToken } from '../../design/tokens';
+import { LAYOUT, RADII, SPACE, TINTS, type ColorRole, type TypeToken } from '../../design/tokens';
 import type { IconName } from '../../design/icons/names';
 import { InstalledApp } from './app-index';
 import { annotationBetween, buildHistoryRows, fieldsLeavingViewOnRestore, listVersions, type HistoryRow } from './history-logic';
@@ -59,7 +59,7 @@ import { Skeleton, SkeletonBlock } from '../ui/Skeleton';
 import { Text, wrappingType } from '../ui/Text';
 import { useToast } from '../ui/Toast';
 import { useTokens } from '../ui/tokens';
-import { drawnTextScale, ICON_BUTTON, iconBesideText, makeStyles, MAX_FONT_SCALE, springReachMs, timingOf, type ShellTokens } from '../ui/tokens-pure';
+import { ICON_BUTTON, iconBesideText, makeStyles, MAX_FONT_SCALE, springReachMs, timingOf, type ShellTokens } from '../ui/tokens-pure';
 import { haptics } from '../haptics';
 import { log } from '../logging';
 import { CHANNELS } from '../logging/channels';
@@ -214,7 +214,7 @@ function HistoryCell({ children, style, onLayout, onFocusCapture }: Readonly<His
 /** The dot's centre, down from the row's top: on the middle of the words' first line, at the
  *  phone's text size up to the 200% cap. */
 function dotCentre(t: ShellTokens): number {
-  return ROW_TOP + (TYPE_SCALE.title3.lineHeight * drawnTextScale(t.fontScale)) / 2;
+  return ROW_TOP + t.lines.title3 / 2;
 }
 
 /** Where a row's rail segment begins and ends: an interior row's spans the whole row, the newest
@@ -298,7 +298,7 @@ const styles = makeStyles((t) => {
     actions: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: SPACE[2], marginTop: SPACE[3] },
     hiddenData: { marginTop: SPACE[3] },
     hiddenDataPending: {
-      height: TYPE_SCALE.footnote.lineHeight,
+      height: t.lines.footnote,
       width: '76%' as const,
       borderRadius: RADII.xs.radius,
       marginTop: SPACE[3],
@@ -834,7 +834,6 @@ function HiddenDataLine({ diff }: Readonly<{ diff: RestoreDiffState }>) {
 function HistoryLoadingRows() {
   const t = useTokens();
   const s = styles(t);
-  const scale = drawnTextScale(t.fontScale);
   return (
     <Skeleton label={COPY.historyLoadingLabel}>
       {Array.from({ length: HISTORY_SKELETON_ROWS }, (_, i) => (
@@ -842,9 +841,9 @@ function HistoryLoadingRows() {
           <View style={s.ring}>
             <View style={s.dot} />
           </View>
-          <SkeletonBlock width="72%" height={TYPE_SCALE.title3.lineHeight * scale} radius={RADII.xs.radius} />
-          <SkeletonBlock width="56%" height={TYPE_SCALE.callout.lineHeight * scale} radius={RADII.xs.radius} />
-          <SkeletonBlock width="32%" height={TYPE_SCALE.footnote.lineHeight * scale} radius={RADII.xs.radius} />
+          <SkeletonBlock width="72%" height={t.lines.title3} radius={RADII.xs.radius} />
+          <SkeletonBlock width="56%" height={t.lines.callout} radius={RADII.xs.radius} />
+          <SkeletonBlock width="32%" height={t.lines.footnote} radius={RADII.xs.radius} />
         </View>
       ))}
     </Skeleton>

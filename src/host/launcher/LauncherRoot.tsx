@@ -33,6 +33,7 @@ import { copyStorage, deleteStorage, hasSavedData, peekAppliedSchema } from '../
 import { TOAST, ToastHost, useToast, type ToastApi } from '../ui/Toast';
 import { haptics } from '../haptics';
 import { Text } from '../ui/Text';
+import { LineRuler } from '../ui/LineRuler';
 import { useTokens, type ShellTokens } from '../ui/tokens';
 import { useScrimsUp } from '../ui/OverlayModal';
 import { statusBarStyleOver } from '../ui/status-bar-style';
@@ -4268,6 +4269,7 @@ function LauncherShell({
   return (
     <SafeAreaView edges={frameEdgesFor(base.kind, baseOnStack)} style={[styles.root, { backgroundColor: frame.background }]}>
       <StatusBar barStyle={frame.barStyle} />
+      <LineRuler />
       <ToastHost bottomOffset={toastOffset(base.kind)}>
         <ToastBridge api={toastRef} />
         <SheetAnchors>

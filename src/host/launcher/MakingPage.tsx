@@ -29,9 +29,9 @@ import { Icon } from '../ui/Icon';
 import { timing } from '../ui/motion';
 import { useSheetLead, useSheetLeaving } from '../ui/Sheet';
 import { Text, wrappingType } from '../ui/Text';
-import { useTokens } from '../ui/tokens';
+import { useTokens, type ShellTokens } from '../ui/tokens';
 import { useTravelSource, useTravelTarget } from '../ui/TravelLayer';
-import { emberSize, iconBesideText, makeStyles, MAX_FONT_SCALE, springConfig } from '../ui/tokens-pure';
+import { besideFirstLine, emberSize, iconBesideText, makeStyles, MAX_FONT_SCALE, springConfig } from '../ui/tokens-pure';
 import { COPY, makingTitle, quotedWords } from './copy';
 import type { FlickerPulse } from './home-live';
 import KeyboardShell from './KeyboardShell';
@@ -69,6 +69,9 @@ export interface MakingPageProps {
   onStop: () => void;
 }
 
+/** Where a step's mark and its label sit in its row. */
+const stepBeside = (t: ShellTokens) => besideFirstLine(t, 'body', iconBesideText(t, STEP_MARK.ring));
+
 const styles = makeStyles((t) => ({
   content: { paddingHorizontal: LAYOUT.gutter, paddingBottom: SPACE[4] },
   header: { alignItems: 'center' as const, gap: SPACE[2] },
@@ -77,8 +80,11 @@ const styles = makeStyles((t) => ({
   centered: { textAlign: 'center' as const },
   title: { textAlign: 'center' as const, marginTop: SPACE[3] },
   steps: { marginTop: SPACE[8], gap: SPACE[3] },
-  step: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: SPACE[3] },
-  stepLabel: { flex: 1 },
+  /** The mark and the elapsed time sit beside the label's first line. */
+  step: { flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: SPACE[3] },
+  stepMark: stepBeside(t).mark,
+  stepLabel: { flex: 1, ...stepBeside(t).words },
+  stepElapsed: besideFirstLine(t, 'body', t.lines.callout).mark,
   /** The marker, drawn once over the step list and moved to its row. */
   marker: { position: 'absolute' as const, top: 0, start: 0 },
   /** The current step's label: `body` at 600 (§7.1 Step list). */
@@ -135,7 +141,9 @@ function StepRow({ row, mark, onLayout }: Readonly<{ row: MakingRow; mark: MarkD
   const label = [row.label, ROW_STATE_LABEL[row.state], row.elapsed].filter((part) => part !== undefined).join(', ');
   return (
     <View style={s.step} accessible accessibilityLabel={label} onLayout={onLayout}>
-      <StepMark state={row.state} drawn={mark} />
+      <View style={s.stepMark}>
+        <StepMark state={row.state} drawn={mark} />
+      </View>
       <RNText
         style={[s.stepLabel, { ...wrappingType(t, 'body'), color: current ? t.colors.text : t.colors['text-2'] }, current ? s.currentLabel : null]}
         maxFontSizeMultiplier={MAX_FONT_SCALE}
@@ -143,7 +151,7 @@ function StepRow({ row, mark, onLayout }: Readonly<{ row: MakingRow; mark: MarkD
         {row.label}
       </RNText>
       {row.elapsed ? (
-        <Text type="callout" color="text-2" tabular>
+        <Text type="callout" color="text-2" tabular style={s.stepElapsed}>
           {row.elapsed}
         </Text>
       ) : null}
@@ -154,12 +162,6 @@ function StepRow({ row, mark, onLayout }: Readonly<{ row: MakingRow; mark: MarkD
 // A spring config as a module constant: a worklet never calls `springConfig` (motion.ts).
 const SNAPPY = springConfig('snappy');
 
-/** Where a row is laid out in the step list: its top and its height. */
-interface RowPlace {
-  readonly y: number;
-  readonly height: number;
-}
-
 /** The step list with its one marker (§7.1 Step list): drawn in the current row until the list is laid
  *  out, then over that row's mark slot. It moves down to the repair row on `snappy` (under Reduce Motion it is there
  *  at once, fading in), and to any other row at once; until the row it goes to is laid out it stays
@@ -168,8 +170,9 @@ function StepList({ rows, reduced }: Readonly<{ rows: readonly MakingRow[]; redu
   const t = useTokens();
   const s = styles(t);
   const current = rows.find((row) => row.state === 'current')?.key ?? null;
-  const ring = iconBesideText(t, STEP_MARK.ring);
-  const [places, setPlaces] = useState<Readonly<Record<string, RowPlace>>>({});
+  const markTop = stepBeside(t).mark.marginTop;
+  // Where each row is laid out in the list: its top.
+  const [places, setPlaces] = useState<Readonly<Record<string, number>>>({});
   const [at, setAt] = useState<string | null>(null);
   const y = useSharedValue(0);
   const seen = useSharedValue(0);
@@ -181,7 +184,7 @@ function StepList({ rows, reduced }: Readonly<{ rows: readonly MakingRow[]; redu
       return;
     }
     if (place === undefined) return;
-    const to = place.y + (place.height - ring) / 2;
+    const to = place + markTop;
     const toRepair = current === 'repair' && at !== null;
     if (toRepair && !reduced) {
       y.value = withSpring(to, SNAPPY);
@@ -196,15 +199,15 @@ function StepList({ rows, reduced }: Readonly<{ rows: readonly MakingRow[]; redu
     if (at !== current) setAt(current);
     // `at` is where it was drawn: read, not a reason to move.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current, places, reduced, ring]);
+  }, [current, places, reduced, markTop]);
   const marker = useAnimatedStyle(() => ({ opacity: seen.value, transform: [{ translateY: y.value }] }));
   const markOf = (key: string): MarkDrawn => {
     if (at === null) return key === current ? 'marker' : 'own';
     return key === current || key === at ? 'slot' : 'own';
   };
   const placed = (key: string) => (event: LayoutChangeEvent) => {
-    const { y: top, height } = event.nativeEvent.layout;
-    setPlaces((was) => (was[key]?.y === top && was[key]?.height === height ? was : { ...was, [key]: { y: top, height } }));
+    const { y: top } = event.nativeEvent.layout;
+    setPlaces((was) => (was[key] === top ? was : { ...was, [key]: top }));
   };
   return (
     <View style={s.steps}>
