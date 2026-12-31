@@ -15,6 +15,7 @@ import { Button } from '../../ui/Button';
 import { BackButton, IconButton } from '../../ui/IconButton';
 import { Chip } from '../../ui/Chip';
 import { GroupedRow, GroupedSection } from '../../ui/GroupedList';
+import { Icon } from '../../ui/Icon';
 import { Sheet } from '../../ui/Sheet';
 import { haptics } from '../../haptics';
 import { contrastRatio } from '../../../design/tints';
@@ -24,7 +25,7 @@ import { reportClientOptions } from '../transport-shared';
 import type { InstalledApp } from '../app-index';
 import type { StoreAccess } from '../store-access';
 import { testAppInfo } from './client-fixtures';
-import { COLORS, LAYOUT, ON_TINT, SPRINGS, TIMINGS, TINTS, type ColorRole, type Scheme, type TypeToken } from '../../../design/tokens';
+import { COLORS, LAYOUT, ON_TINT, SPRINGS, TIMINGS, TINTS, TYPE_SCALE, type ColorRole, type Scheme, type TypeToken } from '../../../design/tokens';
 import { ICON_PATHS } from '../../../design/icons/paths';
 import { resolveTokens, type ButtonVariant } from '../../ui/tokens-pure';
 
@@ -347,6 +348,47 @@ export async function runShellControlsUiTests(h: Harness): Promise<void> {
     await TestRenderer.act(async () => tree.update(<Chip label="V60" selected onPress={() => {}} />));
     h.eq(style(one(tree, 'Animated.View')).backgroundColor, COLORS.dark.ink, 'the next frame is dark ink');
     await unmountScreen(tree);
+    await resetPhone();
+  });
+
+  await h.test('a grouped row: its icon or dot is level with the title’s first line, on one line or wrapped, at every text size (#261)', async () => {
+    const line = TYPE_SCALE.body.lineHeight;
+    const hostAround = (node: Node): Node => {
+      let up = node.parent!;
+      while (!hostType(up)) up = up.parent!;
+      return up;
+    };
+    /** How far the middle of `node`'s first `head` points sits below the row's content top, laid out as
+     *  Yoga would: from the row down, each box `text` tall but `node` itself, `tall`. */
+    const middle = (node: Node, tall: number, head: number, row: Node, text: number) => {
+      let y = head / 2;
+      for (let box = node; box !== row; box = box.parent!) {
+        if (!hostType(box)) continue;
+        const around = hostAround(box);
+        const own = around === row ? StyleSheet.flatten(row.props.style({ pressed: false })) as Style : style(around);
+        const room = around === row ? Math.max(LAYOUT.listRowMinHeight - 2 * LAYOUT.listRowPaddingVertical, text) : text;
+        const place = style(box) ?? {};
+        const height = box === node ? tall : text;
+        y += Number(place.marginTop ?? 0);
+        if ((place.alignSelf ?? own.alignItems) === 'center') y += (room - height) / 2;
+      }
+      return y;
+    };
+    for (const lead of [{ dot: 'danger' as const }, { icon: 'copy' as const }]) {
+      for (const scale of [1, 1.35, 2]) {
+        for (const extra of [0, 1, 2]) {
+          await resetPhone();
+          windowMetrics.fontScale = scale;
+          const tree = await renderScreen(<GroupedRow title="See why" {...lead} onPress={() => {}} />);
+          const row = one(tree, 'Pressable');
+          const text = (1 + extra) * line * scale;
+          const mark = hostAround('dot' in lead ? row.find((n) => hostType(n) === 'View' && style(n)?.width === 8) : row.findByType(Icon));
+          const words = all(tree, 'Text')[0];
+          h.eq(middle(mark, 20, 20, row, text), middle(words, text, line * scale, row, text), `${Object.keys(lead)[0]}, ${1 + extra} line(s) at ${scale * 100}%: beside the first line`);
+          await unmountScreen(tree);
+        }
+      }
+    }
     await resetPhone();
   });
 
