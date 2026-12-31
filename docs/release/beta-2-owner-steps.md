@@ -84,8 +84,7 @@ still counts toward the 14 days, but tell early testers the working build arrive
 The external group **Public beta** exists with its public link on:
 **https://testflight.apple.com/join/tM69UkDf** (no tester limit). Test Information now says
 feedback `support@whim.anycognition.ca`, marketing `https://whim.anycognition.ca`, privacy
-`https://whim.anycognition.ca/privacy`; the Beta App Review contact is Davron
-(+1 613 862 9687, davron.jabborov@gmail.com). Until Apple approves the beta-2 build, link testers get
+`https://whim.anycognition.ca/privacy`; the Beta App Review contact is Davron. Until Apple approves the beta-2 build, link testers get
 382511, which today's server refuses with `426` ("update needed"); send the link only after approval.
 
 - Watch for Apple's Beta App Review email for the beta-2 build (usually within 24–48 hours). If
