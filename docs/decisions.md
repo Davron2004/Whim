@@ -2178,3 +2178,41 @@ which the person can change, and it goes back with the build. The app is deliver
 - **A name that can't be used is no name.** One rule on both sides reads it; it refuses no request and costs no model call. A long one isn't cut: half a name reads as a mistake.
 - **A change proposes none.** ***Rejected:*** refusing a wrong `defineApp` name with a repair, a paid call for a label; sending the installed names to avoid a double, which tells
   the server more than it needs, when two apps may share a name already.
+
+### 105. The server, not the model, decides that an app can't be made `[BUILT — issue #125; amends #93's output limits]`
+
+Asked for the verdict itself, the clarify model refused nearly every request with one impossible extra: 80 of 80 in a measured set, "a chore wheel that pings my roommates" among them. It now only
+lists what a request asks for and which parts an app can't do, at most 12, and code turns the list into a limit or questions: a limit only when nothing the person asked for is left and useful on its
+own. Measured afterwards on the same model: 0 of 80 extras refused, 60 of 60 real limits kept.
+
+- **The plan says what is left out,** in a last row the server checks against the rewrite's own list. The row is marked, so the app shows it without an edit control.
+- **When nothing is left** and clarify gave no limit, the answer is `422 content_policy` with its own sentence. The released app goes back to Describe with the words kept; a new code would have
+  left it on a page whose only button is "Try again".
+- **Raw model text never reaches the plan page.** A reply that can't be read is asked for again, then fails.
+- **Where the line is:** "remind me to drink water every hour" is a limit; "track my water and remind me" is not.
+
+### 106. On WebKit an app's error is named by the runtime, not read from the event `[BUILT — issue #102; extends #37, amends nothing in #35 or #92]`
+
+WebKit withholds every uncaught error of an opaque-origin document, which is what the mini-app's frame is: the window's `error` event says "Script error." and carries no error. So every error on an
+iPhone was reported as "Other". The runtime now routes them through one `reportError`, replaced before React captures it and locked. It holds the class name while the event is dispatched, never the value
+or its message. The CSP and the frame's origin stay as they are.
+
+- **What goes through it:** event handlers (React), `setTimeout`, `setInterval`, `requestAnimationFrame`, `queueMicrotask` and `ResizeObserver` callbacks, and the app's loading code.
+- **What stays nameless, as `NonError`:** a DOM listener an app adds by hand, other observers, a bundle that does not compile, and iOS before 15.4, which has no `reportError`.
+- **The "ResizeObserver loop" notice is no error.** The loader leaves out only a nameless event that comes right after ResizeObserver callbacks, before any later task.
+- **App code can't reach it.** The naming functions travel on a transient global the loader erases before app code runs. The containment verdict does not use the report.
+- ***Rejected:*** ignoring every nameless "Script error.", which would hide real errors; giving the frame a real origin, which would undo #35.
+
+### 107. The oldest Android WebView an app opens in is Chromium 109 `[DECIDED — owner's delegation, 2026-12-31; issue #249]`
+
+WebView 91, on the Android 10 image, crashes as an app opens. 109 is the oldest one in which the examples ran and the leak rig heard nothing; 92 to 108 were not measured. 151 and older lack one
+protection of #92 and stay allowed until shared apps launch. Below 109 no WebView is created, and a page says what to update.
+
+- **An unreadable version opens apps.** A maker's build Whim can't read is far likelier recent than ancient, and refusing it would take every app away with nothing the person could do.
+- **A WebView that can't be loaded gets the page:** creating one would crash Whim. ***Rejected:*** raising `minSdkVersion`; the WebView updates apart from Android.
+
+### 108. What a phone's own backup takes `[DECIDED — owner's delegation, 2026-12-31; issue #72]`
+
+Android: nothing, neither to the cloud nor to a new phone, stated in `allowBackup`, `fullBackupContent` and `dataExtractionRules`, because from Android 12 a maker's transfer may ignore the first. iOS:
+the default, so an iPhone's own backup can include apps, saved values and the Whim ID. ***Rejected for now:*** backing up on Android, which would also move the phone's ID and storage without Whim knowing;
+sync, if it comes, is a choice of its own.
