@@ -8,10 +8,10 @@
  * into the Metro bundle graph (the same discipline `generation-client.ts` documents).
  */
 import type { Clarification, DeclaredField, GenerateRequest, RewriteRequest } from '@whim/contract';
-import type { AppliedSchema } from '../storage-engine/schema';
+import { emptyApplied, type AppliedSchema } from '../storage-engine/schema';
 import type { SchemaArtifact } from '../storage-engine/contract';
 import type { InstalledApp } from './app-index';
-import type { StoreAccess } from './store-access';
+import type { Change, StoreAccess } from './store-access';
 import { log } from '../logging';
 import { CHANNELS } from '../logging/channels';
 import { messageOf } from '../logging/message-of';
@@ -33,16 +33,18 @@ export const DECLARED_FIELDS_MAX = 512;
 
 /**
  * `GenerateRequest.app` for the edit flow (design D5/D13). `undefined` for the new-app flow
- * (`editing` absent), which sends no `app` at all — unchanged from before this change.
+ * (`change` absent), which sends no `app` at all — unchanged from before this change.
  *
- * For an edit, the change is made from the app's ACTIVE version (`StoreAccess.activeEdit`, which
- * says why it is not the version a running realm may still show): its code and the manifest and
- * schema it runs with are read together, never the code from the store and the record from the
- * caller's `editing`, which can be a copy older than an Undo. `source` is included ONLY when that
+ * For an edit, the request describes the version the change is made from (`Change.base`), whichever
+ * version is active by now, because the change will follow that version (`StoreAccess.landChange`):
+ * its code and the manifest and schema it runs with are read together, never the code from the store
+ * and the record from the caller's `change.app`, which can be older than an Undo. `source` is included ONLY when that
  * version has a genuine `source.ts` artifact — omitted entirely for a legacy snapshot, never
  * substituted with compiled bundle text. `appliedSchema` is ALWAYS sourced from `readApplied` for
  * `access.engineAppId(entry)` — the storage group's live accumulated union — NEVER from the
- * version's declared schema (`schema`; the two can legitimately differ for a grouped entry).
+ * version's declared schema (`schema`; the two can legitimately differ for a grouped entry). A change
+ * made on a copy that starts fresh is written for a store that holds nothing yet, so it sends the
+ * empty schema; on a copy with the app's data, the app's, which the copy will begin as.
  *
  * `declaredFields` carries the fields saved versions declare that the store has not created yet
  * (`fieldsNotHeld`, decision #82): burned ids the server counts in the floor and keeps the type of,
@@ -57,18 +59,18 @@ export const DECLARED_FIELDS_MAX = 512;
 export async function buildGenerateRequest(
   access: StoreAccess,
   readApplied: AppliedSchemaReader,
-  editing: InstalledApp | undefined,
+  change: Change | undefined,
   prompt: string,
   clarifications: readonly Clarification[] = [],
 ): Promise<GenerateRequest> {
   const answers = clarifications.length > 0 ? { clarifications: [...clarifications] } : {};
-  if (!editing) return { prompt, ...answers };
-  const { app, source } = await access.activeEdit(editing);
+  if (!change) return { prompt, ...answers };
+  const { app, source } = await access.versionEdit(change.app, change.base.versionId);
   const declared = await access.declaredSchemas(app).catch((e: unknown) => {
     log.warn(CHANNELS.gen, 'saved versions could not be read for the burned-ID floor', { detail: messageOf(e) });
     return [];
   });
-  const appliedSchema = readApplied(access.engineAppId(app));
+  const appliedSchema = change.base.copy === 'fresh' ? emptyApplied() : readApplied(access.engineAppId(app));
   const notHeld = fieldsNotHeld(appliedSchema, declared);
   const declaredFields = notHeld.slice(0, DECLARED_FIELDS_MAX);
   if (declaredFields.length < notHeld.length) {

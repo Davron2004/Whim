@@ -2,11 +2,9 @@
 
 ## Purpose
 Copying one app's user data into a new copy's own store at copy time: the "Copy the data, or start fresh?" question and its `canCopyData` flag, the whole-store snapshot, the commit point and crash recovery, honest failure, and independent schema evolution afterwards.
-
 ## Requirements
-
 ### Requirement: Making a copy asks whether to copy the data or start fresh
-The launcher SHALL ask one question, "Copy the data, or start fresh?", offering "Copy the data" and "Start fresh", when the person chooses "Make a copy" (tile menu) or "Make a copy from here" (History) for an app that has saved data. An app that has saved nothing (no key-value or record rows, or storage never declared and its store not begun as a copy of another app's data) SHALL be copied fresh at once, without the question. An entry made with "Copy the data" SHALL record that its store began as a copy, through every later change of the entry and in any continuation that shares the store, so its data counts as saved whichever versions declare storage. Leaving the question without choosing SHALL create nothing. Either answer MUST give the copy its own storage-engine appId and its own launcher id. The copy MUST NOT be placed in the original's storage group. No answer exists that shares data between the copy and its original. All question copy SHALL come from the centralized copy table and pass the copy lint.
+The launcher SHALL ask one question, "Copy the data, or start fresh?", offering "Copy the data" and "Start fresh", when the person chooses "Make a copy" (tile menu) or "Make a copy from here" (History) for an app that has saved data, or asks for a change on a copy of it (`prompt-flow`, where the question is a page of the making sheet). An app that has saved nothing (no key-value or record rows, or storage never declared and its store not begun as a copy of another app's data) SHALL be copied fresh at once, without the question. An entry made with "Copy the data" SHALL record that its store began as a copy, through every later change of the entry, so its data counts as saved whichever versions declare storage. Leaving the question without choosing SHALL create nothing. Either answer MUST give the copy its own storage-engine appId and its own launcher id. The copy MUST NOT be placed in the original's storage group. No answer exists that shares data between the copy and its original. All question copy SHALL come from the centralized copy table and pass the copy lint.
 
 #### Scenario: Start fresh gives an empty store
 - **WHEN** the person makes a copy of app A and chooses "Start fresh"
@@ -139,3 +137,4 @@ The copy SHALL run off the JavaScript thread on device. The triggering control S
 #### Scenario: Large store within budget
 - **WHEN** the on-device probe copies a 50 MB store
 - **THEN** the copy completes, verifies, and the measured time is reported and is at most 5 seconds
+

@@ -37,9 +37,9 @@ expand-only taps, immediate use and copy with Undo and Open, reaching History fr
    version that was current. The version left stays listed with its own `Use this version`, so the
    same Undo is reachable once the toast has gone. An Undo tapped while another row action runs
    goes once that one has settled. A failed switch says so and leaves the current version as it was.
-7. Changing a version used this way never drops the newer ones: `deliverResult` lands that change
-   on a rewind continuation (a new entry sharing the data), and the original keeps listing, and can
-   use, every version (`history-logic.suite.ts`).
+7. Changing a version used this way never drops the newer ones: the making sheet asks whether the
+   change goes to the newest version or to a copy of this one (`older-version-ui.suite.tsx`), and
+   either way the app keeps listing, and can use, every version (`history-logic.suite.ts`).
 
 ## An expanded row answers what happened, what it touched, and what to do next
 

@@ -50,8 +50,7 @@ export interface InstalledApp {
    */
   storageGroupId?: string;
   /** The store this entry resolves to began as a copy of another app's saved data ("Copy the data"):
-   *  set when the copy is made and carried by its continuations, which share that store. It says the
-   *  store may hold data that no version of this entry ever declared (`StoreAccess.hasSavedData`). */
+   *  set when the copy is made. It says the store may hold data that no version of this entry ever declared (`StoreAccess.hasSavedData`). */
   dataCopied?: true;
   /** The tint the host assigned at install or copy (design-system-v1 D5). Absent only on records
    *  from before tints, which `tile-identity.ts#tileOf` resolves on read. Never re-assigned by a

@@ -53,12 +53,15 @@ export interface StateLine {
   color: ColorRole;
 }
 
-/** A ready tile says "Example" on a seeded app and "Copy" on one made from another; `count` is the
+/** A ready tile says "Shares data" on an app that reads and writes the same saved data as another,
+ *  which says more than either of the rest, then "Example" on a seeded app and "Copy" on one made from
+ *  another; `count` is the
  *  number of attempts an `older` cell stands for; `stuck`, a making or changing tile's stream sent no
  *  progress event for 40 s (system.md §3.3 Stuck). */
 export interface StateLineOptions {
   example?: boolean;
   copy?: boolean;
+  sharesData?: boolean;
   count?: number;
   stuck?: boolean;
 }
@@ -85,6 +88,7 @@ export function stateLine(state: TileState, options: StateLineOptions = {}): Sta
     case 'older':
       return { text: tileOlderLine(options.count ?? 0), color: 'text-2' };
     case 'ready':
+      if (options.sharesData) return { text: COPY.tileSharesData, color: 'text-2' };
       if (options.example) return { text: COPY.exampleBadge, color: 'text-2' };
       return options.copy ? { text: COPY.tileCopy, color: 'text-2' } : null;
   }

@@ -7,13 +7,13 @@ import path from 'node:path';
 import React from 'react';
 import TestRenderer from 'react-test-renderer';
 import { Harness } from './harness';
+import { changeFrom, sharerOf } from './change-rig';
 import { COPY, makingStallLine } from '../copy';
 import { PendingBuildStore, type PendingBuildRecord } from '../pending-builds';
 import { createMemoryStore, MapKVBackend } from '../../version-store';
 import { AppIndex, type InstalledApp } from '../app-index';
 import { StoreAccess } from '../store-access';
 import { deliverResult } from '../build-lifecycle';
-import { listVersions } from '../history-logic';
 import type { WireAppRecord } from '@whim/contract';
 import { appLinkFor } from '../app-link';
 import { tileOf } from '../tile-identity';
@@ -391,7 +391,7 @@ export async function runHomeGridUiTests(h: Harness): Promise<void> {
     } finally { await unmountScreen(tree); }
   });
 
-  await h.test('home grid: an entry made with Make a copy and the continuation a change to an older version lands on both read "Copy", whether or not they share the original’s data', async () => {
+  await h.test('home grid: an app that shares its saved data with another reads "Shares data", as the other does, and a copy with data of its own "Copy" (#184)', async () => {
     await resetPhone();
     const store = createMemoryStore({ autoCompact: false });
     const index = new AppIndex(new MapKVBackend());
@@ -399,17 +399,18 @@ export async function runHomeGridUiTests(h: Harness): Promise<void> {
     const water = await access.install({ id: 'Water', name: 'Water', record: { appId: 'Water', name: 'Water', manifest: { capabilities: [] } }, bundleSource: 'V1', prompt: 'p1' });
     await store.snapshot('Water', { 'bundle.js': 'V2' }, 'p2');
     const copy = await access.fork(water);
-    const [, v1] = await listVersions(access, water);
-    await access.rollback(water, v1.id);
-    const wire: WireAppRecord = { name: 'Water', source: 'export default () => null;', bundle: 'var __WHIM_APP_MODULE__ = (() => ({}))();', manifest: {}, schema: {} };
-    const continuation = await deliverResult({ access, appId: 'unused', editing: index.get('Water')!, text: 'p3', wire });
-    h.ok(continuation.id !== water.id && continuation.id !== copy.id && access.engineAppId(continuation) === access.engineAppId(water),
-      'setup: the change landed on a continuation that shares the original’s data');
+    const sharer = await sharerOf(access, index, water);
+    h.ok(sharer.id !== copy.id && access.engineAppId(sharer) === access.engineAppId(water), 'setup: an entry an older Whim made to share the original’s data');
     h.ok(access.engineAppId(copy) !== access.engineAppId(water), 'setup: the copy has data of its own');
     const tree = await renderHome({ apps: index.list() });
     try {
-      h.eq(tileLabels(tree).sort((a, b) => a.localeCompare(b)), ['Water', 'Water, copy', 'Water, copy'], 'the original reads nothing; the copy and the continuation both read "Copy"');
+      h.eq(tileLabels(tree).sort((a, b) => a.localeCompare(b)), ['Water, copy', 'Water, shares data', 'Water, shares data'], 'both apps on the one store say so; the copy is a copy');
     } finally { await unmountScreen(tree); }
+    await access.remove(water);
+    const alone = await renderHome({ apps: index.list() });
+    try {
+      h.eq(tileLabels(alone), ['Water, copy', 'Water, copy'], 'with the other gone, it shares with nothing, and reads as the app made from another it is');
+    } finally { await unmountScreen(alone); }
   });
 
   await h.test('home grid: an app delivered with a blank name has a name on its tile, for a screen reader and heading its menu, and keeps it through a change (#220)', async () => {
@@ -418,7 +419,7 @@ export async function runHomeGridUiTests(h: Harness): Promise<void> {
     const access = new StoreAccess({ store: createMemoryStore({ autoCompact: false }), index });
     const made = await deliverResult({ access, appId: 'p-1', text: 'a tea timer', wire: wireNamed('  ') });
     await deliverResult({ access, appId: 'p-2', text: '  ', wire: wireNamed('') });
-    await deliverResult({ access, appId: made.id, editing: made, text: 'make it blue', wire: wireNamed('') });
+    await deliverResult({ access, appId: made.id, change: await changeFrom(access, made), text: 'make it blue', wire: wireNamed('') });
     h.eq(index.list().map((a) => [a.name, a.record.name]), [['Tea timer', 'Tea timer'], [COPY.appUnnamed, COPY.appUnnamed]], 'named from its description, or "Your app" without one, on the entry and on the record it runs with');
     const tree = await renderHome({ apps: index.list() });
     try {

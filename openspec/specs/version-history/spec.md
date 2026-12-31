@@ -111,7 +111,7 @@ While an expanded row works out whether using its version would hide saved data,
 - **THEN** the pending state is replaced by the hidden-data line if fields would leave view, or by nothing if none would or the computation failed
 
 ### Requirement: History is a native-stack screen with the person's words as the hero
-History SHALL be pushed on the native stack with a header back control and a `Report` text button, the title "History", the app's 40 pt tile, its name in its tint and the version count. Each version row SHALL show the person's words quoted (italic, `title3`), Whim's summary, "vN · <when>" in tabular figures, a neutral kind chip with its icon, and `Current` on the active version; the rail SHALL stop at v1. Tapping a row SHALL expand it without changing the active version; at most one row is expanded.
+History SHALL be pushed on the native stack with a header back control and a `Report` text button, the title "History", the app's 40 pt tile, its name in its tint, the version count and, when it shares its saved data with another app, which one (`linked-apps`). Each version row SHALL show the person's words quoted (italic, `title3`), Whim's summary, "vN · <when>" in tabular figures, a neutral kind chip with its icon, and `Current` on the active version; the rail SHALL stop at v1. Tapping a row SHALL expand it without changing the active version; at most one row is expanded.
 
 #### Scenario: The kind is not colour-coded
 - **WHEN** History lists Added, Changed and Fixed versions
@@ -125,7 +125,7 @@ History SHALL order versions by their position in the version chain (newest firs
 - **THEN** the later one is listed first and the "Start" chip is on the true first version
 
 ### Requirement: Using an older version is immediate and undoable
-An expanded version that is not current SHALL offer "Use this version"; tapping it SHALL make that version active at once and show a toast with Undo for the Undo window (10 s): "Back on version N" when N is older than the version that was current, "Now on version N" when it is newer. Every Undo SHALL stay reachable from History after the toast ends. Later versions SHALL remain listed and usable. The Undo SHALL belong to the shell, not to History: it SHALL run whether or not History is still showing, and Home and History SHALL show the version it returns to. An Undo tapped while a copy of the app is being made SHALL be carried out once the copy is made, never dropped; an Undo from a switch that a newer switch of the same app has since replaced SHALL be dropped, so the app ends on the version the newest toast names; while that newer switch is still running the Undo SHALL wait for it, and SHALL run if it fails. The current version's expanded row SHALL offer "Change it".
+An expanded version that is not current SHALL offer "Use this version"; tapping it SHALL make that version active at once and show a toast with Undo for the Undo window (10 s): "Back on version N" when N is older than the version that was current, "Now on version N" when it is newer. Every Undo SHALL stay reachable from History after the toast ends. Later versions SHALL remain listed and usable. The Undo SHALL belong to the shell, not to History: it SHALL run whether or not History is still showing, and Home and History SHALL show the version it returns to. An Undo tapped while a copy of the app is being made SHALL be carried out once the copy is made, never dropped; an Undo from a switch that a newer switch of the same app has since replaced SHALL be dropped, so the app ends on the version the newest toast names; while that newer switch is still running the Undo SHALL wait for it, and SHALL run if it fails. The current version's expanded row SHALL offer "Change it"; when it is not the newest, the making sheet asks where the change should go before sending it (`prompt-flow`).
 
 #### Scenario: Undo returns to the newer version
 - **WHEN** the user uses version 3 of 4 and taps Undo
@@ -154,6 +154,10 @@ An expanded version that is not current SHALL offer "Use this version"; tapping 
 #### Scenario: A newer switch that fails does not cost the earlier Undo
 - **WHEN** the user uses version 3 of 4, then uses version 2, taps the first toast's Undo while the second switch is still running, and the second switch fails
 - **THEN** that Undo runs once the second switch has failed, and the app is back on version 4
+
+#### Scenario: Change it on an older version
+- **WHEN** the user uses version 2 of 4, opens its row, taps "Change it" and writes a change
+- **THEN** the sheet says the app is on version 2 of 4 and offers the newest version or a copy of this one, and no version is lost whichever is chosen
 
 ### Requirement: Any version can be copied into its own app
 Every expanded version SHALL offer "Make a copy from here", which SHALL ask the same "Copy the data, or start fresh?" question as "Make a copy" (skipped when there is no saved data) and SHALL create a new launcher entry from that exact version with its own storage (#43b), and show the toast "Copy made" with Open. The original SHALL be unchanged.

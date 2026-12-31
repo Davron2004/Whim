@@ -16,6 +16,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { Harness } from './harness';
+import { changeFrom, rebuild, sharerOf } from './change-rig';
 import { createMemoryStore, MapKVBackend } from '../../version-store';
 import { AppIndex } from '../app-index';
 import { StoreAccess } from '../store-access';
@@ -45,7 +46,7 @@ function harnessAccess() {
   const store = createMemoryStore({ autoCompact: false });
   const index = new AppIndex(new MapKVBackend());
   const access = new StoreAccess({ store, index });
-  return { access };
+  return { index, access };
 }
 
 /** A file-backed applied-schema reader: the SAME appId always resolves to the SAME file on
@@ -120,7 +121,7 @@ export async function runGenerationRequestTests(h: Harness): Promise<void> {
     const dir = tmpDir();
     try {
       const orig = await access.install({ id: 'legacy', name: 'Legacy', record: REC('legacy'), bundleSource: 'BUNDLE', prompt: 'p1' });
-      const request = await buildGenerateRequest(access, fileAppliedReader(dir), orig, 'edit legacy app');
+      const request = await buildGenerateRequest(access, fileAppliedReader(dir), await changeFrom(access, orig), 'edit legacy app');
       h.ok(request.app != null, 'an editing request still carries an app section');
       h.ok(!('source' in (request.app as object)), 'app.source key must be absent, not merely undefined-valued, for a legacy entry');
     } finally {
@@ -133,7 +134,7 @@ export async function runGenerationRequestTests(h: Harness): Promise<void> {
     const dir = tmpDir();
     try {
       const orig = await access.install({ id: 'fresh', name: 'Fresh', record: REC('fresh'), bundleSource: 'BUNDLE_TEXT', source: 'ORIGINAL_TS', prompt: 'p1' });
-      const request = await buildGenerateRequest(access, fileAppliedReader(dir), orig, 'edit fresh app');
+      const request = await buildGenerateRequest(access, fileAppliedReader(dir), await changeFrom(access, orig), 'edit fresh app');
       h.eq(request.app?.source, 'ORIGINAL_TS', 'app.source is the genuine source.ts artifact');
       h.ok(request.app?.source !== 'BUNDLE_TEXT', 'app.source is never the compiled bundle text');
     } finally {
@@ -142,19 +143,19 @@ export async function runGenerationRequestTests(h: Harness): Promise<void> {
   });
 
   await h.test('generation-request: a grouped entry ships the whole group\'s live union, not its own record.schemaArtifact', async () => {
-    const { access } = harnessAccess();
+    const { index, access } = harnessAccess();
     const dir = tmpDir();
     try {
       const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc', foundersSchema), bundleSource: 'V1', prompt: 'p1' });
       writeLiveSchema(dir, 'wc', foundersSchema); // founder's own field lands in the group's live db
 
-      const shared = await access.continueSharingData(orig);
+      const shared = await sharerOf(access, index, orig);
       writeLiveSchema(dir, access.engineAppId(shared), sharersAddedField); // sharer adds its own field to the SAME group file
 
       // The sharer's own stored record.schemaArtifact never learned about the founder's field —
       // proving appliedSchema is NOT sourced from it.
       const sharedEntryWithOwnSchema = { ...shared, record: REC(shared.id, sharersAddedField) };
-      const request = await buildGenerateRequest(access, fileAppliedReader(dir), sharedEntryWithOwnSchema, 'edit sharer');
+      const request = await buildGenerateRequest(access, fileAppliedReader(dir), await changeFrom(access, sharedEntryWithOwnSchema), 'edit sharer');
 
       h.eq(access.engineAppId(shared), 'wc', 'sanity: the sharer resolves to the founder\'s group id');
       h.ok(fieldIds(request.app?.appliedSchema, 'c1').includes('f1'), 'appliedSchema includes the FOUNDER\'s field (f1) — absent from the sharer\'s own record.schemaArtifact');
@@ -165,14 +166,14 @@ export async function runGenerationRequestTests(h: Harness): Promise<void> {
   });
 
   await h.test('generation-request: a fresh share-data fork inherits the founder\'s union before writing anything itself', async () => {
-    const { access } = harnessAccess();
+    const { index, access } = harnessAccess();
     const dir = tmpDir();
     try {
       const orig = await access.install({ id: 'wc2', name: 'WC2', record: REC('wc2', foundersSchema), bundleSource: 'V1', prompt: 'p1' });
       writeLiveSchema(dir, 'wc2', foundersSchema); // only the founder has ever written to the group
 
-      const shared = await access.continueSharingData(orig); // the fork itself never opens the engine
-      const request = await buildGenerateRequest(access, fileAppliedReader(dir), shared, 'edit fresh sharer');
+      const shared = await sharerOf(access, index, orig); // the fork itself never opens the engine
+      const request = await buildGenerateRequest(access, fileAppliedReader(dir), await changeFrom(access, shared), 'edit fresh sharer');
 
       h.ok(fieldIds(request.app?.appliedSchema, 'c1').includes('f1'), 'a fork that has never written anything still sees the founder\'s field via the shared group id');
     } finally {
@@ -286,9 +287,9 @@ export async function runGenerationRequestTests(h: Harness): Promise<void> {
     for (const { what, v1, v2, sent, left } of cases) {
       const { access } = harnessAccess();
       const orig = await access.install({ id: 'grown', name: 'Grown', record: REC('grown', v1), bundleSource: 'V1', prompt: 'p1' });
-      const grown = await access.update(orig, { record: REC('grown', v2), bundleSource: 'V2', prompt: 'p2' });
+      const grown = await rebuild(access, orig, { record: REC('grown', v2), bundleSource: 'V2', prompt: 'p2' });
       log.buffer.clear();
-      const request = await buildGenerateRequest(access, () => ({ collections: [] }), grown, 'add a field');
+      const request = await buildGenerateRequest(access, () => ({ collections: [] }), await changeFrom(access, grown), 'add a field');
       const keys = (request.app?.declaredFields ?? []).map((f) => `${f.collection}/${f.id}`);
       const declared = [v1, v2].flatMap((v) => Object.values(v.collections).flatMap((c) => Object.values(c.fields).map((f) => `${c.id}/${f.id}`)));
       h.eq(keys.length, sent, `${what}: ${sent} fields go out`);
@@ -304,7 +305,7 @@ export async function runGenerationRequestTests(h: Harness): Promise<void> {
     const dir = tmpDir();
     try {
       const orig = await access.install({ id: 'never-opened', name: 'Never Opened', record: REC('never-opened'), bundleSource: 'V1', prompt: 'p1' });
-      const request = await buildGenerateRequest(access, fileAppliedReader(dir), orig, 'edit');
+      const request = await buildGenerateRequest(access, fileAppliedReader(dir), await changeFrom(access, orig), 'edit');
       h.eq(request.app?.appliedSchema, { collections: [] }, 'no live db yet -> the empty applied schema, not an error');
       h.ok(GenerateRequest.safeParse(request).success, 'which the server takes');
     } finally {

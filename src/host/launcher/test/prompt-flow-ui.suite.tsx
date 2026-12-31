@@ -688,6 +688,7 @@ export async function runPromptFlowUiTests(h: Harness): Promise<void> {
         await TestRenderer.act(async () => home(tree).props.onPromptAgain(APP));
         await TestRenderer.act(async () => tree.root.findByType(DescribePage).props.onChangeText('Add laps'));
         await tap(() => tree.root.findByType(DescribePage).props.onContinue());
+        await waitFor(() => wasSent(sent, '/v1/clarify'), 'the clarify request');
         h.eq(sent[0]?.body?.app, { name: 'Timer' }, 'clarify, sent before the description resolved, carries the app’s name');
         await TestRenderer.act(async () => { late.resolve('  A stopwatch for tea  '); });
         await TestRenderer.act(async () => { clarify.resolve(json({ questions: [] })); });
@@ -702,6 +703,7 @@ export async function runPromptFlowUiTests(h: Harness): Promise<void> {
         await TestRenderer.act(async () => { early.resolve('A stopwatch for tea'); });
         await TestRenderer.act(async () => tree.root.findByType(DescribePage).props.onChangeText('Add laps'));
         await tap(() => tree.root.findByType(DescribePage).props.onContinue());
+        await waitFor(() => wasSent(sent, '/v1/clarify'), 'the clarify request');
         h.eq(sent[0]?.body?.app, { name: 'Timer', description: 'A stopwatch for tea' }, 'a description resolved before Continue rides with clarify');
       });
     } finally {

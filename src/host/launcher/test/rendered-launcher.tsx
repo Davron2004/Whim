@@ -14,6 +14,7 @@ import { grantConsent } from '../ai-consent';
 import { acceptTerms } from '../terms-acceptance';
 import { createMmkvBackend } from '../../version-store/fs/mmkv-backend';
 import type { KVBackend } from '../../version-store/fs/kv-fs';
+import { createPersistentStore } from '../../version-store';
 import { SEED_VERSION } from '../seed';
 import { APP_BUNDLES } from '../../../runtime/generated/app-bundles';
 import { APP_RECORDS } from '../../../runtime/generated/app-records';
@@ -37,7 +38,7 @@ export interface SentRequest {
 }
 
 export interface LauncherSetup {
-  /** Installed apps put into the index before the shell mounts. */
+  /** Installed apps the phone already has before the shell mounts, each on its one version. */
   apps?: InstalledApp[];
   /** Launch as a first run, so the shell installs its example apps itself (default false). */
   examples?: boolean;
@@ -137,12 +138,21 @@ export async function waitFor(ready: () => boolean, what: string, deadlineMs = 5
   }
 }
 
+/** Installed apps as a phone holds them: the index entry, and the version it runs. */
+async function putApps(index: AppIndex, apps: readonly InstalledApp[]): Promise<void> {
+  const versions = createPersistentStore(createMmkvBackend('whim-version-store'));
+  for (const app of apps) {
+    index.put(app);
+    await versions.snapshot(app.storeId ?? app.id, { 'bundle.js': APP_BUNDLES['tip-splitter'], 'manifest.json': JSON.stringify(app.record.manifest) }, app.name);
+  }
+}
+
 export async function withLauncher(setup: LauncherSetup, body: (launcher: Launcher) => Promise<void>): Promise<void> {
   resetNativeStorage();
   const kv = createMmkvBackend('whim.launcher');
   const index = new AppIndex(kv);
   if (!setup.examples) index.markSeeded(SEED_VERSION);
-  for (const app of setup.apps ?? []) index.put(app);
+  await putApps(index, setup.apps ?? []);
   if (setup.terms !== false) acceptTerms(kv, '2026-09-18T12:00:00.000Z');
   if (setup.consent !== false) grantConsent(kv, '2026-09-18T12:00:00.000Z');
   setup.prepare?.(kv);

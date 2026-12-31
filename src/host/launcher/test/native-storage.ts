@@ -1,6 +1,9 @@
 /** MMKV-shaped memory store and an op-sqlite-shaped database over `node:sqlite`: the production
  *  backend adapters and the real storage engine still run above them. */
 import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 const stores = new Map<string, Map<string, string>>();
 type WriteFailure = (input: Readonly<{ id: string; key: string; value: string }>) => boolean;
@@ -50,6 +53,7 @@ export function resetNativeStorage(): void {
   stores.clear();
   writeFailure = undefined;
   removalFailure = undefined;
+  copyFailure = undefined;
   for (const db of databases.values()) db.close();
   databases.clear();
   closedDatabases.clear();
@@ -60,11 +64,53 @@ export function hasDatabase(name: string): boolean {
   return databases.has(name);
 }
 
+/** The value of the kv row `saveUserData` writes, or `undefined` when `appId`'s store holds none. */
+export function savedUserData(appId: string): unknown {
+  if (!hasDatabase(`${appId}.db`)) return undefined;
+  const db = open({ name: `${appId}.db` });
+  if (db.executeSync("SELECT 1 FROM sqlite_master WHERE name = 'kv'").rows.length === 0) return undefined;
+  return db.executeSync("SELECT value FROM kv WHERE key = 'count'").rows[0]?.value;
+}
+
 /** Gives `appId`'s user-data store one kv row, as a mini-app's first save would. */
 export function saveUserData(appId: string): void {
   const db = open({ name: `${appId}.db` });
   db.executeSync('CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
   db.executeSync("INSERT OR REPLACE INTO kv (key, value) VALUES ('count', '1')");
+}
+
+let copyFailure: Error | undefined;
+
+/** Test-only: every data copy from now on fails as SQLite would report `error`, until it is cleared. */
+export function failNativeCopiesWith(error: Error | undefined): void {
+  copyFailure = error;
+}
+
+/** A data copy's one statement (`sql`, `storage-engine/copy.ts`'s) writes the file it is given; a store
+ *  here is a database by name. The file is written, read back into the store its name stands for, and
+ *  removed. */
+function copyInto(db: DatabaseSync, sql: string, target: string): void {
+  if (copyFailure) throw copyFailure;
+  const name = path.basename(target);
+  const existing = databases.get(name);
+  if (existing && existing.prepare('SELECT count(*) AS n FROM sqlite_master').get()?.n !== 0) throw new Error('output file already exists');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whim-native-storage-'));
+  try {
+    const file = path.join(dir, 'copy.db');
+    db.prepare(sql).run(file);
+    const copy = new DatabaseSync(':memory:');
+    copy.exec(`ATTACH '${file}' AS written`);
+    const objects = copy.prepare('SELECT name, sql FROM written.sqlite_master WHERE type = ? AND name NOT LIKE ?').all('table', 'sqlite_%') as { name: string; sql: string }[];
+    for (const table of objects) {
+      copy.exec(table.sql);
+      copy.exec(`INSERT INTO main."${table.name}" SELECT * FROM written."${table.name}"`);
+    }
+    copy.exec('DETACH written');
+    existing?.close();
+    databases.set(name, copy);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 const READS = /^\s*(SELECT|PRAGMA|WITH)\b/i;
@@ -87,6 +133,12 @@ export function open({ name, location }: { name: string; location?: string }) {
       }
       const result = db.prepare(sql).run(...(params as never[]));
       return { rows: [], insertId: Number(result.lastInsertRowid), rowsAffected: Number(result.changes) };
+    },
+    getDbPath: () => `/storage/${name}`,
+    /** Only a data copy runs a statement off the JS thread. */
+    async execute(sql: string, params: unknown[]) {
+      copyInto(db, sql, String(params[0]));
+      return { rows: [], insertId: 0, rowsAffected: 0 };
     },
     close() {
       if (inMemory) {

@@ -57,14 +57,22 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: LAYOUT.gutter, paddingBottom: LAYOUT.actionAreaBottom },
 });
 
-export function CopyQuestionSheet({ visible, appName, hidesData = false, onCopyData, onStartFresh, onClose, onClosed }: Readonly<CopyQuestionSheetProps>) {
+/** The question's two answers, each acting at once: the sheet's, and those of a change asked for on a
+ *  copy (`OlderVersionPage`). */
+export function CopyAnswers({ appName, hidesData = false, onCopyData, onStartFresh }: Readonly<Pick<CopyQuestionSheetProps, 'appName' | 'hidesData' | 'onCopyData' | 'onStartFresh'>>) {
+  return (
+    <GroupedSection on="sheet" footer={hidesData ? COPY.copyQuestionHiddenData : undefined}>
+      <GroupedRow title={COPY.copyQuestionData} subtitle={copyQuestionDataSubtitle(appName)} icon="copy" onPress={onCopyData} />
+      <GroupedRow title={COPY.copyQuestionFresh} subtitle={COPY.copyQuestionFreshSubtitle} icon="sprout" onPress={onStartFresh} />
+    </GroupedSection>
+  );
+}
+
+export function CopyQuestionSheet({ visible, appName, hidesData, onCopyData, onStartFresh, onClose, onClosed }: Readonly<CopyQuestionSheetProps>) {
   return (
     <Sheet visible={visible} onClose={onClose} onClosed={onClosed} title={COPY.copyQuestionTitle} detent="fit">
       <View style={styles.content}>
-        <GroupedSection on="sheet" footer={hidesData ? COPY.copyQuestionHiddenData : undefined}>
-          <GroupedRow title={COPY.copyQuestionData} subtitle={copyQuestionDataSubtitle(appName)} icon="copy" onPress={onCopyData} />
-          <GroupedRow title={COPY.copyQuestionFresh} subtitle={COPY.copyQuestionFreshSubtitle} icon="sprout" onPress={onStartFresh} />
-        </GroupedSection>
+        <CopyAnswers appName={appName} hidesData={hidesData} onCopyData={onCopyData} onStartFresh={onStartFresh} />
       </View>
     </Sheet>
   );

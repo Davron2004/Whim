@@ -90,7 +90,7 @@ export interface InstallSpec {
   tile?: TileRequest;
 }
 
-/** The prompt-flow's delivery spec for `StoreAccess.update` (design D7). */
+/** What a change delivers (`StoreAccess.landChange`; design D7). */
 export interface UpdateSpec {
   record: AppRecord;
   bundleSource: string;
@@ -100,10 +100,24 @@ export interface UpdateSpec {
   prompt: string;
 }
 
+/** What a change of an app is made from, and where it goes: the version it was asked on, and, when
+ *  the person asked for it on a copy of the app, what that copy's data starts as (`ForkOptions`). */
+export interface ChangeBase {
+  readonly versionId: string;
+  readonly copy?: 'fresh' | 'copy';
+}
+
+/** A change of `app`, from the version it was asked on. The attempt carries it from the request to
+ *  the landing, so nothing the person does meanwhile (going back in History) moves the change. */
+export interface Change {
+  readonly app: InstalledApp;
+  readonly base: ChangeBase;
+}
+
 /**
  * The app an operation was asked to act on is no longer in the index: it was deleted after the
- * caller read its entry (a build that lands after its app's delete completed). `update`, `rollback`,
- * `pin`, `fork` and `continueSharingData` reject with it before any write (linked-apps "A launcher record is
+ * caller read its entry (a build that lands after its app's delete completed). `landChange`,
+ * `rollback`, `pin` and `fork` reject with it before any write (linked-apps "A launcher record is
  * never written for an entry the index no longer holds").
  */
 export class AppGoneError extends Error {
@@ -117,8 +131,8 @@ export class AppGoneError extends Error {
 
 /**
  * A new entry was to be created under an id an installed app already uses: as its own id, or as the
- * version history or saved data it shares. `install` and `continueSharingData` reject with it, the
- * app and its data as they were.
+ * version history or saved data it shares. `install` rejects with it, the app and its data as they
+ * were.
  */
 export class AppIdTakenError extends Error {
   readonly appId: string;
@@ -214,14 +228,19 @@ export interface ActiveLaunch {
   versionId: string;
 }
 
-/** What a change of an app is made from (`StoreAccess.activeEdit`): the app carrying the record its
- *  active version runs with, that version's original TypeScript when it has one (`source.ts`, never
- *  the bundle), the words that made it, and its id. */
-export interface ActiveEdit {
+/** One version of an app as a change of it reads it (`activeEdit`, `versionEdit`): the app carrying
+ *  the record that version runs with, the version's original TypeScript when it has one (`source.ts`,
+ *  never the bundle), the words that made it, and its id. */
+export interface VersionEdit {
   app: InstalledApp;
   source?: string;
   description?: string;
   versionId: string;
+}
+
+function versionEditOf(app: InstalledApp, version: SnapshotContent): VersionEdit {
+  const source = version.artifacts['source.ts'];
+  return { app, ...(source != null ? { source } : {}), description: parsePromptEnvelope(version.prompt).text, versionId: version.id };
 }
 
 /** The version-store repo an entry reads/writes (its own id for originals; the shared repo for forks). */
@@ -391,8 +410,33 @@ export class StoreAccess {
   }
 
   /**
-   * Deliver a new version onto an already-installed entry's own lineage (design D7 — the prompt
-   * flow's "update" path): a snapshot (bundle + optional schema artifact) followed by an index
+   * Land a delivered change where the version it was made from says (linked-apps, prompt-flow
+   * "Successful generation is delivered where the change was asked for"), decided and written in one
+   * step on the app's repo, so a version switch falls before it or after it, never inside. The
+   * version that is active by now has no say:
+   *   • made from the app's newest version: the app's next version, whatever version the app has gone
+   *     back to while it was made (that one stays in History);
+   *   • asked for on a copy: a new app from that version, under `copyId`, which the attempt holds;
+   *   • made from a version that is no longer the newest (another change landed first): a copy with
+   *     the app's data, so neither change is dropped from the app it was made for.
+   * A copy and its change become an app in one write (`addCopy`).
+   */
+  async landChange(change: Change, spec: UpdateSpec, copyId?: string): Promise<InstalledApp> {
+    const { versionId, copy } = change.base;
+    return this.onIndexed(change.app, async (app, repo) => {
+      if (copy !== undefined) return this.addCopy(app, repo, { versionId, data: copy, id: copyId, change: spec });
+      await this.ensureLineage(app);
+      const [newest] = await this.store.timeline(repo, { limit: 1 });
+      if (newest?.id !== versionId) return this.addCopy(app, repo, { versionId, data: this.canCopyData ? 'copy' : 'fresh', change: spec });
+      const [active] = await this.store.history(repo, { limit: 1 });
+      if (active?.id !== versionId) await this.store.rollback(repo, versionId);
+      return this.addVersion(app, repo, spec);
+    });
+  }
+
+  /**
+   * The next version on `app`'s own line, which the caller has put at the version it follows: a
+   * snapshot (bundle + optional schema artifact) followed by an index
    * record refresh. `id`/`lineageId`/`createdAt` are untouched; only `record` changes.
    *
    * The tile is host state, not the wire's: the assigned tint and glyph and any override are read
@@ -400,28 +444,23 @@ export class StoreAccess {
    * would undo an override set while this ran), so a rebuild never moves the tile. A record from
    * before tints gets the tile it was showing written down here.
    *
-   * So is every other field (name, line, storage group, provenance): the caller's `entry` only names
-   * the app, and `spec` is all it supplies. An app the index no longer holds is refused with
-   * `AppGoneError` before anything is written, so a build that lands after its app's delete never
-   * brings it back.
+   * So is every other field (name, line, storage group, provenance): `spec` is all the caller
+   * supplies. Runs inside the caller's `serial(repo)`.
    */
-  async update(entry: InstalledApp, spec: UpdateSpec): Promise<InstalledApp> {
-    return this.onIndexed(entry, async (app, repo) => {
-      await this.ensureLineage(app);
-      await this.store.snapshot(repo, versionFiles(spec), spec.prompt);
-      // `name` is deliberately NOT refreshed from `spec.record.name` here (they can differ —
-      // `mapWireRecord` sets `record.name = wire.name`): a rebuild leaves the name the app has on
-      // the grid as it was. Pinned: store-access.suite.ts §34. Only an app an older build installed
-      // without a name takes one here.
-      // Read again after the snapshot, so a tile chosen while it ran is kept. `remove` shares this
-      // `serial` section, so the record cannot have gone in between.
-      const current = this.indexed(app);
-      const { tint, icon } = assignedTile(current);
-      const name = appNameFrom([current.name, spec.record.name]);
-      const updated: InstalledApp = { ...current, name, record: named(spec.record, name), tint, icon };
-      this.index.put(updated);
-      return updated;
-    });
+  private async addVersion(app: InstalledApp, repo: string, spec: UpdateSpec): Promise<InstalledApp> {
+    await this.store.snapshot(repo, versionFiles(spec), spec.prompt);
+    // `name` is deliberately NOT refreshed from `spec.record.name` here (they can differ —
+    // `mapWireRecord` sets `record.name = wire.name`): a rebuild leaves the name the app has on
+    // the grid as it was. Pinned: store-access.suite.ts §34. Only an app an older build installed
+    // without a name takes one here.
+    // Read again after the snapshot, so a tile chosen while it ran is kept. `remove` shares this
+    // `serial` section, so the record cannot have gone in between.
+    const current = this.indexed(app);
+    const { tint, icon } = assignedTile(current);
+    const name = appNameFrom([current.name, spec.record.name]);
+    const updated: InstalledApp = { ...current, name, record: named(spec.record, name), tint, icon };
+    this.index.put(updated);
+    return updated;
   }
 
   /** The active snapshot's bundle source for an entry (switching to its lineage first). */
@@ -454,27 +493,33 @@ export class StoreAccess {
   }
 
   /**
-   * What a change of `entry` is made from: its ACTIVE version's original source and words and the
-   * record that version runs with, read together in one `serial` section exactly as `activeLaunch`
-   * reads a launch, so a change request never describes one version's code with another's manifest
-   * (a caller's copy of the entry can be older than an Undo, or than a record write that failed).
+   * `entry` as its ACTIVE version makes it: that version's original source and words and the record
+   * it runs with, read together in one `serial` section exactly as `activeLaunch` reads a launch, so
+   * nothing describes one version's words with another's manifest (a caller's copy of the entry can be
+   * older than an Undo, or than a record write that failed). What the clarify and rewrite turns are
+   * told about the app being changed.
    *
-   * The active version, not the one a running realm happens to show: delivery builds on the active
-   * version (`build-lifecycle.ts#deliverResult` updates it at the tip, or continues from it behind
-   * the tip), so the request describes the version the change will follow. A running app is behind
-   * the active version only when a change landed and was not reloaded (or a switch landed over it);
-   * changing the code it shows would silently drop that landed change from the app's line.
+   * The active version, not the one a running realm happens to show: a running app is behind it only
+   * when a change landed and was not reloaded (or a switch landed over it), and changing the code it
+   * shows would silently drop that landed change from the app's line.
    */
-  async activeEdit(entry: InstalledApp): Promise<ActiveEdit> {
+  async activeEdit(entry: InstalledApp): Promise<VersionEdit> {
     return this.serial(storeIdOf(entry), async () => {
       const { active, app } = await this.readActive(entry);
-      const source = active.artifacts['source.ts'];
-      return {
-        app,
-        ...(source != null ? { source } : {}),
-        description: parsePromptEnvelope(active.prompt).text,
-        versionId: active.id,
-      };
+      return versionEditOf(app, active);
+    });
+  }
+
+  /** `entry` as its version `versionId` makes it, whichever version is active: what a change request
+   *  sends (`Change.base`). */
+  async versionEdit(entry: InstalledApp, versionId: string): Promise<VersionEdit> {
+    const repo = storeIdOf(entry);
+    return this.serial(repo, async () => {
+      const version = await this.store.getSnapshot(repo, versionId);
+      const declared = versionDeclaration(version);
+      this.keptDeclarations(repo).set(versionId, declared);
+      const app = this.index.get(entry.id) ?? entry;
+      return versionEditOf({ ...app, record: versionRecord(app.record, declared) }, version);
     });
   }
 
@@ -561,7 +606,7 @@ export class StoreAccess {
 
   /**
    * The schema every saved version declares, of every app whose code opens `entry`'s store: each
-   * entry of `entry`'s repo in its storage group (a rewind continuation shares it), over each one's
+   * entry of `entry`'s repo in its storage group (one an older build made to share it), over each one's
    * whole timeline, so it includes versions delivered and never opened and the ones a rollback left
    * behind. A version saved before versions kept their schema contributes nothing. A change request
    * sends the fields these declare that the store does not hold (`generation-request.ts`).
@@ -596,15 +641,18 @@ export class StoreAccess {
     return (await this.declarationOf(repo, id))?.schemaArtifact ?? null;
   }
 
+  /** What each version of `repo` read so far declares. */
+  private keptDeclarations(repo: string): Map<string, VersionDeclaration | null> {
+    const kept = this.declarations.get(repo) ?? new Map<string, VersionDeclaration | null>();
+    this.declarations.set(repo, kept);
+    return kept;
+  }
+
   /** What version `id` of `repo` declares (`parseDeclaration`; `null`: saved before versions kept
    *  their manifest), read from the store the first time only, and only its manifest and schema
    *  (the store's `declarationOf`), never its code. Runs inside the caller's `serial(repo)`. */
   private async declarationOf(repo: string, id: string): Promise<VersionDeclaration | null> {
-    let kept = this.declarations.get(repo);
-    if (kept == null) {
-      kept = new Map();
-      this.declarations.set(repo, kept);
-    }
+    const kept = this.keptDeclarations(repo);
     const known = kept.get(id);
     if (known !== undefined) return known;
     const declared = parseDeclaration(await this.store.declarationOf(repo, id));
@@ -706,30 +754,29 @@ export class StoreAccess {
     return { lineageId, declared };
   }
 
-  /** The index entry for a new lineage of `entry`'s repo, running the version it starts from with the
-   *  record that version declares (`versionRecord`), on the store `store` names. Its tile is the original's glyph with the tint
+  /** The index entry `id` for a new lineage of `entry`'s repo, running the version it starts from with
+   *  the record that version declares (`versionRecord`), on a store of its own. Its tile is the original's glyph with the tint
    *  farthest from the original's among the least used — read from the index now, so an override set since the caller
    *  read `entry` counts. No await may sit between this and the `index.put` that writes it, so two
    *  copies landing together cannot take the same tint. */
   private lineageEntry(
     entry: InstalledApp,
     repo: string,
+    id: string,
     from: { lineageId: string; declared: VersionDeclaration | null },
-    store: Pick<InstalledApp, 'storageGroupId' | 'dataCopied'>,
+    dataCopied: boolean,
   ): InstalledApp {
     const current = this.indexed(entry);
     const tile = copyTile(current, this.index.list());
-    const { lineageId } = from;
     return {
-      id: `${repo}__${lineageId}`,
+      id,
       name: entry.name,
       createdAt: this.now(),
       record: versionRecord(current.record, from.declared),
       storeId: repo,
-      lineageId,
+      lineageId: from.lineageId,
       forkedFrom: { id: entry.id, name: entry.name },
-      ...(store.storageGroupId != null ? { storageGroupId: store.storageGroupId } : {}),
-      ...(store.dataCopied ? { dataCopied: true } : {}),
+      ...(dataCopied ? { dataCopied: true } : {}),
       tint: tile.tint,
       icon: tile.icon,
     };
@@ -758,29 +805,47 @@ export class StoreAccess {
   async fork(entry: InstalledApp, versionId?: string, opts?: ForkOptions): Promise<InstalledApp> {
     const data = opts?.data ?? 'fresh';
     if (data !== 'fresh' && data !== 'copy') throw new Error(`cannot fork "${entry.id}": unknown data option "${String(data)}"`);
-    const seam = this.copyStorage && this.copyJournal ? { copy: this.copyStorage, journal: this.copyJournal } : undefined;
-    if (data === 'copy' && !seam) throw new Error(`cannot copy the data of "${entry.id}": this build has no data copy`);
-    return this.onIndexed(entry, async (source, repo) => {
-      const forked = await this.forkLineage(source, repo, versionId);
-      const copyAppId = `${repo}__${forked.lineageId}`;
-      if (this.idInUse(copyAppId)) {
-        // Fork ids are never reused while their repo lives; an entry here is a broken invariant,
-        // and both that entry and its store must stay as they are.
-        throw new DataCopyError('io', `cannot make a copy: an app already uses "${copyAppId}"`);
-      }
-      const commit = (): InstalledApp => {
-        const forkEntry = this.lineageEntry(source, repo, forked, data === 'copy' ? { dataCopied: true } : {});
-        this.index.put(forkEntry);
-        return forkEntry;
-      };
-      if (data === 'copy' && seam) return this.copyData(seam, this.engineAppId(source), copyAppId, commit);
-      await this.deleteStorage(copyAppId); // a stray file never leaks into a fresh copy
-      return commit();
-    });
+    return this.onIndexed(entry, (source, repo) => this.addCopy(source, repo, { versionId, data }));
   }
 
   /**
-   * The data step of a `'copy'` fork (copy-app-data D2, steps 2–6), inside the repo's `serial`
+   * Add an app made from `source`: a new lineage from `versionId` (or its active version), the
+   * `change` made on it when there is one, the copy's data, and only then its index entry, the one
+   * write that makes any of it an app. A process death before that write leaves nothing on the grid
+   * (a lineage no entry tracks, and a store the launch sweep deletes); after it, the copy is there
+   * with its data and its change. `id` is the entry's id when the caller already holds one (a
+   * change's attempt), else made from the new lineage. Runs inside the caller's `serial(repo)`.
+   */
+  private async addCopy(
+    source: InstalledApp,
+    repo: string,
+    copy: { versionId?: string; data: 'fresh' | 'copy'; id?: string; change?: UpdateSpec },
+  ): Promise<InstalledApp> {
+    const { data, change } = copy;
+    const seam = this.copyStorage && this.copyJournal ? { copy: this.copyStorage, journal: this.copyJournal } : undefined;
+    if (data === 'copy' && !seam) throw new Error(`cannot copy the data of "${source.id}": this build has no data copy`);
+    const forked = await this.forkLineage(source, repo, copy.versionId);
+    const id = copy.id ?? `${repo}__${forked.lineageId}`;
+    if (this.idInUse(id)) {
+      // Fork ids are never reused while their repo lives, and an attempt's id is minted for it; an
+      // entry here is a broken invariant, and both that entry and its store must stay as they are.
+      throw new DataCopyError('io', `cannot make a copy: an app already uses "${id}"`);
+    }
+    if (change) await this.store.snapshot(repo, versionFiles(change), change.prompt);
+    const commit = (): InstalledApp => {
+      const made = this.lineageEntry(source, repo, id, forked, data === 'copy');
+      const name = change ? appNameFrom([made.name, change.record.name]) : made.name;
+      const entry = change ? { ...made, name, record: named(change.record, name) } : made;
+      this.index.put(entry);
+      return entry;
+    };
+    if (data === 'copy' && seam) return this.copyData(seam, this.engineAppId(source), id, commit);
+    await this.deleteStorage(id); // a stray file never leaks into a fresh copy
+    return commit();
+  }
+
+  /**
+   * The data step of a `'copy'` (copy-app-data D2, steps 2–6), inside the repo's `serial`
    * section, for a `copyAppId` no entry uses: journal → stray guard → snapshot (verified by
    * `copyStorage`) → `commit` (the index entry) → clear the journal. A failure before the commit
    * deletes the copy's store and then clears the journal; when that delete fails the record stays,
@@ -824,26 +889,6 @@ export class StoreAccess {
     } catch (error_) {
       log.error(CHANNELS.app, 'a failed data copy could not be cleaned up yet', { appId: copyAppId, detail: messageOf(error_) });
     }
-  }
-
-  /**
-   * A rewind continuation (linked-apps "Rewind continuations share by default"; #53 D5): a new
-   * lineage from `entry`'s active snapshot whose entry joins `entry`'s storage group — the
-   * founder's own id, whether `entry` is the founder or already a member, so membership is never
-   * re-rooted at an intermediate member. The only creation path that can share a store; "Make a
-   * copy" goes through `fork`, which cannot. The group is read from the index's record for `entry`,
-   * and an app the index no longer holds is refused with `AppGoneError` before anything is written.
-   * Like `fork`, it never overwrites an entry: an id already in use is refused (`AppIdTakenError`).
-   */
-  async continueSharingData(entry: InstalledApp): Promise<InstalledApp> {
-    return this.onIndexed(entry, async (source, repo) => {
-      const forked = await this.forkLineage(source, repo, undefined);
-      const id = `${repo}__${forked.lineageId}`;
-      if (this.idInUse(id)) throw new AppIdTakenError(id);
-      const continuation = this.lineageEntry(source, repo, forked, { storageGroupId: this.engineAppId(source), dataCopied: source.dataCopied });
-      this.index.put(continuation);
-      return continuation;
-    });
   }
 
   /**

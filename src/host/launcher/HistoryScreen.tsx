@@ -34,7 +34,7 @@ import { InstalledApp } from './app-index';
 import { annotationBetween, buildHistoryRows, fieldsLeavingViewOnRestore, listVersions, type HistoryRow } from './history-logic';
 import type { ForkOptions, StoreAccess } from './store-access';
 import type { SwitchWords } from './version-switches';
-import { addedFieldsLine, COPY, historyVersionCount } from './copy';
+import { addedFieldsLine, COPY, historyVersionCount, sharesDataLine } from './copy';
 import {
   HISTORY_LOADING,
   RESTORE_DIFF_NONE,
@@ -92,9 +92,13 @@ export interface HistoryScreenProps {
    *  `previousId` in the shell's toast, worded from `words`; rejects when the switch failed. The shell
    *  owns that Undo, so it outlives History (`VersionSwitches`). */
   onUseVersion: (app: InstalledApp, versionId: string, words: SwitchWords, previousId: string | null, reread: () => Promise<void>) => Promise<void>;
+  /** The names of the apps `app` shares its saved data with (`sharesDataWith`); none for most. */
+  sharesWith?: readonly string[];
   /** Changes whenever the shell moved the app's version under History (an Undo): the rows are read again. */
   versionsMoved?: number;
 }
+
+const NO_APPS: readonly string[] = [];
 
 /** The row action in flight, which shows its busy words. */
 type RowBusy = { id: string; action: 'use-version' | 'make-copy' } | null;
@@ -329,7 +333,7 @@ function Prose({
   );
 }
 
-export default function HistoryScreen({ app, access, onBack, onChangeIt, onReport, canCopyData = false, hasSavedData, onFork, onOpen, onUseVersion, versionsMoved = 0 }: Readonly<HistoryScreenProps>) {
+export default function HistoryScreen({ app, access, onBack, onChangeIt, onReport, canCopyData = false, hasSavedData, onFork, onOpen, onUseVersion, sharesWith = NO_APPS, versionsMoved = 0 }: Readonly<HistoryScreenProps>) {
   const t = useTokens();
   const s = styles(t);
   const toast = useToast();
@@ -498,6 +502,11 @@ export default function HistoryScreen({ app, access, onBack, onChangeIt, onRepor
           <Text type="footnote" color="text-2">
             {loading ? ' ' : historyVersionCount(rows.length)}
           </Text>
+          {sharesWith.length > 0 ? (
+            <Text type="footnote" color="text-2">
+              {sharesDataLine(app.name, sharesWith)}
+            </Text>
+          ) : null}
         </View>
       </View>
     </View>

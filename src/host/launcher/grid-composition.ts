@@ -69,8 +69,10 @@ export interface ComposeOptions {
 }
 
 /** The name of a tile being made. The plan's proposed name is not carried by any record yet, so this
- *  is made from the description (`nameFromWords`). */
-export function attemptName(rec: Pick<PendingBuildRecord, 'prompt' | 'workingTitle'>): string {
+ *  is made from the description (`nameFromWords`). A copy being made takes the name of the app it is
+ *  of, which its record has (`startPendingBuild`). */
+export function attemptName(rec: Pick<PendingBuildRecord, 'prompt' | 'workingTitle' | 'copyOf'>): string {
+  if (rec.copyOf) return rec.workingTitle;
   return nameFromWords(rec.prompt) || rec.workingTitle;
 }
 

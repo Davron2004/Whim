@@ -69,6 +69,14 @@ export interface PendingBuildRecord {
    *  spawns no ghost tile (spec "Rebuild and edit attempts carry editingAppId and spawn no
    *  ghost"). */
   editingAppId?: string;
+  /** The version a change is made from (`Change.base`), written down before the request goes out: where
+   *  the change lands, and, after Whim was killed, how the next launch tells one that landed. Absent
+   *  for a new app, and on a change recorded by a build that did not write it. */
+  baseVersionId?: string;
+  /** Present when the change was asked for on a copy of an app: the app it is copied from and what the
+   *  copy's data starts as. The copy does not exist until the change lands on it, under this record's
+   *  `id`, so the record is a tile of its own meanwhile, and `editingAppId` is absent. */
+  copyOf?: { id: string; data: 'fresh' | 'copy' };
   /** True when no journal can be associated with this record's current attempt. */
   journalUnavailable?: true;
   /** Present only in state `interrupted`: the person stopped the attempt (Stop). Absent, an
@@ -93,6 +101,8 @@ export interface CreatePendingBuildInput {
   prompt: string;
   workingTitle: string;
   editingAppId?: string;
+  baseVersionId?: string;
+  copyOf?: PendingBuildRecord['copyOf'];
 }
 
 /** A new attempt was asked to write to an id whose attempt is still running in this process. Nothing
@@ -171,6 +181,8 @@ export class PendingBuildStore {
       createdAt: now,
       updatedAt: now,
       ...(input.editingAppId ? { editingAppId: input.editingAppId } : {}),
+      ...(input.baseVersionId ? { baseVersionId: input.baseVersionId } : {}),
+      ...(input.copyOf ? { copyOf: input.copyOf } : {}),
       journalUnavailable: true,
     };
     this.kv.set(PENDING_KEY(input.id), JSON.stringify(record));

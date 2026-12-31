@@ -59,6 +59,8 @@ export interface WhimSheetProps {
   /** A change of this app is being made: the send area gives way to "Changing…" and Stop the change,
    *  as the app's tile menu on Home offers, so a second change can't be sent over it. */
   changing: boolean;
+  /** That change goes onto a copy of the app, which is what is being made. */
+  copying?: boolean;
   onStopChange: () => void;
   /** A change of this app failed while this launch ran: the See why row shows, unless a newer change
    *  is being made (`changing`), the same state that gives the orb its `danger` dot. */
@@ -164,6 +166,7 @@ export function WhimSheet({
   version,
   newVersion,
   changing,
+  copying = false,
   onStopChange,
   failedChange,
   onSeeWhy,
@@ -206,8 +209,8 @@ export function WhimSheet({
         </GroupedSection>
       ) : null}
       {changing ? (
-        <GroupedSection on="sheet" header={COPY.tileChanging}>
-          <GroupedRow title={COPY.actionStopChange} icon="x" onPress={onStopChange} />
+        <GroupedSection on="sheet" header={copying ? COPY.whimSheetMakingCopy : COPY.tileChanging}>
+          <GroupedRow title={copying ? COPY.actionStop : COPY.actionStopChange} icon="x" onPress={onStopChange} />
         </GroupedSection>
       ) : (
         <SendArea text={text} onChangeText={onChangeText} onSend={onSend} />

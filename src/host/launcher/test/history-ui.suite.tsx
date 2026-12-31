@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import React from 'react';
 import TestRenderer from 'react-test-renderer';
 import { Harness } from './harness';
+import { rebuild } from './change-rig';
 import { addedFieldsLine, COPY } from '../copy';
 import HistoryScreen, { type HistoryScreenProps } from '../HistoryScreen';
 import HomeScreen from '../HomeScreen';
@@ -68,11 +69,10 @@ async function loggedVersions() {
   const amount = { amount: { id: 'f1', type: 'int' as const } };
   const store = createMemoryStore({ autoCompact: false });
   const access = new StoreAccess({ store, index: new AppIndex(new MapKVBackend()), now: () => Date.now() });
-  const app = await access.update(
-    await access.install({ id: 'log', name: 'Log', record: record(amount), bundleSource: 'V1', prompt: envelope('a spending log') }),
+  const app = await rebuild(access, await access.install({ id: 'log', name: 'Log', record: record(amount), bundleSource: 'V1', prompt: envelope('a spending log') }),
     { record: record(amount), bundleSource: 'V2', prompt: envelope('bigger numbers') },
   );
-  await access.update(app, { record: record({ ...amount, notes: { id: 'f2', type: 'text', default: '' } }), bundleSource: 'V3', prompt: envelope('add notes') });
+  await rebuild(access, app, { record: record({ ...amount, notes: { id: 'f2', type: 'text', default: '' } }), bundleSource: 'V3', prompt: envelope('add notes') });
   return { access, app };
 }
 
@@ -492,11 +492,10 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
     const amount = { amount: { id: 'f1', type: 'int' as const } };
     const store = createMemoryStore({ autoCompact: false });
     const access = new StoreAccess({ store, index: new AppIndex(new MapKVBackend()), now: () => Date.now() });
-    const app = await access.update(
-      await access.install({ id: 'log', name: 'Log', record: record(amount), bundleSource: 'V1', prompt: envelope('a spending log') }),
+    const app = await rebuild(access, await access.install({ id: 'log', name: 'Log', record: record(amount), bundleSource: 'V1', prompt: envelope('a spending log') }),
       { record: record(amount), bundleSource: 'V2', prompt: envelope('bigger numbers') },
     );
-    await access.update(app, { record: record({ ...amount, notes: { id: 'f2', type: 'text', default: '' } }), bundleSource: 'V3', prompt: envelope('add notes') });
+    await rebuild(access, app, { record: record({ ...amount, notes: { id: 'f2', type: 'text', default: '' } }), bundleSource: 'V3', prompt: envelope('add notes') });
     await withHistory(access, app, async (tree) => {
       await waitFor(() => rows(tree).length === 3, 'the versions to load');
       h.eq(await openRowAndReadLine(tree, 'bigger numbers'), 1, 'v2 has no notes: going there hides them, and the open row says so');
@@ -518,7 +517,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
     const store = createMemoryStore({ autoCompact: false });
     const access = new StoreAccess({ store, index: new AppIndex(new MapKVBackend()), now: () => Date.now() });
     const app = await access.install({ id: 'log', name: 'Log', record: record(amount), bundleSource: 'V1', prompt: envelope('a spending log') });
-    await access.update(app, { record: record({ ...amount, notes: { id: 'f2', type: 'text', default: '' } }), bundleSource: 'V2', prompt: envelope('add notes') });
+    await rebuild(access, app, { record: record({ ...amount, notes: { id: 'f2', type: 'text', default: '' } }), bundleSource: 'V2', prompt: envelope('add notes') });
     const words = (tree: Tree) => textSaying(row(tree, 'add notes'), '“add notes”');
     /** Where the words sit: every margin and padding between them and the screen's top-left corner. */
     const place = (n: Node) => {
@@ -857,7 +856,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
     try {
       const { access } = accessOver(state);
       const orig = await installApp(access, 'notes', SCHEMA, 'V1');
-      await access.update(orig, { record: orig.record, bundleSource: 'V2', prompt: envelope('bigger titles') });
+      await rebuild(access, orig, { record: orig.record, bundleSource: 'V2', prompt: envelope('bigger titles') });
       withEngine(state, access.engineAppId(orig), SCHEMA, (engine) => { engine.records.append('Notes', { title: 'written before the copy' }); });
       const opened: InstalledApp[] = [];
       await withHistory(access, orig, async (tree) => {
@@ -942,7 +941,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
     try {
       const { access } = accessOver(state);
       const orig = await installApp(access, 'notes', SCHEMA, 'V1');
-      await access.update(orig, { record: orig.record, bundleSource: 'V2', prompt: envelope('bigger titles') });
+      await rebuild(access, orig, { record: orig.record, bundleSource: 'V2', prompt: envelope('bigger titles') });
       const forks: unknown[] = [];
       const onFork: HistoryScreenProps['onFork'] = async (entry, id, opts) => { forks.push(opts); return access.fork(entry, id, opts); };
       await withHistory(access, orig, async (tree) => {
@@ -966,7 +965,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
     try {
       const { access, index } = accessOver(state);
       const orig = await installApp(access, 'notes', SCHEMA, 'V1');
-      await access.update(orig, { record: orig.record, bundleSource: 'V2', prompt: envelope('bigger titles') });
+      await rebuild(access, orig, { record: orig.record, bundleSource: 'V2', prompt: envelope('bigger titles') });
       fs.writeFileSync(fileOf(state, access.engineAppId(orig)), 'not a database, but not empty either');
       const opened: InstalledApp[] = [];
       await withHistory(access, orig, async (tree) => {
@@ -1413,7 +1412,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       await stackMoveEnds();
       const access: StoreAccess = tree.root.findByType(HistoryScreen).props.access;
       const firstCode = await access.activeBundle(app);
-      const changed = await access.update(app, { record: app.record, bundleSource: `${firstCode}\n// v2`, prompt: envelope('a second version') });
+      const changed = await rebuild(access, app, { record: app.record, bundleSource: `${firstCode}\n// v2`, prompt: envelope('a second version') });
       await TestRenderer.act(async () => home().props.onHistory(changed));
       await waitFor(() => rows(tree).length === 2, 'both versions');
       saveUserData(app.id);
@@ -1711,7 +1710,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       await restFor(MOVE_SETTLED_MS);
       const from = layoutCommits.length;
       const base = { appId: app.record.appId, name: app.record.name, manifest: { capabilities: [] } };
-      const newer = await access.update(app, { record: base, bundleSource: 'V4', prompt: envelope('make it quieter') });
+      const newer = await rebuild(access, app, { record: base, bundleSource: 'V4', prompt: envelope('make it quieter') });
       await reloadHistory(tree, access, newer);
       await waitFor(() => rows(tree).length === 4, 'the new version to be read');
       const views = rows(tree).flatMap((r) => [animatedAround(r), animatedAround(animatedAround(r))]);
@@ -1917,8 +1916,8 @@ async function counterWithLaterVersions(tree: Tree, counter: () => InstalledApp)
   const first = await access.activeBundle(counter());
   const codes = [first, `${first}\n// v2`, `${first}\n// v3`];
   const base = { appId: counter().record.appId, name: counter().record.name };
-  const second = await access.update(counter(), { record: { ...base, manifest: { capabilities: [] } }, bundleSource: codes[1], prompt: envelope('stop saving my glasses') });
-  await access.update(second, { record: { ...base, manifest: APP_RECORDS['pour-over-timer'].manifest }, bundleSource: codes[2], prompt: envelope('make it a pour-over timer') });
+  const second = await rebuild(access, counter(), { record: { ...base, manifest: { capabilities: [] } }, bundleSource: codes[1], prompt: envelope('stop saving my glasses') });
+  await rebuild(access, second, { record: { ...base, manifest: APP_RECORDS['pour-over-timer'].manifest }, bundleSource: codes[2], prompt: envelope('make it a pour-over timer') });
   await press(button(tree, COPY.backLabel));
   await stackMoveEnds();
   await waitFor(() => tree.root.findAllByType(HomeScreen).length === 1, 'Home');

@@ -11,13 +11,14 @@
  *
  * Three rules this module exists to hold in one place:
  *   • The launcher id for an attempt is decided BEFORE the request goes out (D3). A new install
- *     mints one; a rebuild's id IS the app being rebuilt (minting a fresh one would fork the app
- *     instead of updating it); a retry reuses the failed record's. Delivery consumes that id and
- *     never mints its own.
+ *     mints one, and so does a change asked for on a copy, which the copy then takes; a rebuild's id
+ *     IS the app being rebuilt; a retry reuses the failed record's. Delivery consumes that id.
+ *   • A change's record names the version it is made from, before the request goes out, and delivery
+ *     lands on that version, never on whatever is active by then (`StoreAccess.landChange`).
  *   • Delivery deletes the pending record only AFTER the store and the index have both been
  *     written (D5). A crash inside delivery therefore leaves a `building` record behind, which the
- *     next launch demotes to `interrupted` — degraded, never a lost app. When the new app itself was
- *     already written, the launch removes the record instead (`settleDeliveredAttempts`).
+ *     next launch demotes to `interrupted` — degraded, never a lost app. When the app or the change
+ *     was already written, the launch removes the record instead (`settleDeliveredAttempts`).
  *   • A failure PERSISTS the record; only a successful delivery, a user cancel or a user dismiss
  *     deletes it (`pending-builds` spec).
  *
@@ -29,14 +30,14 @@ import type { GenerationEvent, RunSummary, WireAppRecord } from '@whim/contract'
 import type { AppManifest, AppRecord } from '../bridge';
 import type { SchemaArtifact } from '../storage-engine';
 import type { AppIndex, InstalledApp } from './app-index';
-import type { StoreAccess } from './store-access';
+import type { Change, StoreAccess } from './store-access';
 import type { PendingBuildFailure, PendingBuildRecord, PendingBuildStore, PendingFailureRemedy } from './pending-builds';
 import type { MakingScreen, RunSignals } from './prompt-flow';
 import type { RunJournalStore, RunTerminalCounts } from './run-journal';
 import { accumulateRunAggregates, withLinePlace, withRestart, withTurnStart, workingTitleFromPrompt } from './prompt-flow';
 import { promptEnvelope } from './prompt-envelope';
 import { declaredTile } from './tile-identity';
-import { isAtTip } from './history-logic';
+import { listVersions } from './history-logic';
 import { bundleDefinesApp } from './bundle-validity';
 import { COPY } from './copy';
 import { log } from '../logging';
@@ -83,8 +84,8 @@ export function mapWireRecord(appId: string, wire: WireAppRecord): AppRecord {
 
 /** What an attempt needs to know about itself before the request goes out. */
 export interface AttemptStart {
-  /** Present when the attempt re-prompts an installed app — a rebuild, not a new install. */
-  editing?: InstalledApp;
+  /** Present when the attempt changes an installed app, or a copy of one, rather than making an app. */
+  change?: Change;
   /** The user's VERBATIM prompt (never the rewritten one) — what the record persists. */
   text: string;
   /** Reuse an already-allocated id instead of deciding one: Retry on a `failed`/`interrupted`
@@ -99,16 +100,22 @@ export interface AttemptStart {
  * still running is refused (`AttemptInFlight`, thrown by the store before anything is written).
  *
  * "Allocate the id for the attempt" means DECIDE the id this attempt writes to, not mint a fresh
- * one: a rebuild's id is the app it rebuilds, and a retry's is the record it retries. Only a
- * brand-new install has no id yet.
+ * one: a rebuild's id is the app it rebuilds, and a retry's is the record it retries. Only a new
+ * app has no id yet, and a copy the change is asked for on is one: its tile is named as the app it
+ * is a copy of, which is the name the copy takes.
  */
 export function startPendingBuild(pending: PendingBuildStore, start: AttemptStart): string {
-  const id = start.reuseId ?? start.editing?.id ?? freshAppId();
+  const { change } = start;
+  const { copy } = change?.base ?? {};
+  const rebuilds = copy === undefined ? change?.app.id : undefined;
+  const id = start.reuseId ?? rebuilds ?? freshAppId();
   pending.create({
     id,
     prompt: start.text,
-    workingTitle: workingTitleFromPrompt(start.text),
-    ...(start.editing ? { editingAppId: start.editing.id } : {}),
+    workingTitle: change && copy ? change.app.name : workingTitleFromPrompt(start.text),
+    editingAppId: rebuilds,
+    baseVersionId: change?.base.versionId,
+    ...(change && copy ? { copyOf: { id: change.app.id, data: copy } } : {}),
   });
   return id;
 }
@@ -182,11 +189,9 @@ export function journalStreamEvent(
 }
 
 /**
- * D5's delivery routing: a brand-new install (no `editing`), an in-place update when `editing`
- * is at the tip of its own history, or — when it has been restored behind its own tip — a
- * silent shared continuation (`continueSharingData`, no question asked per decision #52 D2 / the
- * `linked-apps` spec) followed by an update onto it. The ONLY three `StoreAccess` call shapes a
- * `result` event may produce (spec "Delivery only through StoreAccess").
+ * D5's delivery routing: a brand-new install (no `change`), or a change landed where the version it
+ * was made from says (`landChange`). The ONLY two `StoreAccess` calls a `result` event may produce
+ * (spec "Delivery only through StoreAccess").
  *
  * `text` is the user's VERBATIM prompt (not the rewritten one) and `summary` the run's summary
  * when it produced one — together the `{v:2, text, summary?}` envelope the snapshot tracks.
@@ -194,20 +199,18 @@ export function journalStreamEvent(
 export interface DeliverSpec {
   access: StoreAccess;
   /** The launcher id allocated at generation START (D3). A new install is written under THIS id;
-   *  delivery never mints one of its own. Ignored on the edit paths, whose id semantics are the
-   *  version store's (an at-tip update keeps the entry's id; a behind-tip continuation forks and
-   *  takes the fork's). */
+   *  delivery never mints one of its own, and so is a copy the change was asked for on. */
   appId: string;
-  editing?: InstalledApp;
+  change?: Change;
   text: string;
   wire: WireAppRecord;
   summary?: RunSummary;
 }
 
 export async function deliverResult(spec: DeliverSpec): Promise<InstalledApp> {
-  const { access, editing, wire } = spec;
+  const { access, change, wire } = spec;
   // The install-time guard (the stub-bundle incident): refuse BEFORE either `access.install` or
-  // `access.update` runs, while the previous good version (if any) is still the active one. A
+  // `access.landChange` runs, while the previous good version (if any) is still the active one. A
   // mount-time failure can only show a broken app; this one leaves the grid exactly as it was.
   if (!bundleDefinesApp(wire.bundle)) {
     log.error(CHANNELS.gen, 'delivered bundle defines no app, refusing to store it', {
@@ -217,7 +220,7 @@ export async function deliverResult(spec: DeliverSpec): Promise<InstalledApp> {
   }
   const prompt = promptEnvelope(spec.text, spec.summary);
 
-  if (!editing) {
+  if (!change) {
     // The tile comes from the wire's declaration; `install` assigns the tint against the apps
     // installed at the moment it writes.
     const record = mapWireRecord(spec.appId, wire);
@@ -225,14 +228,10 @@ export async function deliverResult(spec: DeliverSpec): Promise<InstalledApp> {
     return access.install({ id: spec.appId, name: record.name, record, bundleSource: wire.bundle, source: wire.source, prompt, example: false, tile });
   }
 
-  // The tile (tint, glyph, override) needs nothing here: `StoreAccess.update` carries it forward
-  // from the index, and writes down the tile a record from before tints was showing.
-  const record = mapWireRecord(editing.record.appId, wire);
-  if (await isAtTip(access, editing)) {
-    return access.update(editing, { record, bundleSource: wire.bundle, source: wire.source, prompt });
-  }
-  const continuation = await access.continueSharingData(editing);
-  return access.update(continuation, { record, bundleSource: wire.bundle, source: wire.source, prompt });
+  // The tile (tint, glyph, override) needs nothing here: `landChange` carries it forward from the
+  // index, and writes down the tile a record from before tints was showing.
+  const record = mapWireRecord(change.app.record.appId, wire);
+  return access.landChange(change, { record, bundleSource: wire.bundle, source: wire.source, prompt }, spec.appId);
 }
 
 /**
@@ -250,23 +249,34 @@ export async function deliverAndSettle(pending: PendingBuildStore, spec: Deliver
 
 /**
  * At launch, before any attempt is demoted or shown: settle the attempts that had already delivered
- * when Whim closed. `deliverAndSettle` installs the app and only then deletes the record, so a death
- * between the two leaves both under one id, and the tile would read Stopped over a finished app (and
- * a Try again be refused its id). A new app's id is minted for its attempt, so an installed app under
- * it is that attempt's delivery: the app stands, the run's journal becomes its last-run report and
- * the record goes. A change's record names an app that was installed before it, so it says nothing.
- * One that cannot be settled keeps its record for the next launch and does not stop the others.
+ * when Whim closed. `deliverAndSettle` lands the app and only then deletes the record, so a death
+ * between the two leaves both under one id, and the tile would read Stopped over a finished app, or
+ * "Change didn't work" over a change that is there (and a Try again would make it a second time).
+ * What landed stands, the run's journal becomes its app's last-run report and the record goes. One
+ * that cannot be settled keeps its record for the next launch and does not stop the others.
  */
-export function settleDeliveredAttempts(pending: PendingBuildStore, journal: RunJournalStore, index: AppIndex): void {
-  for (const { id, editingAppId } of pending.list()) {
-    if (editingAppId != null || !index.has(id)) continue;
+export async function settleDeliveredAttempts(pending: PendingBuildStore, journal: RunJournalStore, index: AppIndex, access: StoreAccess): Promise<void> {
+  for (const record of pending.list()) {
+    const { id } = record;
     try {
+      if (!(await hasLanded(record, index, access))) continue;
       journal.moveToLastRun(id, id);
       pending.delete(id);
     } catch (e) {
       log.warn(CHANNELS.gen, 'delivered attempt record could not be settled at launch', { pendingId: id, detail: messageOf(e) });
     }
   }
+}
+
+/** Whether an attempt's delivery is in place. A new app's id, or a copy's, is minted for its attempt, so
+ *  an installed app under it is that delivery. A change is on its app's own line: made from the
+ *  newest version, and the one change of its app at a time, so it landed exactly when a version
+ *  follows the one it was made from. A change that names no version (an older build's) can't tell. */
+async function hasLanded({ id, editingAppId, baseVersionId }: PendingBuildRecord, index: AppIndex, access: StoreAccess): Promise<boolean> {
+  if (editingAppId == null) return index.has(id);
+  const app = index.get(editingAppId);
+  if (app == null || baseVersionId == null) return false;
+  return (await listVersions(access, app)).findIndex((version) => version.id === baseVersionId) > 0;
 }
 
 /** Delivery can outlive the attempt that started it. Keep the pending mutation at this awaited
@@ -402,10 +412,10 @@ export function dropPendingBuild(pending: PendingBuildStore, id: string): void {
  * is not replayed: its answers were never persisted either, and inventing them would put words in
  * the user's mouth.
  */
-export function retryBuildScreen(rec: PendingBuildRecord, editing?: InstalledApp): MakingScreen {
+export function retryBuildScreen(rec: PendingBuildRecord, change?: Change): MakingScreen {
   return {
     kind: 'making',
-    ...(editing ? { editing } : {}),
+    ...(change ? { editing: change.app, base: change.base } : {}),
     text: rec.prompt,
     rewritten: rec.prompt,
     answers: {},

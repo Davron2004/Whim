@@ -14,6 +14,7 @@ import path from 'node:path';
 
 import type { GenerateRequest, WireAppRecord } from '@whim/contract';
 import { Harness } from './harness';
+import { changeFrom, sharerOf } from './change-rig';
 import { AppIndex, type InstalledApp } from '../app-index';
 import type { StoreAccess } from '../store-access';
 import { deliverResult } from '../build-lifecycle';
@@ -127,7 +128,7 @@ async function waterCounterChanged(state: DeviceState, access: StoreAccess, inde
     first.close();
   }
   for (const wire of deliveries) {
-    await deliverResult({ access, appId: 'unused', editing: index.get(WATER)!, text: `change it to ${wire.name}`, wire });
+    await deliverResult({ access, appId: 'unused', change: await changeFrom(access, index.get(WATER)!), text: `change it to ${wire.name}`, wire });
   }
   return (await access.timeline(index.get(WATER)!)).map((v) => v.id).reverse();
 }
@@ -167,7 +168,7 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
       });
       h.eq(tileOf(index.get(WATER)!), tileBefore, 'the tile does not move with the version');
 
-      const request = await buildGenerateRequest(access, readApplied(state), index.get(WATER)!, 'add a goal');
+      const request = await buildGenerateRequest(access, readApplied(state), await changeFrom(access, index.get(WATER)!), 'add a goal');
       h.eq(request.app?.manifest, APP_RECORDS[WATER].manifest, "changing it from v1 describes v1's manifest");
       h.eq(request.app?.schema, APP_RECORDS[WATER].schemaArtifact, "and v1's schema");
 
@@ -256,7 +257,7 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
       // What a seed left before this change: a snapshot of the bundle alone, and the index entry.
       const { id: v1 } = await state.store.snapshot(WATER, { 'bundle.js': APP_BUNDLES[WATER] }, 'count my glasses of water');
       index.put({ id: WATER, name: 'Water Counter', example: true, createdAt: 1, record: APP_RECORDS[WATER], lineageId: 'main' });
-      await deliverResult({ access, appId: 'unused', editing: index.get(WATER)!, text: 'change it', wire: await stubDelivery() });
+      await deliverResult({ access, appId: 'unused', change: await changeFrom(access, index.get(WATER)!), text: 'change it', wire: await stubDelivery() });
       const recordBefore = index.get(WATER)!.record;
       await access.rollback(index.get(WATER)!, v1);
       h.eq(index.get(WATER)!.record, recordBefore, 'the record is left as it was');
@@ -346,19 +347,22 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
     }
   });
 
-  await h.test('version record: a change landing behind the newest version, interrupted between its new line and its delivery, leaves an app that runs the version it started from with that version’s record', async () => {
+  await h.test('version record: a change landing on a copy of an older version, runs its own code and record on data of its own, and the app stays on the version it was on', async () => {
     const state = newDeviceState();
     try {
       const { access, index } = accessOver(state);
       const [v1] = await waterCounterChanged(state, access, index, [await stubDelivery(), pourOverDelivery()]);
       await access.rollback(index.get(WATER)!, v1);
-      const continuation = await access.continueSharingData(index.get(WATER)!); // the process dies here
-      const relaunched = new AppIndex(state.kv).get(continuation.id)!;
-      h.eq(relaunched.record.manifest.capabilities, ['storage'], "the new entry holds v1's record");
-      await within(state, access, relaunched, async (s) => {
-        h.eq(s.source, APP_BUNDLES[WATER], "and runs v1's code");
-        h.eq(await saved(s), { total: { found: true, value: 2 }, glasses: 2 }, 'on the shared data, which loads');
+      const change = await changeFrom(access, index.get(WATER)!, 'copy');
+      const delivery = waterWith(drinksWith({}));
+      const landed = await deliverResult({ access, appId: 'app-copy', change, text: 'a bigger glass icon', wire: delivery });
+      h.eq([landed.id, index.get('app-copy')], ['app-copy', landed], 'the copy is the attempt’s own id, indexed as returned');
+      await within(state, access, landed, async (s) => {
+        h.eq([s.source, await saved(s)], [delivery.bundle, { total: { found: true, value: 2 }, glasses: 2 }], 'it runs the change, with the data the app had');
         h.eq(await outcome(s, 'storage.records.append', { collection: 'Drinks', record: { at: 3 } }), { id: 3 }, 'and saves');
+      });
+      await within(state, access, index.get(WATER)!, async (s) => {
+        h.eq([s.source, await saved(s)], [APP_BUNDLES[WATER], { total: { found: true, value: 2 }, glasses: 2 }], 'the app is on the version it was on, without what the copy saved');
       });
     } finally {
       disposeDeviceState(state);
@@ -392,18 +396,22 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
       const { access, index } = accessOver(state);
       const [v1] = await waterCounterChanged(state, access, index, [waterWithAmountDelivery()]);
       await access.rollback(index.get(WATER)!, v1);
-      const request = await buildGenerateRequest(access, readApplied(state), index.get(WATER)!, 'add a note');
+      const request = await buildGenerateRequest(access, readApplied(state), await changeFrom(access, index.get(WATER)!), 'add a note');
       h.eq(readApplied(state)(WATER).collections[0].active.map((c) => c.id), ['f1'], 'setup: the store never created v2’s field');
       h.eq(burnedIdFloor(burnedOf(request)).c1, 2, 'the floor the server states counts the field v2 declares');
       h.eq(serverCheck(request, waterSource({ amount: { id: 'f2', type: 'text', default: "''" } })), ['type_change'], 'so the server refuses its id reused for another type');
       h.eq(serverCheck(request, waterSource({ note: { id: 'f3', type: 'text', default: "''" } })), [], 'and takes a new field above it');
       h.eq(serverCheck(request, fs.readFileSync(path.join(process.cwd(), 'fixtures/water-counter.app.tsx'), 'utf8')), [], 'while v1’s own schema, which never names it, is accepted');
 
-      // That change lands behind the newest version: on a new line sharing the data.
-      const continuation = await deliverResult({ access, appId: 'unused', editing: index.get(WATER)!, text: 'a bigger glass icon', wire: waterWith(drinksWith({})) });
-      h.ok(continuation.id !== WATER && access.engineAppId(continuation) === WATER, 'setup: a new line on the same data');
-      const next = await buildGenerateRequest(access, readApplied(state), continuation, 'add a mood');
+      // An app an older Whim made to share that data, by changing it here.
+      const sharer = await sharerOf(access, index, index.get(WATER)!);
+      const next = await buildGenerateRequest(access, readApplied(state), await changeFrom(access, sharer), 'add a mood');
       h.eq(burnedIdFloor(burnedOf(next)).c1, 2, 'its next change still counts v2’s field, on the line it shares the data with');
+
+      const onCopy = async (copy: 'fresh' | 'copy') => buildGenerateRequest(access, readApplied(state), await changeFrom(access, index.get(WATER)!, copy), 'add a mood');
+      h.eq((await onCopy('copy')).app?.appliedSchema, request.app?.appliedSchema, 'a change asked for on a copy with the data is written for the store the copy begins as');
+      const fresh = await onCopy('fresh');
+      h.eq([(fresh.app?.appliedSchema as { collections: unknown[] }).collections, burnedIdFloor(burnedOf(fresh)).c1], [[], 2], 'one that starts fresh is written for an empty store, its ids still above every id the versions declare');
     } finally {
       disposeDeviceState(state);
     }
@@ -415,7 +423,7 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
       const { access, index } = accessOver(state);
       const [v1] = await waterCounterChanged(state, access, index, [waterWithAmountDelivery()]);
       await access.rollback(index.get(WATER)!, v1);
-      const request = await buildGenerateRequest(access, readApplied(state), index.get(WATER)!, 'count the amount');
+      const request = await buildGenerateRequest(access, readApplied(state), await changeFrom(access, index.get(WATER)!), 'count the amount');
       const candidate = waterSource({ amount: { id: 'f2', type: 'int' } }); // v2's own field, no default
       const delivered = diffSchemas(readApplied(state)(WATER), drinksWithout({ f2: 'int' }));
       h.ok(delivered.kind === 'conflict' && delivered.errors.some((e) => e.kind === 'missing_default'), 'setup: the store would refuse to open that version');
@@ -479,7 +487,7 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
       await access.rollback(index.get(WATER)!, v1); // Use this version, then Back to Home
       const homeCopy = index.get(WATER)!;
       await access.rollback(homeCopy, v3); // Undo on Home's toast; Home is not refreshed
-      const request = await buildGenerateRequest(access, readApplied(state), homeCopy, 'add laps'); // Change it on the tile
+      const request = await buildGenerateRequest(access, readApplied(state), await changeFrom(access, homeCopy), 'add laps'); // Change it on the tile
       h.eq(request.app?.source, pourOverDelivery().source, 'the newest version’s code is sent');
       h.eq(request.app?.manifest.capabilities, APP_RECORDS['pour-over-timer'].manifest.capabilities, 'with its own capabilities');
       h.eq(request.app?.schema, {}, 'and no schema it never declared');
@@ -498,7 +506,7 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
       await access.rollback(index.get(WATER)!, v1);
       kv.failing = false;
       h.eq(index.get(WATER)!.record.manifest.capabilities, ['cues'], 'setup: the app list still holds the newest version’s record');
-      const request = await buildGenerateRequest(access, readApplied(state), index.get(WATER)!, 'Fix the error that stops this app.');
+      const request = await buildGenerateRequest(access, readApplied(state), await changeFrom(access, index.get(WATER)!), 'Fix the error that stops this app.');
       h.eq(request.app?.source, undefined, 'v1, a seeded example, has no source to send');
       h.eq(request.app?.manifest.capabilities, ['storage'], 'and is described with the storage it declares');
       h.eq(request.app?.schema, APP_RECORDS[WATER].schemaArtifact, 'and its own schema');
@@ -514,12 +522,12 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
       const versions = 30;
       await waterCounterChanged(state, access, index, Array.from({ length: versions - 1 }, () => waterWithAmountDelivery()));
       const reads = countSnapshotReads(state);
-      const first = await buildGenerateRequest(access, readApplied(state), index.get(WATER)!, 'add a note');
+      const first = await buildGenerateRequest(access, readApplied(state), await changeFrom(access, index.get(WATER)!), 'add a note');
       h.ok(reads.count <= versions, `the first request reads each version at most once (${reads.count} reads, ${versions} versions)`);
       h.eq(first.app?.declaredFields, [{ collection: 'c1', id: 'f2', type: 'int' }], 'and finds the field they declare');
       reads.count = 0;
-      await deliverResult({ access, appId: 'unused', editing: index.get(WATER)!, text: 'one more', wire: waterWithAmountDelivery() });
-      const second = await buildGenerateRequest(access, readApplied(state), index.get(WATER)!, 'add a mood');
+      await deliverResult({ access, appId: 'unused', change: await changeFrom(access, index.get(WATER)!), text: 'one more', wire: waterWithAmountDelivery() });
+      const second = await buildGenerateRequest(access, readApplied(state), await changeFrom(access, index.get(WATER)!), 'add a mood');
       h.eq(reads.count, 1, 'the next reads only the version saved since');
       h.eq(second.app?.declaredFields, first.app?.declaredFields, 'and sends the same fields');
     } finally {

@@ -4,8 +4,8 @@
  *  and takes touches, the orb's ember follows the stream, a landed change waits behind a toast, an
  *  orb dot and the sheet's row until Reload recreates the realm in place, a failed change says so
  *  without touching the running version, and closing the app leaves the change going. A change sent
- *  from behind the app's tip lands on its continuation, which Reload opens; another app finishing
- *  marks the orb. */
+ *  from an older version, for the newest, opens the app there first (where else it can go:
+ *  `older-version-ui.suite.tsx`); another app finishing marks the orb. */
 import TestRenderer from 'react-test-renderer';
 import { Harness } from './harness';
 import { COPY, changedTitle } from '../copy';
@@ -16,6 +16,7 @@ import AgeScreen from '../AgeScreen';
 import FailurePage from '../FailurePage';
 import MakingPage from '../MakingPage';
 import { DescribePage } from '../DescribePage';
+import { OlderVersionPage } from '../OlderVersionPage';
 import { PlanPage } from '../PlanPage';
 import { JOURNAL_KEY, RunJournalStore } from '../run-journal';
 import { AppIndex, type InstalledApp } from '../app-index';
@@ -109,13 +110,18 @@ export const orbState = (tree: Tree) => String(orb(tree).props.accessibilityLabe
 /** The activity the orb's ember is drawn at. */
 const orbActivity = (tree: Tree): number => orb(tree).findByType(Ember).props.activity;
 
-/** From the running app: orb → type → Send → Make the change, the change's stream open. */
+/** From the running app: orb → type → Send → Make the change, the change's stream open. On an older
+ *  version, the newest is the one to change. */
 export async function makeChange(tree: Tree, streams: readonly unknown[]): Promise<void> {
   const before = streams.length;
   await openSheet(tree);
   await typeWords(tree, WORDS);
   await press(button(tree, COPY.whimSheetSend));
-  await waitFor(() => planLoaded(tree), 'the change’s plan');
+  await waitFor(() => planLoaded(tree) || showing(tree, OlderVersionPage), 'the change’s plan');
+  if (showing(tree, OlderVersionPage)) {
+    await TestRenderer.act(async () => tree.root.findByType(OlderVersionPage).props.onNewest());
+    await waitFor(() => planLoaded(tree), 'the change’s plan');
+  }
   await press(button(tree, COPY.planBuildEdit));
   await waitFor(() => streams.length === before + 1, 'the change being made');
 }
@@ -159,11 +165,11 @@ async function runBehindTip(tree: Tree, app: InstalledApp): Promise<StoreAccess>
 /** A change landing for an app deleted meanwhile: where the app is, what the person is looking at, and
  *  whether storage refuses to remove the change's record and journal (the leftover purge, D8). */
 const DELETED_APP_CASES = [
-  { where: 'at its tip', view: 'watching its Making page', leftover: false },
-  { where: 'at its tip', view: 'on Home', leftover: false },
-  { where: 'at its tip', view: 'on Home', leftover: true },
-  { where: 'behind its tip', view: 'watching its Making page', leftover: false },
-  { where: 'behind its tip', view: 'on Home', leftover: false },
+  { where: 'on its newest version', view: 'watching its Making page', leftover: false },
+  { where: 'on its newest version', view: 'on Home', leftover: false },
+  { where: 'on its newest version', view: 'on Home', leftover: true },
+  { where: 'sent from an older version', view: 'watching its Making page', leftover: false },
+  { where: 'sent from an older version', view: 'on Home', leftover: false },
 ] as const;
 
 const deletedAppTitle = (c: (typeof DELETED_APP_CASES)[number]) =>
@@ -679,7 +685,7 @@ export async function runChangingInUseUiTests(h: Harness): Promise<void> {
           clear = refusePendingRemovals(() => refuse && leftover);
           const app = await openTipSplitter(tree);
           await paintRunningApp(tree);
-          if (where === 'behind its tip') {
+          if (where === 'sent from an older version') {
             // A change lands a minute later (a version's time is its commit's, to the second), so
             // there is an older version to go back to.
             await makeChange(tree, streams);
@@ -782,7 +788,7 @@ export async function runChangingInUseUiTests(h: Harness): Promise<void> {
   });
 
   for (const via of ['toast', 'row'] as const) {
-    await h.test(`changing in use: a change sent from an app running behind its own tip lands on its continuation with "<name> changed", the dot and the sheet’s row, and the ${via}’s Reload opens that continuation in place`, async () => {
+    await h.test(`changing in use: a change sent from an app on an older version, for its newest, lands on the app with "<name> changed", the dot and the sheet’s row, and the ${via}’s Reload opens it in place`, async () => {
       const streams: ReturnType<typeof sseStream>[] = [];
       let watching = false;
       const homeFrames: boolean[] = [];
@@ -802,13 +808,15 @@ export async function runChangingInUseUiTests(h: Harness): Promise<void> {
             await dismissToast(tree);
           }
           await runBehindTip(tree, app);
-          const launch = runningApp(tree).props.tappedAt;
+          const older = runningApp(tree).props.tappedAt;
           await makeChange(tree, streams);
+          await waitFor(() => runningApp(tree).props.tappedAt !== older, 'the app opened again on its newest version');
+          await paintRunningApp(tree);
+          const launch = runningApp(tree).props.tappedAt;
           Date.now = () => realNow() + 180_000;
           await landChange(tree, kv, streams, 2);
 
-          const continuation = new AppIndex(kv).list().find((entry) => entry.name === APP_NAME && entry.id !== app.id);
-          h.ok(continuation !== undefined, 'the change landed on a new entry continuing the restored version');
+          h.eq(new AppIndex(kv).list().filter((entry) => entry.name === APP_NAME).map((entry) => entry.id), [app.id], 'the change landed on the app itself');
           h.ok(runningApp(tree).props.tappedAt === launch && runningApp(tree).props.installedApp.id === app.id, 'the app runs on as it was');
           h.eq(toastOf(tree), { message: changedTitle(APP_NAME), action: COPY.actionReload }, '"Tip Splitter changed", with Reload');
           h.eq(orbState(tree), COPY.orbStateReady, 'the orb carries the new-version dot');
@@ -820,10 +828,10 @@ export async function runChangingInUseUiTests(h: Harness): Promise<void> {
 
           watching = true;
           await (via === 'toast' ? pressToastAction(tree) : press(button(tree, RELOAD_ROW)));
-          await waitFor(() => showing(tree, MiniAppView) && runningApp(tree).props.tappedAt !== launch, 'the continuation to open');
+          await waitFor(() => showing(tree, MiniAppView) && runningApp(tree).props.tappedAt !== launch, 'the new version to open');
           await settle();
           watching = false;
-          h.eq(runningApp(tree).props.installedApp.id, continuation?.id, 'Reload opens the entry the change landed on');
+          h.eq(runningApp(tree).props.installedApp.id, app.id, 'Reload opens the app on it');
           h.ok(homeFrames.length > 0 && homeFrames.every((shown) => !shown), `in place: no frame shows Home (${homeFrames.length} frames)`);
           h.eq(orbState(tree), '', 'on the new version the orb is at rest');
         });
@@ -859,45 +867,6 @@ export async function runChangingInUseUiTests(h: Harness): Promise<void> {
       await waitFor(() => hasButton(tree, RELOAD_ROW), 'the Reload row, in the sheet as it is open');
       h.eq(controlsIn(tree)[0], RELOAD_ROW, 'on top of the sheet');
     });
-  });
-
-  await h.test('changing in use: the "<name> changed" toast’s Reload, pressed after the app was opened again behind its tip, opens the continuation the toast told of', async () => {
-    const streams: ReturnType<typeof sseStream>[] = [];
-    const realNow = Date.now;
-    try {
-      await withLauncher({ examples: true, server: streamingServer(streams) }, async ({ tree, kv }) => {
-        const app = await openTipSplitter(tree);
-        await paintRunningApp(tree);
-        for (const at of [0, 1]) {
-          await makeChange(tree, streams);
-          Date.now = () => realNow() + 60_000 * (at + 1);
-          await landChange(tree, kv, streams, at);
-          await dismissToast(tree);
-        }
-        await runBehindTip(tree, app);
-        await makeChange(tree, streams);
-        Date.now = () => realNow() + 180_000;
-        await landChange(tree, kv, streams, 2);
-        const continuation = new AppIndex(kv).list().find((entry) => entry.name === APP_NAME && entry.id !== app.id);
-        h.ok(continuation !== undefined, 'the change landed on a new entry continuing the restored version');
-
-        await openSheet(tree);
-        await press(button(tree, COPY.whimSheetBackToApps));
-        await tap(() => home(tree).props.onOpen(app));
-        await waitFor(() => showing(tree, MiniAppView), 'the app to open again');
-        await paintRunningApp(tree);
-        const reopened = runningApp(tree).props.tappedAt;
-        h.eq(runningApp(tree).props.installedApp.id, app.id, 'the app opened again, still behind its tip');
-        h.eq(toastOf(tree), { message: changedTitle(APP_NAME), action: COPY.actionReload }, 'the toast still offers Reload');
-
-        await pressToastAction(tree);
-        await waitFor(() => showing(tree, MiniAppView) && runningApp(tree).props.tappedAt !== reopened, 'Reload to open');
-        await settle();
-        h.eq(runningApp(tree).props.installedApp.id, continuation?.id, 'Reload opens the entry the change landed on');
-      });
-    } finally {
-      Date.now = realNow;
-    }
   });
 
   await h.test('changing in use: another app finishing while one runs puts the ember dot on the orb, reloads nothing and covers nothing; the dot goes with that launch', async () => {

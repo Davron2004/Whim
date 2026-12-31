@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 
 import { Harness } from './harness';
+import { changeFrom, rebuild, sharerOf } from './change-rig';
 import type { InstalledApp } from '../app-index';
 import type { StoreAccess } from '../store-access';
 import { buildGenerateRequest } from '../generation-request';
@@ -88,7 +89,7 @@ async function evolvedOriginal(state: DeviceState, access: StoreAccess): Promise
     engine.kv.set('theme', 'dark');
   });
   const [v1] = await access.history(installed);
-  const a = await access.update(installed, {
+  const a = await rebuild(access, installed, {
     record: { ...installed.record, schemaArtifact: V2 },
     bundleSource: 'V2',
     prompt: 'a V2',
@@ -154,7 +155,7 @@ export async function runDataCopyTests(h: Harness): Promise<void> {
       }
       h.eq(columnTypes(readApplied(state)(d.id), 'c1'), columnTypes(readApplied(state)('a'), 'c1'), "its union still holds every field A ever had");
 
-      const request = await buildGenerateRequest(access, readApplied(state), d, 'add a field');
+      const request = await buildGenerateRequest(access, readApplied(state), await changeFrom(access, d), 'add a field');
       h.eq(burnedIdFloor(request.app?.appliedSchema as unknown as AppliedSchema), floorAtCopy, "its next generation's floor is A's at copy time");
     } finally {
       disposeDeviceState(state);
@@ -203,8 +204,8 @@ export async function runDataCopyTests(h: Harness): Promise<void> {
     try {
       const { access, index } = accessOver(state);
       const { a } = await evolvedOriginal(state, access);
-      // A #52 shared copy has the record a continuation has today: the founder's id as its group.
-      const b = await access.continueSharingData(a);
+      // A #52 shared copy has the founder's id as its group.
+      const b = await sharerOf(access, index, a);
       h.eq(access.engineAppId(b), 'a', 'precondition: B is in A\'s group');
       withEngine(state, access.engineAppId(b), V2, (engine) => engine.records.append('Notes', { title: 'from B', body: 'b', pinned: false, score: 0 }));
       h.eq(titles(state, access.engineAppId(a), V2).at(-1), [13, 'from B'], 'A reads what B wrote: they still share one store');
@@ -229,9 +230,9 @@ export async function runDataCopyTests(h: Harness): Promise<void> {
   await h.test('data-copy: deleting a sharer keeps its founder\'s data (a legacy group, either order)', async () => {
     const state = newDeviceState();
     try {
-      const { access } = accessOver(state);
+      const { index, access } = accessOver(state);
       const { a } = await evolvedOriginal(state, access);
-      const b = await access.continueSharingData(a);
+      const b = await sharerOf(access, index, a);
       await access.remove(b);
       h.eq(titles(state, access.engineAppId(a), V2), PRE_COPY, 'A keeps the group\'s data when B is deleted');
     } finally {
@@ -242,9 +243,9 @@ export async function runDataCopyTests(h: Harness): Promise<void> {
   await h.test('data-copy census: no fork option combination, from a grouped or ungrouped app, sets a storage group', async () => {
     const state = newDeviceState();
     try {
-      const { access } = accessOver(state);
+      const { index, access } = accessOver(state);
       const { a, v1 } = await evolvedOriginal(state, access);
-      const grouped = await access.continueSharingData(a);
+      const grouped = await sharerOf(access, index, a);
       const options: unknown[] = [undefined, {}, { data: 'fresh' }, { data: 'copy' }, { shareData: true }, { shareData: true, data: 'copy' }, { shareData: true, data: 'fresh' }];
       let made = 0;
       for (const source of [a, grouped]) {

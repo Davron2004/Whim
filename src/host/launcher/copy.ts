@@ -72,6 +72,9 @@ export const COPY = {
   tileChanging: 'Changing…',
   tileChangeFailed: 'Change didn’t work',
   tileCopy: 'Copy',
+  /** A ready app that reads and writes the same saved data as another: one an older Whim made by
+   *  changing an earlier version, and the app it came from. History and Ready name the other. */
+  tileSharesData: 'Shares data',
   /** An app delivered without a name, from a description with no words to make one from. */
   appUnnamed: 'Your app',
   tileHintOpens: 'Opens the app',
@@ -132,6 +135,12 @@ export const COPY = {
   /** Change mode's field placeholder — `homeComposerPlaceholder` stays the new-app one (it is
    *  shared with the home screen's own composer). */
   composePlaceholderEdit: 'Add, change, or remove something…',
+  /** A change asked for while the app is on an older version (system.md §9 Older version): where it
+   *  should go, asked before anything is sent. */
+  olderVersionTitle: 'You’re on an older version',
+  olderVersionNewest: 'Change the newest version',
+  olderVersionCopy: 'Change a copy of this one',
+  olderVersionFailed: 'Couldn’t go to the newest version. Try again.',
   planHeadline: 'Here’s the plan',
   /** Change mode's plan headline — the SAME approval gate, over a change instead of a new app. */
   planHeadlineEdit: 'Here’s the change',
@@ -196,6 +205,8 @@ export const COPY = {
   /** The stream dropped before its end (#151): never a suggestion to reword. */
   failureConnection: 'I lost the connection to the server partway through.',
   failureOfflineNotice: 'Offline. Try again turns on when you’re back online.',
+  /** A change asked for on a copy of an app that was deleted before the copy could be made. */
+  failureCopyOfDeleted: 'The app this was to be a copy of was deleted.',
   failureOtherAppsUntouched: 'Your other apps are untouched',
   failureCurrentVersionWorks: 'Your current version still works',
   /** A plan request no server answered (system.md §8: a connection problem before anything was
@@ -274,6 +285,8 @@ export const COPY = {
   /** The send field's placeholder and screen-reader name, and its arrow button. */
   whimSheetAsk: 'What should change?',
   whimSheetSend: 'Send',
+  /** In the send area's place while a change asked for on a copy of the running app is made. */
+  whimSheetMakingCopy: 'Making your copy…',
   whimSheetBackToApps: 'Back to your apps',
 
   // ── the report screen (content-reporting; design D13/D14) ───────────────────
@@ -554,7 +567,7 @@ export const COPY_KINDS: Readonly<Record<keyof typeof COPY, CopyKind>> = {
   actionWhatHappened: 'control', actionTryAgain: 'control', actionDiscard: 'control', actionDiscardChange: 'control',
   actionDiscardAll: 'control', actionUpdateWhim: 'control', cancel: 'control',
   tileMaking: 'prose', tileStuck: 'prose', tileQueued: 'prose', tileFailed: 'prose', tileStopped: 'prose', tileNeedsUpdate: 'prose',
-  tileChanging: 'prose', tileChangeFailed: 'prose', tileCopy: 'prose', appUnnamed: 'prose', tileHintOpens: 'prose', tileHintProgress: 'prose',
+  tileChanging: 'prose', tileChangeFailed: 'prose', tileCopy: 'prose', tileSharesData: 'prose', appUnnamed: 'prose', tileHintOpens: 'prose', tileHintProgress: 'prose',
   tileHintFailure: 'prose', tileHintUpdate: 'prose', tileHintOlder: 'prose', tileMenuAction: 'control', olderTitle: 'prose',
   toastUndo: 'control', discardedToast: 'prose', undoTooLateToast: 'prose', removeFailed: 'prose', copyMadeToast: 'prose', copyFailedToast: 'prose',
   copyQuestionTitle: 'prose', copyQuestionData: 'control', copyQuestionFresh: 'control', copyQuestionFreshSubtitle: 'prose',
@@ -563,7 +576,8 @@ export const COPY_KINDS: Readonly<Record<keyof typeof COPY, CopyKind>> = {
   customizeSearchEmpty: 'prose', customizeReset: 'control', interruptedBuildReason: 'prose', backLabel: 'control',
   sheetClose: 'control', toastDismiss: 'control', fieldClear: 'control',
   flowContinue: 'control', composeHeadline: 'prose', composeHeadlineEdit: 'prose', composeHelper: 'prose',
-  composePlaceholderEdit: 'control', planHeadline: 'prose', planHeadlineEdit: 'prose', planChoicesHeader: 'prose',
+  composePlaceholderEdit: 'control', olderVersionTitle: 'prose', olderVersionNewest: 'control',
+  olderVersionCopy: 'control', olderVersionFailed: 'prose', planHeadline: 'prose', planHeadlineEdit: 'prose', planChoicesHeader: 'prose',
   planMakeHeader: 'prose', planMakeHeaderEdit: 'prose', clarifyPickMany: 'prose', clarifyDecide: 'control',
   clarifyOtherPlaceholder: 'control', planQuestionReopenHint: 'prose', planBuild: 'control', planBuildEdit: 'control',
   planBusy: 'control', planRowSave: 'control', planRowEdited: 'prose', planRowEditHint: 'prose', planRowFieldLabel: 'prose',
@@ -574,7 +588,7 @@ export const COPY_KINDS: Readonly<Record<keyof typeof COPY, CopyKind>> = {
   makingTimeLonger: 'prose', makingTimeSlow: 'prose', makingQueuedNext: 'prose', readyOnHome: 'prose', readyChanged: 'prose',
   readyOpen: 'control', readyDone: 'control', failureTitle: 'prose', failureChangeDescription: 'control',
   failureTryAgainAsIs: 'control', failureStopped: 'prose', failureNeedsUpdate: 'prose', failureConnection: 'prose',
-  failureOfflineNotice: 'prose', failureOtherAppsUntouched: 'prose', failureCurrentVersionWorks: 'prose', planOffline: 'prose',
+  failureOfflineNotice: 'prose', failureCopyOfDeleted: 'prose', failureOtherAppsUntouched: 'prose', failureCurrentVersionWorks: 'prose', planOffline: 'prose',
   timelineTitle: 'prose', timelineEmpty: 'prose', timelineStillGoing: 'prose', timelineDidNotFinish: 'prose',
   timelineStagePlan: 'prose', timelineStageGenerate: 'prose', timelineStageCheck: 'prose', timelineStageRun: 'prose',
   timelineStageRepair: 'prose',
@@ -587,7 +601,7 @@ export const COPY_KINDS: Readonly<Record<keyof typeof COPY, CopyKind>> = {
   orbMenuOpenLabel: 'control', orbStateChanging: 'prose', orbStateReady: 'prose', orbStateFinished: 'prose',
   orbStateFailed: 'prose', orbMoveCorner: 'control',
   whimSheetNewVersion: 'control', actionReload: 'control', changeFailedToast: 'prose', toastSeeWhy: 'control',
-  whimSheetAsk: 'control', whimSheetSend: 'control', whimSheetBackToApps: 'control',
+  whimSheetAsk: 'control', whimSheetSend: 'control', whimSheetMakingCopy: 'prose', whimSheetBackToApps: 'control',
   reportScreenTitle: 'control', historyReportAction: 'control', reportReasonEyebrow: 'prose', reportReasonBroken: 'control',
   reportReasonWrongResult: 'control', reportReasonHardToUse: 'control', reportReasonHarmful: 'control',
   reportReasonOffensive: 'control', reportReasonOther: 'control', reportNotePlaceholder: 'control', reportPreviewTitle: 'prose',
@@ -637,9 +651,10 @@ export const COPY_KINDS: Readonly<Record<keyof typeof COPY, CopyKind>> = {
 export const COMPOSED_KINDS: Readonly<Record<string, CopyKind>> = {
   composePlaceholder: 'control', composerContinueLine: 'control', tileOlderLine: 'control',
   crashFixWords: 'person', quotedWords: 'person', historyQuotedPrompt: 'person',
-  copyQuestionDataSubtitle: 'prose', deletedToast: 'prose', discardedManyToast: 'prose', serverProbeLabel: 'prose',
+  copyQuestionDataSubtitle: 'prose', olderVersionLine: 'prose', olderVersionNewestSubtitle: 'prose',
+  olderVersionCopySubtitle: 'prose', copyOfName: 'prose', sharesDataLine: 'prose', deletedToast: 'prose', discardedManyToast: 'prose', serverProbeLabel: 'prose',
   addedFieldsLine: 'prose', makingTitle: 'prose', makingRepairLine: 'prose', makingQueueLine: 'prose',
-  makingStallLine: 'prose', failureCouldntRunLine: 'prose', readyTitle: 'prose', changedTitle: 'prose',
+  makingStallLine: 'prose', failureCouldntRunLine: 'prose', readyTitle: 'prose', copyReadyTitle: 'prose', changedTitle: 'prose',
   appCrashedTitle: 'prose', composeHeadline: 'prose', planHeadline: 'prose', planMakeHeader: 'prose',
   workingPlanPhrase: 'prose', editingEyebrow: 'prose', whimSheetVersionLine: 'prose', historyVersionCount: 'prose',
   historyRowMeta: 'prose', versionSwitchToast: 'prose', reportRecipientLine: 'prose', reportCodeLine: 'prose',
@@ -988,6 +1003,38 @@ export function copyQuestionDataSubtitle(name: string): string {
   return `Starts with what ${name} has saved now.`;
 }
 
+/** The app's place among its versions, and the question. */
+export function olderVersionLine(name: string, current: number, newest: number): string {
+  return `${name} is on version ${formatCount(current)} of ${formatCount(newest)}. Where should your change go?`;
+}
+
+/** What choosing the newest version does to the app. */
+export function olderVersionNewestSubtitle(name: string, current: number, newest: number): string {
+  return `${name} goes to version ${formatCount(newest)} first. Version ${formatCount(current)} stays in History.`;
+}
+
+/** What choosing the copy makes, and that the app is left alone. */
+export function olderVersionCopySubtitle(name: string, current: number): string {
+  return `A new app made from version ${formatCount(current)}, with your change. ${name} stays as it is.`;
+}
+
+/** A copy that isn't made yet, named where the app being changed would be: "Changing a copy of Pour Timer". */
+export function copyOfName(name: string): string {
+  return `a copy of ${name}`;
+}
+
+/** The apps an app shares its saved data with, on its History and Ready pages. An older Whim gave both
+ *  the same name, so one of the app's own name is said to be the other one. */
+export function sharesDataLine(name: string, others: readonly string[]): string {
+  const same = others.filter((other) => other === name).length;
+  const named = others.filter((other) => other !== name);
+  if (same === 1) named.push(`your other ${name}`);
+  else if (same > 1) named.push(`your ${formatCount(same)} other apps named ${name}`);
+  const last = named.pop() ?? '';
+  const listed = named.length > 0 ? `${named.join(', ')} and ${last}` : last;
+  return `Shares its saved data with ${listed}`;
+}
+
 /** The Settings screen's save-time probe result (server-connectivity, design.md decision 1;
  *  `server-probe.ts`'s `ProbeResult`). Kept as the bare literal union rather than importing
  *  `ProbeResult` — `copy.ts` stays free of any non-`react`/non-`react-native` module dependency,
@@ -1034,6 +1081,12 @@ export function legalLanguageName(language: LegalLanguage): string {
 /** "<App name> is ready": the toast when a run delivers with the making sheet closed. */
 export function readyTitle(name: string): string {
   return `${name} is ready`;
+}
+
+/** The toast when a change asked for on a copy is done: the copy is named as its app is, so it is said to
+ *  be the copy. */
+export function copyReadyTitle(name: string): string {
+  return `Your copy of ${name} is ready`;
 }
 
 /** "<App name> changed": the toast when a change lands while its app runs; it offers Reload. */

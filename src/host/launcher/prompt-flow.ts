@@ -2,7 +2,8 @@
  * prompt-flow — the pure page machine behind the making sheet (design-system-v1 D15; `prompt-flow`
  * spec "The making flow is one sheet with four pages").
  *
- * `describe → plan → making → ready | failure`. Clarify and plan are ONE page: Continue on
+ * `describe → plan → making → ready | failure`, with one page between Describe and Plan when the app
+ * being changed is on an older version (`OlderVersionScreen`): where the change should go. Clarify and plan are ONE page: Continue on
  * Describe fires the clarify exchange, the questions render as they land, and the rewrite starts at
  * once with every question delegated (`decide: true`). Forward moves are gated by the page's one
  * bottom action and carry a request; backward moves are immediate and lossless. This module holds
@@ -17,6 +18,8 @@
 
 import type { Clarification, ClarifyQuestion, ClarifyResponse, GenerationEvent, PlanRow, RewriteResponse } from '@whim/contract';
 import type { InstalledApp } from './app-index';
+import type { VersionStanding } from './history-logic';
+import type { Change, ChangeBase } from './store-access';
 import type { RunAggregates, RunJournalEntry } from './run-journal';
 import { COPY } from './copy';
 import { GenerationClientError } from './transport-shared';
@@ -110,6 +113,28 @@ export interface DescribeScreen {
   /** The plan page this one was reached back from, with its answers and any edits. Continue returns
    *  to it while the words are unchanged; a change of the words drops it. */
   kept?: PlanScreen;
+  /** Where the change these words ask for goes, once that is settled, so Continue doesn't ask again;
+   *  other words are another change, and drop it. */
+  base?: ChangeBase;
+}
+
+/**
+ * The app is on an older version, and the words ask for a change of it: where it should go, asked
+ * before anything is sent (owner direction on decision #82). `where`: change the newest version, which
+ * the app goes to first, or a copy of the version it is on. `data`: the copy's one more question,
+ * whether it starts with the app's saved data, on a page of its own in the same sheet and only when
+ * the app has saved any.
+ */
+export interface OlderVersionScreen {
+  kind: 'older-version';
+  editing: InstalledApp;
+  text: string;
+  standing: VersionStanding;
+  ask: 'where' | 'data';
+  /** The app is on its way to its newest version. */
+  switching?: true;
+  /** It could not be put there: the page stays, and says so. */
+  failed?: true;
 }
 
 /** Why a plan page could not get the request it needs (the phone could not reach the server, or it
@@ -125,6 +150,8 @@ export interface PlanProblem {
 export interface PlanScreen {
   kind: 'plan';
   editing?: InstalledApp;
+  /** What a change is made from and where it goes; set with `editing`. */
+  base?: ChangeBase;
   text: string;
   /** The clarify questions, at most three, once they have landed. */
   questions: readonly FlowQuestion[];
@@ -158,6 +185,8 @@ export interface PlanScreen {
 export interface MakingScreen {
   kind: 'making';
   editing?: InstalledApp;
+  /** What a change is made from and where it goes; set with `editing`. */
+  base?: ChangeBase;
   /** The run's own journal id (its launcher id), set once the attempt exists: the key the sheet
    *  shows this run's page under, so one run's page never shows another's progress. */
   runId?: string;
@@ -183,9 +212,10 @@ export interface MakingScreen {
 
 export interface ReadyScreen {
   kind: 'ready';
-  editing?: InstalledApp;
+  /** The delivered app was already on the home screen: the run changed it, rather than adding one. */
+  changed: boolean;
   /** The run this page closes, so the page keeps the key it was made under (`pageKeyOf`) even when
-   *  the app was delivered under another id (a change made onto a copy). */
+   *  the app was delivered under another id. */
   runId?: string;
   /** The person's words, quoted under the name. */
   text: string;
@@ -193,7 +223,17 @@ export interface ReadyScreen {
   app: InstalledApp;
 }
 
-export type FlowScreen = DescribeScreen | PlanScreen | MakingScreen | ReadyScreen;
+export type FlowScreen = DescribeScreen | OlderVersionScreen | PlanScreen | MakingScreen | ReadyScreen;
+
+/** The change a page asks for, or `undefined` on a page making a new app. */
+export function changeOf(screen: { readonly editing?: InstalledApp; readonly base?: ChangeBase }): Change | undefined {
+  return screen.editing && screen.base ? { app: screen.editing, base: screen.base } : undefined;
+}
+
+/** Whether a page's change goes onto a copy of the app rather than the app itself. */
+export function onCopy(screen: { readonly base?: ChangeBase }): boolean {
+  return screen.base?.copy !== undefined;
+}
 
 /** The failure page's state as the sheet keys it: the run it is about, by whichever id survived. */
 export interface FailedRunKey {
@@ -206,7 +246,8 @@ export interface FailedRunKey {
 /**
  * What a sheet page is shown under, so a page never shows another run's progress (spec "The sheet
  * SHALL be keyed by the run's own journal id"): the draft pages under the draft they belong to (one
- * per app being changed, one for a new app), and a run's pages under the run's own journal id —
+ * per app being changed, one for a new app; the copy's data question is a page after the first, so it
+ * opens at its own top), and a run's pages under the run's own journal id —
  * the launcher id the attempt was started with, which is also the delivered app's id.
  */
 export function pageKeyOf(screen: FlowScreen | FailedRunKey): string {
@@ -214,6 +255,8 @@ export function pageKeyOf(screen: FlowScreen | FailedRunKey): string {
     case 'describe':
     case 'plan':
       return `draft:${screen.editing?.id ?? 'new'}`;
+    case 'older-version':
+      return `draft:${screen.editing.id}:${screen.ask}`;
     case 'making':
       return `run:${screen.runId ?? 'starting'}`;
     case 'ready':
@@ -234,13 +277,14 @@ export function describeStep(editing?: InstalledApp, text = ''): DescribeScreen 
  * the text ... SHALL clear the notice"). A `sender`-landing notice (`neutral` — an availability or
  * limit refusal, unrelated to what is being retyped) survives a text edit; it clears only when its
  * window ends or the user leaves the page. New words are a new idea: the plan page the screen was
- * reached back from is dropped with its answers.
+ * reached back from is dropped with its answers, and so is where the change was to go.
  */
 export function describeTextChanged(screen: DescribeScreen, text: string): DescribeScreen {
   const kept = screen.kept?.text === text ? screen.kept : undefined;
   return {
     ...screen,
     text,
+    base: screen.text === text ? screen.base : undefined,
     notice: screen.notice?.tone === 'danger' ? undefined : screen.notice,
     kept,
   };
@@ -288,6 +332,7 @@ export function planStep(prev: DescribeScreen): PlanScreen {
   return {
     kind: 'plan',
     ...(prev.editing ? { editing: prev.editing } : {}),
+    ...(prev.base ? { base: prev.base } : {}),
     text: prev.text,
     questions: [],
     answers: {},
@@ -466,6 +511,7 @@ export function makingStep(prev: PlanScreen): MakingScreen {
   return {
     kind: 'making',
     ...(prev.editing ? { editing: prev.editing } : {}),
+    ...(prev.base ? { base: prev.base } : {}),
     text: prev.text,
     rewritten: promptForBuild(prev),
     answers: prev.answers,
@@ -525,7 +571,7 @@ export function withDelivering(screen: MakingScreen, at: number): MakingScreen {
 export function readyStep(prev: MakingScreen, app: InstalledApp): ReadyScreen {
   return {
     kind: 'ready',
-    ...(prev.editing ? { editing: prev.editing } : {}),
+    changed: prev.editing?.id === app.id,
     ...(prev.runId ? { runId: prev.runId } : {}),
     text: prev.text,
     app,
@@ -544,7 +590,7 @@ export function planBackAction(editingRow: boolean): 'cancel-edit' | 'leave' {
 /** Back from the plan page: Describe, with the words kept and the plan page itself kept to come
  *  back to while the words stay as they are. */
 export function backToDescribe(plan: PlanScreen): DescribeScreen {
-  return { ...describeStep(plan.editing, plan.text), kept: plan };
+  return { ...describeStep(plan.editing, plan.text), ...(plan.base ? { base: plan.base } : {}), kept: plan };
 }
 
 /** The four named build steps, in order — derived from `stage` events, never from raw tokens. */

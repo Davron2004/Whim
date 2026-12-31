@@ -1,6 +1,7 @@
 import React from 'react';
 import TestRenderer from 'react-test-renderer';
 import { Harness } from './harness';
+import { rebuild } from './change-rig';
 import LauncherRoot from '../LauncherRoot';
 import HomeScreen from '../HomeScreen';
 import { DescribePage } from '../DescribePage';
@@ -465,7 +466,7 @@ export async function runLauncherInteractionTests(h: Harness): Promise<void> {
       const store = createPersistentStore(createMmkvBackend('whim-version-store'));
       const access = new StoreAccess({ store, index });
       const installed = index.get('tip-splitter')!;
-      await access.update(installed, { record: installed.record, bundleSource: 'BUNDLE_V2', prompt: 'make it better' });
+      await rebuild(access, installed, { record: installed.record, bundleSource: 'BUNDLE_V2', prompt: 'make it better' });
       h.eq(tileOf(index.get('tip-splitter')!), { tint: 'violet', icon: 'music' }, 'a change to the app leaves the tile as chosen');
     });
   });

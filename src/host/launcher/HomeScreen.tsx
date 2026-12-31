@@ -41,6 +41,7 @@ import { COPY, deletedToast, discardedManyToast, tileOlderLine } from './copy';
 import { CopyQuestionSheet, useQuestionGone } from './CopyQuestionSheet';
 import { CustomizeTileSheet } from './CustomizeTileSheet';
 import { copyFailure } from './fork-op';
+import { sharesDataWith } from './history-logic';
 import { cellKey, cellName, composeGrid, searchCells, SEARCH_FROM_APPS, type GridCell } from './grid-composition';
 import { PROTOCOL_LEVEL } from './wire-headers';
 import { HomeHeader } from './HomeHeader';
@@ -537,6 +538,7 @@ export default function HomeScreen({
         glyph={icon}
         example={cell.kind === 'app' && cell.app.example === true}
         copy={cell.kind === 'app' && cell.app.forkedFrom !== undefined}
+        sharesData={cell.kind === 'app' && sharesDataWith(cell.app, apps).length > 0}
         count={cell.kind === 'older' ? cell.recs.length : undefined}
         activity={live ? activity?.[live.id] : undefined}
         flicker={live ? flicker?.[live.id] : undefined}
