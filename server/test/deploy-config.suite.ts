@@ -277,6 +277,65 @@ function dockerfileProblems(text: string, playwrightVersion: string): string[] {
   ];
 }
 
+/** The runtime stage's resolve check: the command of its `RUN` that resolves every dependency of
+ *  server/package.json, which must run as the non-root user, or why there is none. */
+function resolveStep(dockerfile: string): { command: string } | string {
+  const runtime = dockerStages(dockerInstructions(dockerfile)).at(-1)?.body ?? [];
+  const at = runtime.findIndex((i) => i.keyword === 'RUN' && i.args.includes('import.meta.resolve'));
+  if (at < 0) return 'the runtime stage has no RUN that resolves the server dependencies';
+  const user = runtime.slice(0, at).filter((i) => i.keyword === 'USER').at(-1)?.args.split(':')[0] ?? '';
+  if (!/^[1-9]\d*$/.test(user)) return 'the resolve check does not run as the non-root user';
+  return { command: runtime[at]!.args };
+}
+
+/** Runs the step's command as `docker build` does, with `/bin/sh -c` in the image's `/app`. */
+function runResolveStep(command: string, appDir: string): SpawnSyncReturns<string> {
+  const env = { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin` };
+  return spawnSync('/bin/sh', ['-c', command], { cwd: appDir, env, encoding: 'utf8', timeout: SPAWN_HANG_MS });
+}
+
+/** A temp `/app` with `server/package.json` declaring `declared`, and in each `installed` directory
+ *  (relative to `/app`) an empty package named by its last path segment. */
+function withImageApp(declared: readonly string[], installed: readonly string[], body: (appDir: string) => void): void {
+  const appDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'whim-image-app-')));
+  try {
+    fs.mkdirSync(path.join(appDir, 'server'));
+    fs.writeFileSync(path.join(appDir, 'server', 'package.json'), JSON.stringify({ dependencies: Object.fromEntries(declared.map((name) => [name, '1.0.0'])) }));
+    for (const dir of installed) {
+      fs.mkdirSync(path.join(appDir, dir), { recursive: true });
+      fs.writeFileSync(path.join(appDir, dir, 'package.json'), JSON.stringify({ name: path.basename(dir), exports: './index.js' }));
+      fs.writeFileSync(path.join(appDir, dir, 'index.js'), '');
+    }
+    body(appDir);
+  } finally {
+    fs.rmSync(appDir, { recursive: true, force: true });
+  }
+}
+
+function imageResolveStepTests(files: ReadonlyMap<string, string>): void {
+  section("Deploy artifacts: the image build resolves the server's dependencies (the RUN step's own command, run here)");
+  const dockerfile = files.get('deploy/Dockerfile') ?? '';
+  const step = resolveStep(dockerfile);
+  check('the runtime stage resolves them as the non-root user', typeof step !== 'string', String(step));
+  if (typeof step === 'string') return;
+  check('... reading the server/package.json the build stage carries', dockerfile.includes('COPY --from=build /src/server/package.json ./server/package.json\n'));
+  checkCaught('  red: a runtime stage without the step fails', [String(resolveStep(plant(dockerfile, 'import.meta.resolve(name)', 'name')))], 'no RUN that resolves');
+  checkCaught('  red: the step run as root fails', [String(resolveStep(plant(dockerfile, 'USER 10001:10001\n', '')))], 'non-root user');
+
+  withImageApp(['at-root', 'nested', '@whim/contract'], ['node_modules/at-root', 'server/node_modules/nested'], (appDir) => {
+    const run = runResolveStep(step.command, appDir);
+    check('every dependency resolving, from either tree, passes (the bundled @whim packages are not looked for)', run.status === 0, `${run.status}: ${run.stderr}`);
+  });
+  // `elsewhere` is installed, but in a directory Node does not search from /app/server.
+  withImageApp(['at-root', 'elsewhere', 'absent'], ['node_modules/at-root', 'node_modules/server/elsewhere'], (appDir) => {
+    const run = runResolveStep(step.command, appDir);
+    const named = `do not resolve from ${path.join(appDir, 'server')}: elsewhere, absent`;
+    check('  red: dependencies that do not resolve from /app/server fail the build, each named', run.status === 1 && run.stderr.includes(named), `${run.status}: ${run.stderr}`);
+  });
+  const here = runResolveStep(step.command, ROOT);
+  check('every dependency server/package.json declares today resolves from server/', here.status === 0, `${here.status}: ${here.stderr}`);
+}
+
 /** The runtime stage turns the build arg into the environment the server reads, defaulting to
  *  `"unknown"` for any build the release pipeline didn't make (developer-observability D13). */
 function commitBakeProblems(text: string): string[] {
@@ -444,6 +503,18 @@ function depsStageModel(body: readonly DockerInstruction[]): Pick<ImageModel, 'd
   return { depsRoot, depsRun: runs.join('\n'), made };
 }
 
+/** The script an exec-form `CMD ["node", …, "<script>"]` starts, or undefined for any other form:
+ *  a shell line, or arguments for an ENTRYPOINT. */
+function execFormScript(args: string): string | undefined {
+  try {
+    const words = JSON.parse(args) as unknown;
+    return Array.isArray(words) && words[0] === 'node' && words.length > 1 ? String(words.at(-1)) : undefined;
+    // eslint-disable-next-line no-restricted-syntax -- intentional: a shell-form CMD is not JSON, and the caller reports it by name
+  } catch {
+    return undefined;
+  }
+}
+
 /** The runtime stage's copies out of the deps stage (each resolved against the WORKDIR in force) and
  *  the directory of the script its CMD starts. */
 function runtimeStageModel(body: readonly DockerInstruction[], depsStage: string): Pick<ImageModel, 'copies' | 'entryDir'> {
@@ -452,7 +523,10 @@ function runtimeStageModel(body: readonly DockerInstruction[], depsStage: string
   const copies: Array<{ from: string; to: string; line: number }> = [];
   for (const instruction of body) {
     if (instruction.keyword === 'WORKDIR') workdir = absoluteIn(workdir, instruction.args);
-    if (instruction.keyword === 'CMD') entryDir = path.posix.dirname(absoluteIn(workdir, (JSON.parse(instruction.args) as string[]).at(-1) ?? ''));
+    if (instruction.keyword === 'CMD') {
+      const script = execFormScript(instruction.args);
+      entryDir = script === undefined ? '' : path.posix.dirname(absoluteIn(workdir, script));
+    }
     if (instruction.keyword !== 'COPY' || !instruction.args.startsWith(`--from=${depsStage} `)) continue;
     const operands = instruction.args.split(/\s+/).filter((part) => !part.startsWith('--'));
     const destination = absoluteIn(workdir, operands.at(-1) ?? '');
@@ -475,7 +549,8 @@ function imagePathOf(model: ImageModel, depsDir: string): string | undefined {
  * Every problem with the image's dependency tree: a closure package the runtime stage doesn't copy,
  * two packages copied onto one path, a package the server (or a dependency) imports that Node, run
  * from the image's entry directory, wouldn't find at the copy npm installed for it, a copied
- * directory the deps stage may not create, or a copied directory the React / workspace guards skip.
+ * directory the deps stage may not create, a copied directory the React / workspace guards skip, or
+ * React / React Native anywhere in the closure (the guards only look at the top of each tree).
  */
 function imageClosureProblems(dockerfile: string, lock: LockPackages, runtimePackages: readonly string[]): string[] {
   const model = imageModel(dockerfile);
@@ -488,7 +563,17 @@ function imageClosureProblems(dockerfile: string, lock: LockPackages, runtimePac
     ...placed.problems,
     ...resolutionProblems(model, closure.edges, placed.imageOf, placed.occupant),
     ...copySourceProblems(model, [...closure.locations].map(depsDirOf)),
+    ...appOnlyProblems(closure.locations),
   ];
+}
+
+/** Packages of the mobile app that have no place in the server image, at any depth. */
+const APP_ONLY_PACKAGES: ReadonlySet<string> = new Set(['react', 'react-native']);
+
+function appOnlyProblems(locations: ReadonlySet<string>): string[] {
+  return [...locations]
+    .filter((location) => APP_ONLY_PACKAGES.has(packageNameOf(location)))
+    .map((location) => `${packageNameOf(location)} is in the server's production closure (${location})`);
 }
 
 /** Each closure package's path in the image, the package occupying each image path, and the packages
@@ -540,7 +625,7 @@ function copySourceProblems(model: ImageModel, installed: readonly string[]): st
     }
     const relative = path.posix.relative(`/${model.depsRoot}`, `/${copy.from}`);
     if (!removed(`${relative}/@whim`)) problems.push(`the deps stage copies /${copy.from} without rm -rf ${relative}/@whim`);
-    for (const name of ['react', 'react-native']) {
+    for (const name of APP_ONLY_PACKAGES) {
       if (!ran(['test', '!', '-e', `${relative}/${name}`])) problems.push(`the deps stage copies /${copy.from} without test ! -e ${relative}/${name}`);
     }
   }
@@ -3831,11 +3916,14 @@ function provisionMonitoringTests(): void {
     const updated = provisionAgainst([['*monitoring uptime list-configs*', 0, oldCheck], ...stateAfter(first)], PROVISION_VALUES, library, 'lib.sh');
     const updateCall = callMatching(updated.calls, / monitoring uptime update /);
     if (updated.status !== 0) return [`provision failed: ${updated.stderr}`];
-    return /--path \/health(?!\S)/.test(updateCall) ? [] : [`the uptime update call does not carry --path /health: ${updateCall || 'no update call'}`];
+    // Its own problem: a run whose update call vanished must not pass as one that dropped --path.
+    if (updateCall === '') return ['provision made no uptime update call'];
+    return /--path \/health(?!\S)/.test(updateCall) ? [] : [`the uptime update call does not carry --path /health: ${updateCall}`];
   };
   checkClean('  ... an existing uptime check with a stale spec is updated in place, carrying --path /health', uptimeUpdateProblems());
   const librarySource = readRepoFile('deploy/lib.sh');
   checkCaught('  red: an uptime update that omits --path fails', uptimeUpdateProblems(plant(librarySource, 'monitoring uptime update "${uptime_name##*/}" "${uptime_settings[@]}"', 'monitoring uptime update "${uptime_name##*/}" --period "$uptime_period_minutes"')), 'does not carry --path /health');
+  checkCaught('  red: a stale uptime check that is left as it is fails', uptimeUpdateProblems(plant(librarySource, '"$ROW_SPEC" != "$uptime_spec"', '"$ROW_SPEC" == never')), 'made no uptime update call');
   const budgetCall = callMatching(first.calls, / billing budgets create /);
   check(
     '  ... the budget covers WHIM_MONTHLY_BUDGET on WHIM_BILLING_ACCOUNT at 50, 90 and 100 %, emailing the channel',
@@ -4104,6 +4192,20 @@ function imageClosureTests(files: ReadonlyMap<string, string>): void {
     imageClosureProblems(plant(dockerfile, '  && test ! -e server/node_modules/react-native', ''), lock, runtimePackages),
     'without test ! -e server/node_modules/react-native',
   );
+  const nestedReact: LockPackages = {
+    ...lock,
+    'server/node_modules/pino': { ...lock['server/node_modules/pino'], dependencies: { ...lock['server/node_modules/pino']?.dependencies, react: '*' } },
+    'server/node_modules/pino/node_modules/react': {},
+  };
+  checkCaught(
+    '  red: React nested under a runtime package, below the guarded top level, fails',
+    imageClosureProblems(dockerfile, nestedReact, runtimePackages),
+    "react is in the server's production closure (server/node_modules/pino/node_modules/react)",
+  );
+  const exec = 'CMD ["node", "--enable-source-maps", "server/main.mjs"]';
+  for (const [form, cmd] of [['a shell-form CMD', 'CMD node server/main.mjs'], ['a CMD of arguments only', 'CMD ["--enable-source-maps", "server/main.mjs"]']] as const) {
+    checkCaught(`  red: ${form} fails by name`, imageClosureProblems(plant(dockerfile, exec, cmd), lock, runtimePackages), 'no exec-form CMD naming the server entry');
+  }
 }
 
 function composeTests(files: ReadonlyMap<string, string>, ctx: ComposeContext): void {
@@ -4879,6 +4981,7 @@ export async function runDeployConfigTests(): Promise<void> {
   toolingNpxPinTests();
   toolingCiTriggerTests();
   imageClosureTests(files);
+  imageResolveStepTests(files);
   composeTests(files, composeContext);
   caddyTests(files, maxBodyBytes, siteFiles);
   egressIpv6Tests(files);

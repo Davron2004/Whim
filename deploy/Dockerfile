@@ -53,12 +53,26 @@ COPY --from=build /src/server/dist/app ./
 # The root filesystem is read-only on the VM (deploy/compose.yaml), so $HOME points at the /tmp tmpfs
 # for Chromium's and fontconfig's per-user state.
 ENV NODE_ENV=production HOME=/tmp
+USER 10001:10001
+# Fails the build, naming them, when a dependency in server/package.json does not resolve from
+# /app/server, as the server's user and the way main.mjs imports it: the closure model in
+# deploy-config reads this file and the lockfile, never the built image.
+COPY --from=build /src/server/package.json ./server/package.json
+RUN cd server && node --input-type=module -e '\
+  import { readFileSync } from "node:fs"; \
+  const names = Object.keys(JSON.parse(readFileSync("package.json", "utf8")).dependencies); \
+  const unresolved = names.filter((name) => !name.startsWith("@whim/")).filter((name) => { \
+    try { import.meta.resolve(name); return false; } catch { return true; } \
+  }); \
+  if (unresolved.length > 0) { \
+    console.error(`server dependencies that do not resolve from ${process.cwd()}: ${unresolved.join(", ")}`); \
+    process.exit(1); \
+  }'
 # The commit this image is built from (developer-observability D13): deploy/cloudbuild.yaml passes
 # Cloud Build's $COMMIT_SHA, the same SHA that tags the image, so /health and the boot log describe
 # these bytes and a rollback reports its own commit. Any other build reports "unknown". Declared
 # last so a new commit rebuilds only this layer.
 ARG WHIM_COMMIT=unknown
 ENV WHIM_COMMIT=$WHIM_COMMIT
-USER 10001:10001
 EXPOSE 8787
 CMD ["node", "--enable-source-maps", "server/main.mjs"]

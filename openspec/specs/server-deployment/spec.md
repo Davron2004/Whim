@@ -105,6 +105,10 @@ The image SHALL install Chromium through the exact Playwright version the lockfi
 - **WHEN** the image definition is inspected
 - **THEN** its final user is a fixed non-root uid, and the tripwire fails if the user is root or unset
 
+#### Scenario: A dependency that would not resolve fails the image build
+- **WHEN** a dependency in `server/package.json` does not resolve from `/app/server` in the runtime stage, as the image's user
+- **THEN** the image build fails and names the package, before anything is deployed
+
 #### Scenario: No sandbox-disabling flag ships
 - **WHEN** every deploy artifact is scanned for `--no-sandbox`, `--disable-setuid-sandbox`, or `chromiumSandbox: false`
 - **THEN** none is found
