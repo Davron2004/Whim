@@ -327,6 +327,11 @@ function hasErrors(diagnostics: readonly Diagnostic[]): boolean {
   return diagnostics.some((d) => severityOf(d) === 'error');
 }
 
+/** True when the run's time budget ending it is the only error. */
+function isOnlyOverrun(diagnostics: readonly Diagnostic[]): boolean {
+  return hasErrors(diagnostics) && diagnostics.every((d) => severityOf(d) !== 'error' || d.kind === 'run_truncated');
+}
+
 const SEVERITY_RANK: Record<'error' | 'warning', number> = { error: 0, warning: 1 };
 
 /** Stable errors-first ordering (spec "Repair asks for a minimal diff… errors before warnings"). */
@@ -345,12 +350,13 @@ function decideAfterDiagnostics(diagnostics: readonly Diagnostic[], budgets: Rep
   if (diagnostics.length === 0) return { action: 'proceed' };
 
   if (hasErrors(diagnostics)) {
-    // A run its time budget ended and nothing else went wrong in: no edit makes the run shorter, so a
-    // repair turn would only spend the same time again. With a real error beside it, that is repaired.
-    if (diagnostics.every((d) => severityOf(d) !== 'error' || d.kind === 'run_truncated')) {
+    const repairsLeft = budgets.repairsUsed < budgets.repairAttempts;
+    // An overrun is mostly a hang or an app that never goes quiet, which an edit can fix, but every try
+    // costs the whole time budget again: it gets one repair.
+    if (isOnlyOverrun(diagnostics) && (budgets.overrunRepaired || !repairsLeft)) {
       return { action: 'failed', reason: EXPIRED_REASON, code: 'run_overran' };
     }
-    if (budgets.repairsUsed >= budgets.repairAttempts) return { action: 'failed', reason: REPAIR_EXHAUSTED_REASON, code: 'repair_exhausted' };
+    if (!repairsLeft) return { action: 'failed', reason: REPAIR_EXHAUSTED_REASON, code: 'repair_exhausted' };
     return { action: 'repair', diagnostics: errorsFirst(diagnostics), warningsOnly: false };
   }
 
@@ -610,6 +616,8 @@ interface RunState {
 interface RepairBudgetsSnapshot {
   repairsUsed: number;
   warningRepairsUsed: number;
+  /** An overrun with no other error already had its one repair. */
+  overrunRepaired: boolean;
   repairAttempts: number;
   warningRepairAttempts: number;
 }
@@ -896,6 +904,12 @@ export class GenerationMachine {
       signal,
     );
     const usageResult = settle(stream.usage);
+    // Settles no later than the id, so whoever has waited for the id has these on the trace too.
+    stream.abandonedIds?.then((ids) => {
+      if (!trace || ids.length === 0) return;
+      trace.generationIds.push(...ids);
+      trace.uncreditedGenerationIds = [...(trace.uncreditedGenerationIds ?? []), ...ids];
+    });
     const idResult = settle(stream.id).then((result) => {
       // Start observing the id immediately, rather than after the delta stream completes. The id
       // resolves from the provider's first frame, and aborted-run reconciliation depends on the
@@ -904,12 +918,6 @@ export class GenerationMachine {
       return result;
     });
     let text = '';
-    // Settles no later than the id, so whoever has waited for the id has these on the trace too.
-    stream.abandonedIds?.then((ids) => {
-      if (!trace || ids.length === 0) return;
-      trace.generationIds.push(...ids);
-      trace.uncreditedGenerationIds = [...(trace.uncreditedGenerationIds ?? []), ...ids];
-    });
     let yieldedTokens = false;
     try {
       for await (const delta of stream.deltas) {
@@ -1083,12 +1091,14 @@ export class GenerationMachine {
     let source = initialSource;
     let repairsUsed = 0;
     let warningRepairsUsed = 0;
+    let overrunRepaired = false;
     let roundAttempt: number | undefined;
 
     for (;;) {
       const budgets: RepairBudgetsSnapshot = {
         repairsUsed,
         warningRepairsUsed,
+        overrunRepaired,
         repairAttempts: this.bounds.repairAttempts,
         warningRepairAttempts: this.bounds.warningRepairAttempts,
       };
@@ -1109,6 +1119,7 @@ export class GenerationMachine {
 
       repairsUsed += 1;
       if (outcome.warningsOnly) warningRepairsUsed += 1;
+      overrunRepaired ||= isOnlyOverrun(outcome.diagnostics);
       roundAttempt = repairsUsed;
 
       const repaired = yield* this.runRepairRound(

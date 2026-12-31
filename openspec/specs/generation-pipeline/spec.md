@@ -255,9 +255,10 @@ SHALL derive its verdict only from the harness's report. Error-severity runtime 
 candidate to repair. A run report whose containment verdict is negative SHALL end the run **immediately
 with a `failure` terminal event, consuming no repair attempt and feeding nothing back to the model** — the
 loop does not iterate on escape attempts. A truncated run SHALL be reported as such rather than treated as
-a pass: when its time budget is the only error, the run SHALL end at once with a `failure` that says it took
-too long, consuming no repair attempt, because no edit shortens a run; when another error stands beside it,
-that error goes to repair. A run whose sweep an action cap ended is not truncated: the pipeline SHALL log how
+a pass. An overrun that is the only error is mostly a hang or an app that never goes quiet, which an edit can
+fix, so it SHALL get one repair per run, told what to look for; a second one, or one with no repair left, SHALL
+end the run with a `failure` that says it took too long. When another error stands beside it, both go to repair
+and that does not use up the overrun's one. A run whose sweep an action cap ended is not truncated: the pipeline SHALL log how
 many controls were pressed and how many were not, and SHALL NOT raise a diagnostic for it. The pipeline SHALL NOT reimplement, approximate, or relax any part of the harness's containment,
 gate, or page assembly.
 
@@ -357,11 +358,16 @@ channel.
 - **WHEN** a candidate's run exceeds the harness's total budget and the report is marked truncated
 - **THEN** the run does not deliver on that candidate
 
-#### Scenario: An overrun with no other error is not repaired
+#### Scenario: An overrun with no other error is repaired once
 
-- **WHEN** a candidate's only error diagnostic is `run_truncated` and repair attempts are left
+- **WHEN** a candidate's only error diagnostic is `run_truncated` and the repaired candidate runs clean
+- **THEN** one repair prompt carried the overrun and its hint, and the repaired candidate is delivered
+
+#### Scenario: A second overrun ends the run
+
+- **WHEN** the repaired candidate's only error diagnostic is `run_truncated` too, and repair attempts are left
 - **THEN** the run ends in one `failure` whose reason is "This took too long to make. Please try again.",
-  its ledger code is `run_overran`, and no repair prompt is built
+  its ledger code is `run_overran`, and no second repair prompt is built
 
 #### Scenario: A capped sweep is delivered
 
@@ -649,18 +655,18 @@ Separately from token reconciliation, **every** run SHALL resolve its cost after
 - **WHEN** a delivered run made two model calls and the stats transport returns `total_cost` for both ids
 - **THEN** the request's ledger row carries their sum as its cost
 
-### Requirement: A run is bounded in wall-clock time
-The pipeline SHALL enforce a total wall-clock budget per run (`WHIM_GENERATION_MAX_MS`, default 600000, constructor-injectable, measured on the injectable clock from the start of the run).
-
-When the budget elapses before the run ends, the pipeline SHALL abort its in-flight model stream and synthetic run with the same teardown as a client abort. Unlike a client abort, it SHALL then end the stream as a completed run: exactly one `usage` event followed by exactly one `failure` terminal event. The failure's `reason` SHALL say in plain words that building took too long and invite a retry, and SHALL contain no stage name, duration, or internal term. A client abort that arrives first SHALL still end the stream without a terminal event, and a budget elapsing after a client abort SHALL emit nothing.
-
-#### Scenario: A stalled model ends in one failure
 #### Scenario: An answer given up on is part of the cost
 
 - **WHEN** a provider starts an answer, sends its generation id and goes silent, and the call is sent again and answered
 - **THEN** the run records both ids, the ledger row's cost is their sum, and only the first one's tokens are
   credited from the provider's stats
 
+### Requirement: A run is bounded in wall-clock time
+The pipeline SHALL enforce a total wall-clock budget per run (`WHIM_GENERATION_MAX_MS`, default 600000, constructor-injectable, measured on the injectable clock from the start of the run).
+
+When the budget elapses before the run ends, the pipeline SHALL abort its in-flight model stream and synthetic run with the same teardown as a client abort. Unlike a client abort, it SHALL then end the stream as a completed run: exactly one `usage` event followed by exactly one `failure` terminal event. The failure's `reason` SHALL say in plain words that building took too long and invite a retry, and SHALL contain no stage name, duration, or internal term. A client abort that arrives first SHALL still end the stream without a terminal event, and a budget elapsing after a client abort SHALL emit nothing.
+
+#### Scenario: A stalled model ends in one failure
 - **WHEN** the scripted model client stops producing deltas mid-generate and the run's budget elapses on the test clock
 - **THEN** the transport observes an abort, and the stream ends with one `usage` event and one `failure` terminal event whose reason is user-facing prose
 
