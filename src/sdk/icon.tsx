@@ -58,6 +58,11 @@ export function Glyph({ name, sizePx, colorValue, label }: GlyphProps): React.Re
   );
 }
 
+/** The rendered side of an `Icon` of `size`, in CSS px; an unknown size draws as `md`. */
+export function iconSide(size: IconSize = 'md'): number {
+  return own(ICON_PX, size) ? ICON_PX[size] : ICON_PX.md;
+}
+
 export interface IconProps {
   /** One of the icon names (`timer`, `coffee`, …). Old and near names resolve; an unknown one draws
    *  a plain circle. */
@@ -70,6 +75,5 @@ export interface IconProps {
 }
 
 export function Icon({ name, size = 'md', color = 'text', label }: IconProps): React.ReactElement {
-  const sizePx = own(ICON_PX, size) ? ICON_PX[size] : ICON_PX.md;
-  return React.createElement(Glyph, { name, sizePx, colorValue: textColor(color), label });
+  return React.createElement(Glyph, { name, sizePx: iconSide(size), colorValue: textColor(color), label });
 }

@@ -42,7 +42,7 @@ import { TextField } from './controls';
 import { chromeInsetContext } from './chrome-inset';
 import { navDepthContext, nav, screenLayerContext, layerStyle, playLayer, IDLE_LAYER, type LayerRole } from './navigation';
 import { motionElement, usePressMotion } from './motion';
-import { Glyph } from './icon';
+import { Glyph, Icon, iconSide, type IconProps } from './icon';
 import { LAYOUT } from '../design/tokens';
 
 // The theme model (design sdk-design-system D1/D4) — type-only, so nothing executable
@@ -451,12 +451,40 @@ export interface StackProps {
   gap?: SpaceToken;
   children?: React.ReactNode;
 }
-export function Stack({ gap = 'md', children }: StackProps) {
+export function Stack({ gap = 'md', children, ...rest }: StackProps) {
   return React.createElement(
     'div',
-    { style: { display: 'flex', flexDirection: 'column', gap: space(gap) } },
+    { style: { display: 'flex', flexDirection: 'column', gap: space(gap), ...besideIcon(rest) } },
     children,
   );
+}
+
+/** The prop, no part of the public surface, by which a `Row` tells the words after an icon how many px
+ *  of the line the icon and its gap take. */
+const ICON_ROOM = '__iconRoom';
+/** The width words may take beside the icon before them in a `Row`: what the icon leaves of the line. A
+ *  wrapping row breaks a line by its items' widest forms, so words that need two lines went under
+ *  their icon; no wider than this, they wrap beside it. */
+function besideIcon(props: object): { maxWidth?: string } {
+  const room = own(props, ICON_ROOM) ? (props as Record<string, unknown>)[ICON_ROOM] : undefined;
+  return typeof room === 'number' ? { maxWidth: `calc(100% - ${room}px)` } : {};
+}
+/** `children` with every `Text`, `Heading` or `Stack` that follows an `Icon` told the room it takes. Only a prop
+ *  changes, never the tree: an icon coming or going beside a field keeps the field's focus. */
+function keepIconsWithWords(children: React.ReactNode, gap: SpaceToken): React.ReactNode {
+  const gapPx = Number.parseFloat(space(gap));
+  let room = 0;
+  return React.Children.map(children, (child) => {
+    if (child === null || child === undefined) return child;
+    if (React.isValidElement<IconProps>(child) && child.type === Icon) {
+      room += iconSide(child.props.size) + gapPx;
+      return child;
+    }
+    const taken = room;
+    room = 0;
+    const words = React.isValidElement(child) && (child.type === Text || child.type === Heading || child.type === Stack);
+    return words && taken > 0 ? React.cloneElement(child, { [ICON_ROOM]: taken } as object) : child;
+  });
 }
 
 export interface RowProps extends StackProps {
@@ -491,7 +519,7 @@ export function Row({ gap = 'md', align = 'center', justify = 'start', children 
         gap: space(gap),
       },
     },
-    children,
+    keepIconsWithWords(children, gap),
   );
 }
 
@@ -518,7 +546,7 @@ function textStyle({ size = 'body', color: colorToken = 'text', weight: weightTo
 }
 
 export function Text({ children, ...props }: TextProps) {
-  return React.createElement('span', { style: textStyle(props) }, children);
+  return React.createElement('span', { style: { ...textStyle(props), ...besideIcon(props) } }, children);
 }
 
 /** @deprecated Use `<Text size="title">`. */
@@ -529,8 +557,8 @@ export interface HeadingProps {
 }
 /** @deprecated Use `<Text size="title">`. Kept so apps built before it went keep rendering: it is
  *  `Text` at its size (default `title`), on a line of its own as it always was. */
-export function Heading({ size = 'title', color: colorToken, children }: HeadingProps) {
-  return React.createElement('div', { style: { ...textStyle({ size, color: colorToken }), margin: 0 } }, children);
+export function Heading({ size = 'title', color: colorToken, children, ...rest }: HeadingProps) {
+  return React.createElement('div', { style: { ...textStyle({ size, color: colorToken }), margin: 0, ...besideIcon(rest) } }, children);
 }
 
 export interface NumberInputProps {

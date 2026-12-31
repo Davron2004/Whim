@@ -12,7 +12,7 @@ import { raisedShadow, stacks, touchTarget, typeStyle, useGroupSurface, type Typ
 import { emitUiEvent } from './events';
 import { CONTROL_RESET, TAP_RESET } from './press';
 import { Glyph } from './icon';
-import { LAYOUT, RADII } from '../design/tokens';
+import { LAYOUT, RADII, TYPE_SCALE } from '../design/tokens';
 import { colorTransition, fadeTiming, joinHandlers, motionElement, play, reduceMotion, springTiming, usePressMotion, useSlideSpring } from './motion';
 
 // ── Field anatomy (system.md §7.1, §7.2) ─────────────────────────────────────
@@ -649,6 +649,9 @@ export function SegmentedControl({ options, value, onChange }: SegmentedControlP
 // 8 steps a second; a button at its bound is disabled.
 const STEPPER_VISUAL_HEIGHT = LAYOUT.minHitVisual;
 const STEPPER_BUTTON_WIDTH = 44;
+/** The capsule's fill above and below the value's line, together, at the default text size; the capsule
+ *  grows with the value to keep it. */
+const STEPPER_VALUE_ROOM = STEPPER_VISUAL_HEIGHT - TYPE_SCALE.title3.lineHeight;
 /** How long a press is held before it repeats, and the repeat period (8 a second). */
 export const STEPPER_HOLD_MS = 400;
 export const STEPPER_REPEAT_MS = 125;
@@ -776,8 +779,9 @@ export function Stepper({ label, value, onChange, min = 0, max, step = 1 }: Step
     });
   };
 
-  const target = touchTarget();
   const valueSize = textSize('subtitle');
+  const visual = Math.max(STEPPER_VISUAL_HEIGHT, Number.parseFloat(valueSize.line) + STEPPER_VALUE_ROOM);
+  const target = Math.max(touchTarget(), visual);
   const group = React.createElement(
     'div',
     {
@@ -803,8 +807,8 @@ export function Stepper({ label, value, onChange, min = 0, max, step = 1 }: Step
         position: 'absolute',
         left: 0,
         right: 0,
-        top: `${(target - STEPPER_VISUAL_HEIGHT) / 2}px`,
-        height: `${STEPPER_VISUAL_HEIGHT}px`,
+        top: `${(target - visual) / 2}px`,
+        height: `${visual}px`,
         borderRadius: radius('full'),
         background: color('fill'),
       },
@@ -834,17 +838,17 @@ export function Stepper({ label, value, onChange, min = 0, max, step = 1 }: Step
   );
   if (!label) return group;
   const body = textSize('body');
-  // From 135% the label goes above the capsule (system.md §6).
-  const stacked = stacks();
+  // From 135% a label that no longer fits beside the capsule goes above it (system.md §6).
   return React.createElement(
     'div',
     {
       style: {
         display: 'flex',
-        flexDirection: stacked ? 'column' : 'row',
-        alignItems: stacked ? 'flex-start' : 'center',
+        flexDirection: 'row',
+        flexWrap: stacks() ? 'wrap' : 'nowrap',
+        alignItems: 'center',
         justifyContent: 'space-between',
-        gap: stacked ? space('xs') : space('md'),
+        gap: `${space('xs')} ${space('md')}`,
         fontSize: body.size,
         lineHeight: body.line,
         color: textColor('text'),
