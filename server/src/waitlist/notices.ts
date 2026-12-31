@@ -20,10 +20,11 @@ export const NOTICES: Readonly<Record<string, string>> = Object.freeze({
   'beta-1': 'd6ff49dee231490c1f296fdc2200198956cc32e1d5f7905257795bc88957b63e',
   'beta-2': '6a929fc63b45a1bf4c8f865cd29ef70f96a79c69a348a46c4c469e4e2eabc4f5',
   'beta-3': 'c3fdf30c8802693e73fff7dd66a6a8ef0a4b7c4ffd8a8b2d4cde3ac2382e31e7',
+  'beta-4': '1785c5b087ead8c4a89d95ae39f3318b1fa0894a9e59373b88407c40e62534d3',
 });
 
 /** The notice the published signup page carries, and every new signup records. */
-export const CURRENT_NOTICE_ID = 'beta-3';
+export const CURRENT_NOTICE_ID = 'beta-4';
 
 /** Whitespace runs collapse to one space, and the ends are trimmed. */
 export function normalizeNoticeText(text: string): string {

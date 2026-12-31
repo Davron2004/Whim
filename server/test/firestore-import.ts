@@ -250,7 +250,7 @@ async function fingerprintImport(db: Firestore, namespace: string, root: Documen
     const sqlite = new NodeSqliteWaitlistStore(path.join(dataDir, 'waitlist.db'), { fingerprintKey });
     try {
       await sqlite.upsert({ email: 'gone@example.com', platform: 'ios', updatesOptIn: true, noticeId: 'beta-2', now: IMPORT_T0 - 2000 });
-      await sqlite.upsert({ email: 'stay@example.com', platform: 'android', updatesOptIn: false, noticeId: 'beta-2', now: IMPORT_T0 - 1500 });
+      await sqlite.upsert({ email: 'stay@example.com', platform: 'android', updatesOptIn: true, noticeId: 'beta-2', now: IMPORT_T0 - 1500 });
       nodeAssert.strictEqual(await sqlite.remove('gone@example.com', IMPORT_T0 - 1000), true, 'setup: the removal found its row');
     } finally {
       await sqlite.close();

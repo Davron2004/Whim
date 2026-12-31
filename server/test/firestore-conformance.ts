@@ -160,7 +160,7 @@ async function persistenceTest(): Promise<void> {
   section('Firestore: records outlive the client that wrote them');
   const namespace = `${RUN_ID}-persistence`;
   const first = await openNamespace(namespace);
-  await first.waitlist.upsert({ email: ' Kept@Example.com', platform: 'android', updatesOptIn: false, noticeId: 'notice-1', now: T0 });
+  await first.waitlist.upsert({ email: ' Kept@Example.com', platform: 'android', updatesOptIn: true, noticeId: 'notice-1', now: T0 });
   const reportId = await first.reports.insert({ deviceId: 'dev-a', reason: 'broken', now: T0 });
   const lastUnit = await first.usage.admit({ requestId: 'last-unit', deviceId: 'dev-a', kind: 'generate', now: T0, deviceLimit: 1, globalLimit: 10 });
   await first.close();
@@ -517,17 +517,17 @@ async function waitlistFirestoreTests(): Promise<void> {
     await verify('a fingerprint kept under one key does not refuse a signup under another, and does under its own', async () => {
       const otherKey = new FirestoreWaitlistStore(db, root, { fingerprintKey: 'another-firestore-fingerprint-key-0123456789' });
       await stores.waitlist.remove('keyed@example.com', T0);
-      nodeAssert.strictEqual(await otherKey.upsert(signup('keyed@example.com', T0 + 1, false)), 'stored');
+      nodeAssert.strictEqual(await otherKey.upsert(signup('keyed@example.com', T0 + 1, true)), 'stored');
       await otherKey.remove('keyed@example.com', T0 + 2);
       await otherKey.restore('keyed@example.com');
-      nodeAssert.strictEqual(await stores.waitlist.upsert(signup('keyed@example.com', T0 + 3, false)), 'suppressed');
+      nodeAssert.strictEqual(await stores.waitlist.upsert(signup('keyed@example.com', T0 + 3, true)), 'suppressed');
     });
 
     await verify(`whim-admin purge deletes rows and fingerprints past ${WAITLIST_RETENTION_DAYS} days, counting both kinds`, async () => {
       now = T0 + 2000 * 86_400_000;
       const daysAgo = (days: number): number => now - days * 86_400_000;
-      await stores.waitlist.upsert(signup('row-expired@example.com', daysAgo(WAITLIST_RETENTION_DAYS) - 1, false));
-      await stores.waitlist.upsert(signup('row-kept@example.com', daysAgo(WAITLIST_RETENTION_DAYS), false));
+      await stores.waitlist.upsert(signup('row-expired@example.com', daysAgo(WAITLIST_RETENTION_DAYS) - 1, true));
+      await stores.waitlist.upsert(signup('row-kept@example.com', daysAgo(WAITLIST_RETENTION_DAYS), true));
       await stores.waitlist.remove('print-expired@example.com', daysAgo(WAITLIST_FINGERPRINT_RETENTION_DAYS) - 1);
       await stores.waitlist.remove('print-kept@example.com', daysAgo(WAITLIST_FINGERPRINT_RETENTION_DAYS));
       // What this section wrote before, around T0, is past both cutoffs too: the sticky row, the 20
@@ -537,7 +537,7 @@ async function waitlistFirestoreTests(): Promise<void> {
       nodeAssert.ok(purged.output.includes('waitlist: 24 purged (rows 2, fingerprints 22)\n'), purged.output);
       nodeAssert.deepStrictEqual((await stores.waitlist.export()).map((row) => row.email), ['row-kept@example.com']);
       nodeAssert.deepStrictEqual(
-        [await stores.waitlist.upsert(signup('print-expired@example.com', now, false)), await stores.waitlist.upsert(signup('print-kept@example.com', now, false))],
+        [await stores.waitlist.upsert(signup('print-expired@example.com', now, true)), await stores.waitlist.upsert(signup('print-kept@example.com', now, true))],
         ['stored', 'suppressed'],
       );
     });

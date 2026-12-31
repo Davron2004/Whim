@@ -53,7 +53,7 @@ async function eachStore(label: string, body: (subject: StoreUnderTest) => Promi
 /** A test key for the SQLite stores' removal fingerprints. */
 const FINGERPRINT_KEY = 'waitlist-suite-fingerprint-key-0123456789';
 
-/** A signup with the news box ticked, or not (`withoutNews`). */
+/** A signup with the news box ticked, or not (`withoutNews`: only a withdrawal writes then). */
 function signup(email: string, platform: WaitlistPlatform, now: number, withoutNews = false): Parameters<WaitlistStore['upsert']>[0] {
   return { email, platform, updatesOptIn: !withoutNews, noticeId: 'beta-1', now };
 }
@@ -77,13 +77,23 @@ async function storeTests(): Promise<void> {
     ]);
   });
 
+  await eachStore('unticked signup', async ({ label, store }) => {
+    eq(`${label}: a first signup with the news box unticked stores nothing`, [await store.upsert(signup('quiet@example.com', 'ios', T0, true)), await store.export()], ['unticked', []]);
+    await store.upsert(signup('gone@example.com', 'ios', T0));
+    await store.upsert(signup('gone@example.com', 'ios', T0 + 1, true));
+    const withdrawn = await store.export();
+    eq(`${label}: after a withdrawal, another unticked signup changes nothing, so the row is kept no longer`, [await store.upsert(signup('gone@example.com', 'android', T0 + 2, true)), await store.export()], ['unticked', withdrawn]);
+  });
+
   section('Waitlist store: export filters');
 
   await eachStore('filters', async ({ label, store }) => {
     await store.upsert(signup('ios-ok@example.com', 'ios', T0));
     await store.upsert(signup('android-ok@example.com', 'android', T0 + 1));
-    await store.upsert(signup('android-out@example.com', 'android', T0 + 2, true));
-    await store.upsert(signup('other-out@example.com', 'other', T0 + 3, true));
+    await store.upsert(signup('android-out@example.com', 'android', T0 + 2));
+    await store.setUpdates('android-out@example.com', false, T0 + 2);
+    await store.upsert(signup('other-out@example.com', 'other', T0 + 3));
+    await store.setUpdates('other-out@example.com', false, T0 + 3);
     const emails = async (filter?: Parameters<WaitlistStore['export']>[0]): Promise<string[]> => (await store.export(filter)).map((row) => row.email);
     eq(`${label}: no filter lists everyone, oldest signup first`, await emails(), [
       'ios-ok@example.com',
@@ -129,10 +139,10 @@ async function storeTests(): Promise<void> {
   try {
     const file = path.join(dir, 'waitlist.db');
     const first = new NodeSqliteWaitlistStore(file, { fingerprintKey: FINGERPRINT_KEY });
-    await first.upsert(signup('kept@example.com', 'other', T0, true));
+    await first.upsert(signup('kept@example.com', 'other', T0));
     await first.close();
     const reopened = new NodeSqliteWaitlistStore(file, { fingerprintKey: FINGERPRINT_KEY });
-    eq('a row survives closing and reopening the file', (await reopened.export()).map((row) => [row.email, row.updatesOptIn]), [['kept@example.com', false]]);
+    eq('a row survives closing and reopening the file', (await reopened.export()).map((row) => [row.email, row.updatesOptIn]), [['kept@example.com', true]]);
     await reopened.close();
     const raw = new DatabaseSync(file);
     eq('the file is in WAL mode', (raw.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode, 'wal');
@@ -256,7 +266,7 @@ async function exportCommandTests(): Promise<void> {
   const store = new InMemoryWaitlistStore();
   await store.upsert(signup('droid@example.com', 'android', T0));
   await store.upsert(signup('apple@example.com', 'ios', T0 + 1));
-  await store.upsert(signup('quiet-droid@example.com', 'android', T0 + 2, true));
+  store.insertLegacyRow({ email: 'quiet-droid@example.com', platform: 'android', updatesOptOut: false, noticeId: 'beta-1', createdAt: T0 + 2, updatedAt: T0 + 2 });
 
   const android = await runWaitlistCli(['export', '--platform', 'android'], store);
   eq('export --platform android exits 0', android.exitCode, 0);

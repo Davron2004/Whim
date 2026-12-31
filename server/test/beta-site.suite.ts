@@ -148,7 +148,7 @@ function platformProblems(fields: FormFields): string[] {
   return problems;
 }
 
-/** The news box: an unticked checkbox whose label is part of the recorded consent wording, so the
+/** The news box: a required checkbox, unticked by default, whose label is part of the recorded consent wording, so the
  *  wording a signup records is the wording next to the box it ticked. */
 function optInProblems(fields: FormFields): string[] {
   const optIn = single(fields, 'updates_opt_in');
@@ -156,6 +156,7 @@ function optInProblems(fields: FormFields): string[] {
   const problems: string[] = [];
   if (optIn.attrs.get('type') !== 'checkbox' || optIn.attrs.get('value') !== '1') problems.push('updates_opt_in is not a checkbox with value 1');
   if (optIn.attrs.has('checked')) problems.push('updates_opt_in is checked by default');
+  if (!optIn.attrs.has('required')) problems.push('updates_opt_in is not required');
   const id = optIn.attrs.get('id');
   const label = fields.tags.find((tag) => tag.name === 'label' && id !== undefined && tag.attrs.get('for') === id);
   if (label === undefined || !label.attrs.has('data-notice')) problems.push('updates_opt_in has no label carrying data-notice');
@@ -269,9 +270,10 @@ async function builtSiteTests(): Promise<void> {
 
     eq('the built /beta keeps the form contract, posting to the configured signup URL', formContractProblems(built('beta.html'), SIGNUP_URL), []);
     eq(
-      '  red: the contract check sees a pre-ticked news box, an unlabelled one, a stale opt-out field, a type="hidden" trap and a second form',
+      '  red: the contract check sees a pre-ticked news box, an optional one, an unlabelled one, a stale opt-out field, a type="hidden" trap and a second form',
       [
         ['updates_opt_in is checked by default', built('beta.html').replace('name="updates_opt_in" value="1"', 'name="updates_opt_in" value="1" checked')],
+        ['updates_opt_in is not required', built('beta.html').replace('name="updates_opt_in" value="1" required', 'name="updates_opt_in" value="1"')],
         ['updates_opt_in has no label carrying data-notice', built('beta.html').replace('for="updates-opt-in" data-notice', 'for="updates-opt-in"')],
         ['updates_opt_out', built('beta.html').replace('</form>', '<input type="checkbox" name="updates_opt_out" value="1"></form>')],
         ['type="hidden"', built('beta.html').replace(`<input type="text" id="${TRAP_FIELD}"`, `<input type="hidden" id="${TRAP_FIELD}"`)],
@@ -380,14 +382,14 @@ async function noticeTests(): Promise<void> {
   eq('the checked-in /beta carries the current notice', signupNoticeFindings(source), []);
 
   for (const [what, edit] of [
-    ['a reworded consent line', { file: SIGNUP_PAGE, from: 'only if you tick the box above', to: 'unless you untick the box above' }],
-    ['a reworded news-box label', { file: SIGNUP_PAGE, from: '<span>Email me news about Whim</span>', to: '<span>Send me Whim news</span>' }],
+    ['a reworded consent line', { file: SIGNUP_PAGE, from: 'only to send you news about Whim', to: 'to send you news about Whim' }],
+    ['a reworded news-box label', { file: SIGNUP_PAGE, from: 'Email me news about Whim', to: 'Send me Whim news' }],
   ] as const) {
     const failed = await build(ENV, edit);
     try {
       check(
         `${what} fails the build, naming the unregistered wording, and publishes nothing`,
-        !failed.result.ok && failed.result.reason.includes('not registered') && failed.result.reason.includes(edit.to.replace(/<\/?span>/g, '')) && !fs.existsSync(failed.outDir),
+        !failed.result.ok && failed.result.reason.includes('not registered') && failed.result.reason.includes(edit.to) && !fs.existsSync(failed.outDir),
         JSON.stringify(failed.result),
       );
     } finally {
@@ -395,7 +397,7 @@ async function noticeTests(): Promise<void> {
     }
   }
 
-  const reflowed = await build(ENV, { file: SIGNUP_PAGE, from: 'only if you tick the box above,', to: 'only if you tick\n        the box above,' });
+  const reflowed = await build(ENV, { file: SIGNUP_PAGE, from: 'only to send you news', to: 'only to send\n        you news' });
   try {
     check('reflowing the same words across lines still builds', reflowed.result.ok, JSON.stringify(reflowed.result));
   } finally {
@@ -408,27 +410,31 @@ async function noticeTests(): Promise<void> {
     otherSupport.cleanup();
   }
 
-  // beta-1, the opt-out wording the page carried until beta-2 became current (waitlist-hardening).
+  // beta-1, the page's first wording, with an opt-out box; and beta-3, its last with an optional box.
   const consentFrom = source.indexOf('<label class="opt-in"');
   const consentTo = source.indexOf('</p>', source.indexOf('Read our', consentFrom));
   const currentWording = source.slice(consentFrom, consentTo);
-  const betaOneWording = currentWording
-    .replace('<span>Email me news about Whim</span>', '<span>Don\'t email me about Whim updates</span>')
-    .replace('We keep your email and phone type either way.', 'We keep your email and phone type to invite you to the beta.')
-    .replace('We email you news about Whim only if you tick the box above, and every email says how to stop.', 'Unless you tick the box above, we may occasionally email you about Whim.');
-  check('setup: the beta-1 page differs from the checked-in one', consentFrom !== -1 && consentTo !== -1 && betaOneWording !== currentWording);
-  const superseded = await build(ENV, { file: SIGNUP_PAGE, from: currentWording, to: betaOneWording });
-  try {
-    check(
-      `a page carrying beta-1's wording after ${CURRENT_NOTICE_ID} became current fails the build, naming both, and publishes nothing`,
-      !superseded.result.ok &&
-      superseded.result.reason.includes('notice beta-1') &&
-      superseded.result.reason.includes(`signups record ${CURRENT_NOTICE_ID}`) &&
-      !fs.existsSync(superseded.outDir),
-      JSON.stringify(superseded.result),
-    );
-  } finally {
-    superseded.cleanup();
+  check('setup: the page holds the wording to replace', consentFrom !== -1 && consentTo !== -1);
+  const wording = (label: string, uses: string): string =>
+    `<label data-notice>${label}</label><p data-notice>${uses} Leave the list by writing to <a>{{WHIM_SUPPORT_EMAIL}}</a>. Read our <a>privacy policy</a>.`;
+  const superseding = [
+    ['beta-1', wording('Don\'t email me about Whim updates', 'We keep your email and phone type to invite you to the beta. Unless you tick the box above, we may occasionally email you about Whim.')],
+    ['beta-3', wording('Email me news about Whim', 'We keep your email and phone type either way. We email you news about Whim only if you tick the box above, and every email says how to stop.')],
+  ] as const;
+  for (const [id, older] of superseding) {
+    const superseded = await build(ENV, { file: SIGNUP_PAGE, from: currentWording, to: older });
+    try {
+      check(
+        `a page carrying ${id}'s wording after ${CURRENT_NOTICE_ID} became current fails the build, naming both, and publishes nothing`,
+        !superseded.result.ok &&
+        superseded.result.reason.includes(`notice ${id}`) &&
+        superseded.result.reason.includes(`signups record ${CURRENT_NOTICE_ID}`) &&
+        !fs.existsSync(superseded.outDir),
+        JSON.stringify(superseded.result),
+      );
+    } finally {
+      superseded.cleanup();
+    }
   }
 
   const current = NOTICES[CURRENT_NOTICE_ID];

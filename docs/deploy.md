@@ -719,11 +719,11 @@ string the deploy scripts use, from `deploy/lib.sh`).
   $C exec -T whim-server node server/whim-waitlist.mjs restore someone@example.com    # lifts a removal
   ```
 
-  **News consent.** The page's box is an unticked opt-in ("Email me news about Whim", notice
-  `beta-3`), so a row has consent only when its person ticked it, and `--updates-ok` is exactly the
-  `updates_opt_in=true` rows. Once consent is off (an unticked re-signup, or `updates … off`), no
-  signup turns it back on. Only `updates <email> on` does, and only on a written request from that
-  address; it records `written-request` as the wording. A withdrawn row keeps its old
+  **News consent.** The page's box is an unticked opt-in ("Email me news about Whim") that the form
+  requires since notice `beta-4`: a signup without it stores nothing. Rows without consent are
+  withdrawals and signups from before that. `--updates-ok` is exactly the `updates_opt_in=true` rows.
+  Once consent is off (an unticked re-signup, or `updates … off`), no signup turns it back on. Only
+  `updates <email> on` does, and only on a written request from that address; it records `written-request` as the wording. A withdrawn row keeps its old
   `updates_consent_at` as the record, with `updates_opt_in=false`, so pick news recipients with
   `--updates-ok`, never from that column. `updates` exits 1 when the address isn't on the list.
 
@@ -737,8 +737,9 @@ string the deploy scripts use, from `deploy/lib.sh`).
   **Testers don't come from this list.** `/beta` gives the open ways in: the public TestFlight link on
   iPhone; on Android, joining the Google group `whim-beta-testers` (the closed test's tester list in
   Play Console → Testing → Closed testing → the track → Testers) and then opening the Play test page.
-  Nobody is emailed for signing up. The form is for news and for people with another phone. Rows are deleted 730 days after their last signup (the purge runs at boot and hourly), the
-  period the privacy policy publishes. In dev, `node server/waitlist.mjs …` runs the same command
+  Nobody is emailed for signing up. The form is for news and for people with another phone. Rows are
+  deleted 730 days after their last signup (the purge runs at boot and hourly), the period the
+  privacy policy publishes. In dev, `node server/waitlist.mjs …` runs the same command
   against the local `WHIM_DATA_DIR`. The route's limits are `WHIM_MAX_BODY_BYTES_BETA` (4096, a
   default in `server/src/config.ts`), `WHIM_BETA_LIMIT_PER_CLIENT_HOUR` (10, per forwarded client
   address, held only in memory) and `WHIM_BETA_LIMIT_PER_DAY` (2000). The last two are operator
@@ -747,8 +748,8 @@ string the deploy scripts use, from `deploy/lib.sh`).
   `WHIM_BETA_LIMIT_PER_CLIENT_HOUR`, e.g. to 200. A refused or malformed signup lands on
   `/beta/retry`; its log line (`jsonPayload.msg="beta signup"`) carries only `outcome` and
   `requestId` (plus `errorClass` on `error`), never the address. The outcomes are `stored`,
-  `updated`, `suppressed` (a removed address: thanks, nothing stored), `invalid`, `origin`, `limited`,
-  `trap` and `error`. `origin` is a post whose `Origin` header is present and isn't the pages
+  `updated`, `suppressed` (a removed address: nothing stored), `unticked` (no news box, and no consent
+  to withdraw: retry, nothing stored), `invalid`, `origin`, `limited`, `trap` and `error`. `origin` is a post whose `Origin` header is present and isn't the pages
   origin, `null` included; a post without one is accepted. The pages host sends
   `Referrer-Policy: strict-origin-when-cross-origin`, so browsers send the real origin. Count them
   with the "Beta signups refused for their origin" query: a few are a privacy tool rewriting
@@ -760,18 +761,15 @@ string the deploy scripts use, from `deploy/lib.sh`).
   and a stop line ("Reply STOP, or write to support@whim.anycognition.ca, and we'll stop"). Handle a
   stop within 10 business days: `updates <email> off` for news, `remove <email>` to leave the list.
   The CASL position, plainly:
-  - **Invitations need no news consent.** A beta invitation answers the person's own signup, so it
-    is a requested message, exempt from CASL section 6 (SOR/2013-221, s. 3(b)); it still carries
-    the footer and the stop line. Since the beta opened to everyone nobody is sent one; if you do
-    invite someone, email the `/beta` address. Never upload addresses to App Store Connect as testers,
-    and don't paste them into Play Console.
-  - **News needs express consent.** Any other email about Whim is a commercial electronic message:
+  - **No invitations.** The page says the list is used for news only (notice `beta-4`), so nobody on
+    it is sent an invitation. Never upload its addresses to App Store Connect or Play Console.
+  - **News needs express consent.** An email about Whim that nobody asked for in writing is a commercial electronic message:
     send it only to `export --updates-ok`. None of the 5 people who signed up before the opt-in
     model has consent. Those who had ticked the old "don't email me" box get it back only in
     writing; the others by ticking the new box or in writing.
   - **Known gap.** There is no confirmation email (double opt-in needs an outbound mail service and
-    SPF/DKIM records), so someone can sign up another person's address. The first email anyone gets
-    is a solicited invitation that says why it came and how to leave.
+    SPF/DKIM records), so someone can sign up another person's address. Every email
+    says why it came and how to leave.
 - **Moving the waitlist to the opt-in model** — once, at the waitlist-hardening rollout, from the
   merged `main` checkout on a laptop, with the three exports of "Firestore stores". `$SCRATCH` is
   the session's scratch directory, never `~/.config/whim/`. The migration prints fingerprint

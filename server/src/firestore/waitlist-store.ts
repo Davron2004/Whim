@@ -123,7 +123,9 @@ export class FirestoreWaitlistStore implements WaitlistStore {
       const [existing, suppressed] = await tx.getAll(ref, suppressedRef);
       if (suppressed?.exists) return 'suppressed';
       const current = existing?.exists ? rowOf(existing.data() ?? {}) : undefined;
-      const next = waitlistDocOf(rowAfterSignup(current, signup));
+      const row = rowAfterSignup(current, signup);
+      if (row === undefined) return 'unticked';
+      const next = waitlistDocOf(row);
       if (current === undefined) {
         tx.create(ref, next);
         return 'stored';

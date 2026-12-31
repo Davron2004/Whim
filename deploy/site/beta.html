@@ -154,10 +154,10 @@ form:has(#platform-ios:checked) .ios-hint, form:has(#platform-android:checked) .
         <input class="email" type="email" id="email" name="email" required maxlength="254" autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false" placeholder="you@example.com" aria-describedby="email-error">
         <p id="email-error" class="field-error">Enter a complete email address, such as you@example.com.</p>
       </div>
-      <label class="opt-in" for="updates-opt-in" data-notice><input type="checkbox" id="updates-opt-in" name="updates_opt_in" value="1"><span>Email me news about Whim</span></label>
+      <label class="opt-in" for="updates-opt-in" data-notice><input type="checkbox" id="updates-opt-in" name="updates_opt_in" value="1" required><span>Email me news about Whim <span class="required-note">(required)</span></span></label>
       <div class="bot-field" hidden aria-hidden="true"><label for="hp_ref">Leave this empty</label><input type="text" id="hp_ref" name="hp_ref" tabindex="-1" autocomplete="off" aria-hidden="true"></div>
       <button class="button quiet submit" type="submit">Join the list</button>
-      <p class="notice" data-notice>We keep your email and phone type either way. We email you news about Whim only if you tick the box above, and every email says how to stop. Leave the list by writing to <a href="mailto:{{WHIM_SUPPORT_EMAIL}}">{{WHIM_SUPPORT_EMAIL}}</a>. Read our <a href="/privacy">privacy policy</a>.</p>
+      <p class="notice" data-notice>We use your email and phone type only to send you news about Whim. Every email says how to stop. Leave the list by writing to <a href="mailto:{{WHIM_SUPPORT_EMAIL}}">{{WHIM_SUPPORT_EMAIL}}</a>. Read our <a href="/privacy">privacy policy</a>.</p>
     </form>
   </section>
 </main>

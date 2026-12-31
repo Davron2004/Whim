@@ -44,7 +44,9 @@ function harness(config: Partial<ServerConfig> = {}, options: Partial<AppOptions
 
 type Fields = Readonly<Record<string, string>>;
 
-const VALID: Fields = { email: 'Person@Example.com', platform: 'android' };
+const VALID: Fields = { email: 'Person@Example.com', platform: 'android', updates_opt_in: '1' };
+/** The same form with the news box unticked: a browser sends no field for it. */
+const UNTICKED: Fields = { email: VALID.email, platform: VALID.platform };
 
 async function post(
   app: ReturnType<typeof createApp>,
@@ -76,12 +78,12 @@ async function signupRouteTests(): Promise<void> {
     const { app, store } = harness();
     const res = await post(app, VALID);
     eq('a valid form post answers 303 to the pages host\'s /beta/thanks', redirectsTo(res), `303 ${THANKS}`);
-    eq('  ... storing one row for the normalized email, android, no news consent, the current notice id', (await store.export()).map((row) => ({ email: row.email, platform: row.platform, updatesOptIn: row.updatesOptIn, updatesConsentAt: row.updatesConsentAt, noticeId: row.noticeId })), [
-      { email: 'person@example.com', platform: 'android', updatesOptIn: false, updatesConsentAt: null, noticeId: CURRENT_NOTICE_ID },
+    eq('  ... storing one row for the normalized email, android, news consent now, the current notice id', (await store.export()).map((row) => ({ email: row.email, platform: row.platform, updatesOptIn: row.updatesOptIn, updatesConsentAt: row.updatesConsentAt, noticeId: row.noticeId })), [
+      { email: 'person@example.com', platform: 'android', updatesOptIn: true, updatesConsentAt: NOW, noticeId: CURRENT_NOTICE_ID },
     ]);
   }
 
-  section('Beta signup: news consent comes only from a ticked updates_opt_in box');
+  section('Beta signup: without a ticked updates_opt_in box nothing is stored');
 
   {
     const { app, store } = harness();
@@ -94,15 +96,14 @@ async function signupRouteTests(): Promise<void> {
       `303 ${THANKS}`,
       { optIn: true, at: NOW, notice: CURRENT_NOTICE_ID },
     ]);
+    const unticked = await post(app, { email: 'quiet@example.com', platform: 'ios' });
+    eq('an unticked box goes to retry, as any incomplete form, and stores no row', [redirectsTo(unticked), await consentOf('quiet@example.com')], [`303 ${RETRY}`, undefined]);
     const stale = await post(app, { email: 'stale@example.com', platform: 'ios', updates_opt_out: '1' });
-    eq('a stale page\'s updates_opt_out=1 with no updates_opt_in is stored with no news consent', [redirectsTo(stale), await consentOf('stale@example.com')], [
+    eq('a stale page\'s updates_opt_out=1 with no updates_opt_in stores no row either', [redirectsTo(stale), await consentOf('stale@example.com')], [`303 ${RETRY}`, undefined]);
+    const odd = await post(app, { email: 'odd@example.com', platform: 'ios', updates_opt_in: '1', updates_opt_out: 'on' });
+    eq('  ... and beside a ticked box any updates_opt_out value is ignored, not refused', [redirectsTo(odd), await consentOf('odd@example.com')], [
       `303 ${THANKS}`,
-      { optIn: false, at: null, notice: null },
-    ]);
-    const odd = await post(app, { email: 'odd@example.com', platform: 'ios', updates_opt_out: 'on' });
-    eq('  ... and any updates_opt_out value is ignored, not refused', [redirectsTo(odd), await consentOf('odd@example.com')], [
-      `303 ${THANKS}`,
-      { optIn: false, at: null, notice: null },
+      { optIn: true, at: NOW, notice: CURRENT_NOTICE_ID },
     ]);
   }
 
@@ -110,12 +111,16 @@ async function signupRouteTests(): Promise<void> {
     let now = NOW;
     const { app, store } = harness({ now: () => now });
     const consent = async () => (await store.export()).map((row) => [row.updatesOptIn, row.updatesConsentAt, row.updatesWithdrawnAt]);
-    await post(app, { ...VALID, updates_opt_in: '1' }, { 'x-forwarded-for': CLIENT, origin: PAGES });
-    now += 60_000;
     await post(app, VALID, { 'x-forwarded-for': CLIENT, origin: PAGES });
-    eq('re-posting with the box unticked withdraws consent, keeping its record', await consent(), [[false, NOW, NOW + 60_000]]);
     now += 60_000;
-    const again = await post(app, { ...VALID, updates_opt_in: '1' }, { 'x-forwarded-for': CLIENT, origin: PAGES });
+    const withdrawal = await post(app, UNTICKED, { 'x-forwarded-for': CLIENT, origin: PAGES });
+    eq('re-posting with the box unticked withdraws consent, keeping its record', await consent(), [[false, NOW, NOW + 60_000]]);
+    const stranger = await post(app, { ...UNTICKED, email: 'stranger@example.com' }, { 'x-forwarded-for': CLIENT, origin: PAGES });
+    await store.remove('removed@example.com', NOW);
+    const removed = await post(app, { ...UNTICKED, email: 'removed@example.com' }, { 'x-forwarded-for': CLIENT, origin: PAGES });
+    eq('  ... answering as it does an address that is not on the list, or was removed from it', [withdrawal, stranger, removed].map(redirectsTo), Array(3).fill(`303 ${RETRY}`));
+    now += 60_000;
+    const again = await post(app, VALID, { 'x-forwarded-for': CLIENT, origin: PAGES });
     eq('re-posting from the real page with the box ticked does not restore it (only the operator can)', [redirectsTo(again), await consent()], [`303 ${THANKS}`, [[false, NOW, NOW + 60_000]]]);
   }
 
@@ -138,12 +143,12 @@ async function signupRouteTests(): Promise<void> {
   ];
   for (const [what, fields] of invalid) {
     const { app, store } = harness();
-    const res = await post(app, fields);
+    const res = await post(app, { updates_opt_in: '1', ...fields });
     eq(`${what}: 303 to /beta/retry, nothing stored`, [redirectsTo(res), (await store.export()).length], [`303 ${RETRY}`, 0]);
   }
   {
     const { app, store } = harness();
-    const res = await post(app, { email: longest, platform: 'other' });
+    const res = await post(app, { ...VALID, email: longest, platform: 'other' });
     eq(`exactly ${MAX_EMAIL_BYTES} bytes is still a valid email`, [redirectsTo(res), (await store.export()).length], [`303 ${THANKS}`, 1]);
   }
   {
@@ -227,17 +232,17 @@ async function abuseLimitTests(): Promise<void> {
   {
     const { app, store } = harness({ betaLimitPerClientHour: 2 });
     const answers: string[] = [];
-    for (const n of [1, 2, 3]) answers.push(redirectsTo(await post(app, { email: `person${n}@example.com`, platform: 'ios' })));
+    for (const n of [1, 2, 3]) answers.push(redirectsTo(await post(app, { ...VALID, email: `person${n}@example.com` })));
     eq('one client address over its hourly limit: the third signup goes to retry', answers, [`303 ${THANKS}`, `303 ${THANKS}`, `303 ${RETRY}`]);
     eq('  ... and is not stored', (await store.export()).map((row) => row.email), ['person1@example.com', 'person2@example.com']);
-    const other = await post(app, { email: 'neighbour@example.com', platform: 'ios' }, { 'x-forwarded-for': OTHER_CLIENT });
+    const other = await post(app, { ...VALID, email: 'neighbour@example.com' }, { 'x-forwarded-for': OTHER_CLIENT });
     eq('  ... while a different client address is still accepted', [redirectsTo(other), (await store.export()).length], [`303 ${THANKS}`, 3]);
   }
 
   {
     const { app, store } = harness({ betaLimitPerDay: 2 });
     const answers: string[] = [];
-    for (const n of [1, 2, 3]) answers.push(redirectsTo(await post(app, { email: `day${n}@example.com`, platform: 'ios' }, { 'x-forwarded-for': `192.0.2.${n}` })));
+    for (const n of [1, 2, 3]) answers.push(redirectsTo(await post(app, { ...VALID, email: `day${n}@example.com` }, { 'x-forwarded-for': `192.0.2.${n}` })));
     eq('over the global daily cap, a signup from a fresh address goes to retry', answers, [`303 ${THANKS}`, `303 ${THANKS}`, `303 ${RETRY}`]);
     eq('  ... and is not stored', (await store.export()).length, 2);
   }
@@ -269,13 +274,14 @@ async function loggingTests(): Promise<void> {
   const secretEmail = 'Secret.Person+tag@Example.org';
   const clientAddress = '203.0.113.77';
   const removedEmail = 'Removed.Person@Example.org';
-  const { app, store } = harness({ betaLimitPerClientHour: 3 });
+  const { app, store } = harness({ betaLimitPerClientHour: 4 });
   await store.remove(removedEmail, NOW);
   const capture = captureLogs();
   try {
     const headers = { 'x-forwarded-for': clientAddress };
     await post(app, { email: secretEmail, platform: 'android' }, headers);
     await post(app, { email: secretEmail, platform: 'android', updates_opt_in: '1' }, headers);
+    await post(app, { email: secretEmail, platform: 'android' }, headers);
     await post(app, { email: removedEmail, platform: 'android' }, headers);
     await post(app, { email: secretEmail, platform: 'android' }, headers);
     await post(app, { email: `${secretEmail}.`, platform: 'android' }, headers);
@@ -286,7 +292,7 @@ async function loggingTests(): Promise<void> {
     capture.stop();
   }
   const lines = signupLines(capture);
-  eq('one signup line per request, carrying its outcome code', lines.map((line) => line.outcome), ['stored', 'updated', 'suppressed', 'limited', 'invalid', 'trap', 'origin', 'limited']);
+  eq('one signup line per request, carrying its outcome code', lines.map((line) => line.outcome), ['unticked', 'stored', 'updated', 'suppressed', 'limited', 'invalid', 'trap', 'origin', 'limited']);
   check('every signup line carries a request id', lines.every((line) => typeof line.requestId === 'string' && line.requestId !== ''), JSON.stringify(lines));
   const fields = new Set(lines.flatMap((line) => Object.keys(line)));
   eq('a signup line carries nothing beyond the outcome, the request id and the logger\'s own fields', [...fields].sort((a, b) => a.localeCompare(b)), [

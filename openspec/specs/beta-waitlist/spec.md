@@ -10,7 +10,7 @@ The pages site SHALL serve a signup page at `/beta` and result pages at `/beta/t
 The signup page SHALL contain one form that posts `application/x-www-form-urlencoded` to the
 build-time value `WHIM_BETA_SIGNUP_URL`, with fields `email` (type email, required, maxlength 254),
 `platform` (radios `ios`, `android`, `other`, labelled "iOS", "Android" and "Other"; one required),
-`updates_opt_in` (checkbox, value `1`, unchecked by default, labelled "Email me news about Whim")
+`updates_opt_in` (checkbox, value `1`, required, unchecked by default, labelled "Email me news about Whim")
 and the trap field `hp_ref` (hidden from people, not `type="hidden"`, `autocomplete="off"`, and
 with a name, id and label that hold no word browser autofill fills: company, organization,
 business, website, url or name). The page SHALL NOT carry a field named `updates_opt_out`.
@@ -18,7 +18,8 @@ business, website, url or name). The page SHALL NOT carry a field named `updates
 Before the form, `/beta` SHALL give the open ways in: for iPhone the public TestFlight link; for
 Android two steps, joining the Google group `whim-beta-testers` and then opening the Play test page,
 both with the Google account used on the phone, plus the request to stay in the test for 14 days and
-why. The form SHALL be offered for news or for another kind of phone, not as the way in. No page
+why. The form SHALL be offered for news or for another kind of phone, not as the way in: joining the
+list is asking for news, so the box is required. No page
 SHALL promise an invitation, a confirmation email or a Google Play invite, and `/beta/thanks` and
 `/beta/retry` SHALL link the open ways in.
 
@@ -36,7 +37,7 @@ SHALL promise an invitation, a confirmation email or a Google Play invite, and `
 
 #### Scenario: The news box starts unticked
 - **WHEN** the site is built
-- **THEN** the `updates_opt_in` checkbox has no `checked` attribute and the page has no `updates_opt_out` field
+- **THEN** the `updates_opt_in` checkbox is `required`, has no `checked` attribute, and the page has no `updates_opt_out` field
 
 ### Requirement: Pages-site assets
 The pages site SHALL serve the files under `deploy/site/assets/` whose extension is on the site build's asset allowlist at `/assets/*`, and its CSP SHALL add `font-src 'self'` and nothing else to `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'`. The pages use the system fonts and publish no font file.
@@ -67,12 +68,19 @@ after trimming, is at most 254 UTF-8 bytes, holds exactly one `@` that is not it
 has a local part made only of letters, digits and `` . ! # $ % & ' * + / = ? ^ _ ` { | } ~ - `` that does not
 start with `=`, `+`, `-`, `@`, `|` or `%`, and has a domain of at least two dot-separated labels,
 each 1–63 letters, digits or inner hyphens; its platform is in `ios|android|other`; and its
-`updates_opt_in` is absent or exactly `1`. A legacy `updates_opt_out` field SHALL be ignored. Any
-other submission SHALL be redirected to retry and store nothing.
+`updates_opt_in` is exactly `1`. A legacy `updates_opt_out` field SHALL be ignored. Any other
+submission SHALL be redirected to retry and store nothing, with one exception: a submission that is
+valid but for an absent `updates_opt_in` SHALL still withdraw the news consent its address has
+("News emails need express consent, and a withdrawal is sticky"). Its answer SHALL be the same
+whether or not the address is on the list or was removed from it.
 
 #### Scenario: Valid signup is stored
-- **WHEN** a form post carries a valid email, platform `android` and no `updates_opt_in`
-- **THEN** the store holds one row for the normalized email with platform `android`, no news consent and the current notice id, and the response is a 303 to `/beta/thanks`
+- **WHEN** a form post carries a valid email, platform `android` and `updates_opt_in=1`
+- **THEN** the store holds one row for the normalized email with platform `android`, news consent and the current notice id, and the response is a 303 to `/beta/thanks`
+
+#### Scenario: Without the news box nothing is stored
+- **WHEN** a form post carries a valid email that is not on the list, platform `android` and no `updates_opt_in`
+- **THEN** nothing is stored and the response is a 303 to `/beta/retry`
 
 #### Scenario: Invalid signup is refused
 - **WHEN** a form post has a malformed email or a platform outside the set
@@ -84,7 +92,7 @@ other submission SHALL be redirected to retry and store nothing.
 
 #### Scenario: A stale page's opt-out field grants nothing
 - **WHEN** a form post carries a valid email, platform `ios` and `updates_opt_out=1` but no `updates_opt_in`
-- **THEN** the row is stored with no news consent and the response is a 303 to `/beta/thanks`
+- **THEN** nothing is stored and the response is a 303 to `/beta/retry`
 
 #### Scenario: No device header needed
 - **WHEN** a valid form post arrives without `x-whim-device`
@@ -94,8 +102,8 @@ other submission SHALL be redirected to retry and store nothing.
 The waitlist store SHALL keep at most one row per email, normalized by trimming and lowercasing, and a repeat signup SHALL update platform, notice id and `updated_at` and apply the news-consent rules, while keeping `created_at`.
 
 #### Scenario: Repeat signup updates
-- **WHEN** `A@Example.com ` signs up as `ios`, then `a@example.com` signs up as `android` with the news box ticked
-- **THEN** the store holds one row for `a@example.com` with platform `android`, news consent recorded at the second signup under its notice id, and the first signup's `created_at`
+- **WHEN** `A@Example.com ` signs up as `ios`, then `a@example.com` signs up as `android`, both with the news box ticked
+- **THEN** the store holds one row for `a@example.com` with platform `android`, the news consent recorded at the first signup under its notice id, and the first signup's `created_at`
 
 ### Requirement: Abuse limits
 The signup route MUST refuse, by redirecting to `/beta/retry` without storing, any request over the body cap, over the per-client hourly limit or over the global daily cap. A request with a non-empty trap field MUST redirect to `/beta/thanks` and store nothing.
@@ -116,11 +124,11 @@ random salt, and held only in memory.
 
 ### Requirement: Emails never logged
 The server MUST NOT write a submitted email, platform or client address to any log; signup log lines SHALL carry only an outcome code and a request id, and the `error` line SHALL also carry `errorClass`, the thrown value's class name (or its `typeof`), never its message.
-The outcome codes SHALL be `stored`, `updated`, `suppressed`, `invalid`, `origin`, `limited`,
-`trap` and `error`.
+The outcome codes SHALL be `stored`, `updated`, `suppressed`, `unticked`, `invalid`, `origin`,
+`limited`, `trap` and `error`.
 
 #### Scenario: Log output is clean
-- **WHEN** valid, invalid, cross-site, suppressed, limited and trapped signups are processed with logging captured
+- **WHEN** valid, unticked, invalid, cross-site, suppressed, limited and trapped signups are processed with logging captured
 - **THEN** no captured log line contains the submitted email or client address
 
 #### Scenario: A store failure names only its class
@@ -201,7 +209,10 @@ The rules for a signup on an existing row are:
 - ticked, consent already recorded: the earlier consent record is kept;
 - ticked, withdrawn: nothing about consent changes;
 - unticked, consent recorded: consent is withdrawn now;
-- unticked, no consent: nothing about consent changes.
+- unticked, no consent: nothing about the row changes, its `updated_at` included.
+
+A signup with the box unticked SHALL never create a row. Rows with no consent that were stored
+before the box was required keep the notice they signed up under and their keep-period.
 
 `updates <email> off` SHALL withdraw consent. `updates <email> on` SHALL clear the withdrawal and
 record consent now under `written-request`; the runbook allows it only on a written request from
@@ -305,15 +316,15 @@ every store read and write SHALL treat it by the same mapping.
 - **THEN** the row is omitted
 
 ### Requirement: Beta emails follow the published paths
-The runbook SHALL define how the operator sends beta emails, and that procedure SHALL match the privacy policy: no signup address is uploaded to App Store Connect or Play Console, an invitation links `/beta` and is sent from the support mailbox, and news emails go only to `--updates-ok` rows.
+The runbook SHALL define how the operator sends beta emails, and that procedure SHALL match the privacy policy: no signup address is uploaded to App Store Connect or Play Console, nobody on the list is sent an invitation, and news emails go only to `--updates-ok` rows.
 Every beta email SHALL go to one recipient per message or in BCC, SHALL name AnyCognition Inc. with
 its mailing address and the support address, and SHALL say how to stop news emails and how to
 leave the list. A stop or removal request SHALL be carried out with the operator command within 10
 business days.
 
-#### Scenario: Inviting someone from the list
-- **WHEN** the operator follows the runbook to invite a person who signed up
-- **THEN** the steps send the `/beta` address by email from the support mailbox and upload the person's address to neither store
+#### Scenario: The list is not a tester list
+- **WHEN** the operator looks in the runbook for how testers get in
+- **THEN** it names the open ways in on `/beta`, and says the list's addresses are used for news only
 
 #### Scenario: Sending news
 - **WHEN** the operator follows the runbook to send a news email
