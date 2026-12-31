@@ -12,7 +12,7 @@ import { raisedShadow, stacks, touchTarget, typeStyle, useGroupSurface, type Typ
 import { emitUiEvent } from './events';
 import { CONTROL_RESET, TAP_RESET } from './press';
 import { Glyph } from './icon';
-import { LAYOUT } from '../design/tokens';
+import { LAYOUT, RADII } from '../design/tokens';
 import { colorTransition, fadeTiming, joinHandlers, motionElement, play, reduceMotion, springTiming, usePressMotion, useSlideSpring } from './motion';
 
 // ── Field anatomy (system.md §7.1, §7.2) ─────────────────────────────────────
@@ -411,14 +411,13 @@ export function Slider({ label, value, min = 0, max = 100, step = 1, onChange }:
   const pct = max > min ? ((clampedValue - min) / (max - min)) * 100 : 0;
   pctRef.current = pct;
   // The fill ends under the thumb wherever the spring has it.
-  const thumbRef = useSlideSpring(
-    clampedValue,
-    () => draggingRef.current && !tapRef.current,
-    (offset) => {
+  const thumbRef = useSlideSpring(clampedValue, {
+    immediate: () => draggingRef.current && !tapRef.current,
+    follow: (offset) => {
       const fill = fillRef.current;
       if (fill) fill.style.width = offset === 0 ? `${pctRef.current}%` : `calc(${pctRef.current}% + ${offset}px)`;
     },
-  );
+  });
 
   const touchArea = React.createElement(
     'div',
@@ -524,6 +523,8 @@ export function Slider({ label, value, min = 0, max = 100, step = 1, onChange }:
 // A `fill` capsule 36 high with a `thumb` under the selected option, labels `callout` 600 in `text`.
 // Like the Stepper, the capsule is drawn behind buttons that are the platform's target high. The one
 // thumb slides between options on the rAF spring (M15), so a quick second tap turns it around.
+// From 135% text (system.md §6) the options take a line each in an r-lg track, every line as high as
+// the tallest, and the thumb slides down and up instead.
 const SEGMENT_VISUAL = LAYOUT.minHitVisual;
 const SEGMENT_INSET = 2;
 
@@ -551,7 +552,8 @@ function Segment({ option, selected, onSelect, label, target }: SegmentProps) {
         minWidth: 0,
         margin: 0,
         minHeight: `${target}px`,
-        padding: `0 ${space('md')}`,
+        padding: `${space('sm')} ${space('md')}`,
+        ...(stacks() ? { overflowWrap: 'anywhere' } : {}),
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -575,22 +577,28 @@ export interface SegmentedControlProps {
 }
 export function SegmentedControl({ options, value, onChange }: SegmentedControlProps) {
   const target = touchTarget();
-  const capsuleTop = (target - SEGMENT_VISUAL) / 2;
+  const stacked = stacks();
+  // How far the track sits inside the control: a line of its own is a full target already.
+  const trackInset = stacked ? 0 : (target - SEGMENT_VISUAL) / 2;
   const label = typeStyle('callout', WEIGHT.semibold);
   const dark = activeTheme().scheme === 'dark';
   const selected = options.indexOf(value);
-  const thumbRef = useSlideSpring(selected);
+  const thumbRef = useSlideSpring(selected, { axis: stacked ? 'y' : 'x' });
   const inner = `(100% - ${SEGMENT_INSET * 2}px)`;
+  const slotStart = `calc(${SEGMENT_INSET}px + ${inner} * ${selected} / ${options.length})`;
+  const slotSize = `calc(${inner} / ${options.length})`;
+  const thumbPlace = stacked
+    ? { top: slotStart, height: slotSize, left: `${SEGMENT_INSET}px`, right: `${SEGMENT_INSET}px`, borderRadius: `${RADII.lg.radius - SEGMENT_INSET}px` }
+    : { left: slotStart, width: slotSize, top: `${trackInset + SEGMENT_INSET}px`, bottom: `${trackInset + SEGMENT_INSET}px`, borderRadius: radius('full') };
   return React.createElement(
     'div',
     {
       role: 'radiogroup',
       style: {
         position: 'relative',
-        display: 'flex',
-        flexDirection: 'row',
-        minHeight: `${target}px`,
-        padding: `0 ${SEGMENT_INSET}px`,
+        ...(stacked
+          ? { display: 'grid', gridAutoRows: '1fr', padding: `${SEGMENT_INSET}px` }
+          : { display: 'flex', flexDirection: 'row', minHeight: `${target}px`, padding: `0 ${SEGMENT_INSET}px` }),
         boxSizing: 'border-box',
       },
     },
@@ -600,9 +608,9 @@ export function SegmentedControl({ options, value, onChange }: SegmentedControlP
         position: 'absolute',
         left: 0,
         right: 0,
-        top: `${capsuleTop}px`,
-        bottom: `${capsuleTop}px`,
-        borderRadius: radius('full'),
+        top: `${trackInset}px`,
+        bottom: `${trackInset}px`,
+        borderRadius: radius(stacked ? 'lg' : 'full'),
         background: color('fill'),
       },
     }),
@@ -613,11 +621,7 @@ export function SegmentedControl({ options, value, onChange }: SegmentedControlP
           ref: thumbRef,
           style: {
             position: 'absolute',
-            left: `calc(${SEGMENT_INSET}px + ${inner} * ${selected} / ${options.length})`,
-            width: `calc(${inner} / ${options.length})`,
-            top: `${capsuleTop + SEGMENT_INSET}px`,
-            bottom: `${capsuleTop + SEGMENT_INSET}px`,
-            borderRadius: radius('full'),
+            ...thumbPlace,
             background: color('thumb'),
             boxShadow: dark ? 'none' : raisedShadow(),
           },

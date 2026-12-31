@@ -168,7 +168,17 @@ Every icon in the shell and the SDK SHALL come from one vendored Lucide subset (
 
 ### Requirement: SDK components follow the system's defaults
 
-SDK components SHALL take their sizes, radii, colours and states from `system.md` §7.2: capsule buttons 52 high; `Text` `color` limited to `text`, `text-muted`, `primary`, `positive`, `danger`, `warning`, each resolving to its readable text form; `Row` defaulting to `align="center"` and `justify="start"`; `Card` and `List` on `sheet-group` inside a `Modal`; status `Badge` tones carrying their icon; disabled shown as `fill` with `text-3`, never by opacity. Every control SHALL reach a 44 px (iOS) or 48 px (Android) target with real padding. Type tokens SHALL multiply by `fontScale` and paired buttons SHALL stack from 1.35.
+SDK components SHALL take their sizes, radii, colours and states from `system.md` §7.2: capsule buttons 52 high; `Text` `color` limited to `text`, `text-muted`, `primary`, `positive`, `danger`, `warning`, each resolving to its readable text form; `Row` defaulting to `align="center"` and `justify="start"`; `Card` and `List` on `sheet-group` inside a `Modal`; status `Badge` tones carrying their icon; disabled shown as `fill` with `text-3`, never by opacity. Every control SHALL reach a 44 px (iOS) or 48 px (Android) target with real padding. Type tokens SHALL multiply by `fontScale`; from 1.35, a `Button` SHALL take a whole line of its `Row` or `Grid`, so paired buttons stack, and a `SegmentedControl` SHALL lay its options out one per line, its thumb moving vertically.
+
+#### Scenario: Buttons in a Grid stack at large text
+
+- **WHEN** two `Button`s render in a `Grid` with `columns={2}` and `fontScale: 1.35`
+- **THEN** they SHALL sit one above the other, each as wide as the grid, and a `Grid` without buttons SHALL keep its columns
+
+#### Scenario: Long segment labels at large text
+
+- **WHEN** a `SegmentedControl` with the options Morning, Afternoon and Evening renders on a 360 px wide screen with `fontScale: 2`
+- **THEN** each option SHALL take a line of its own, at least one target high, and no label SHALL reach outside its option
 
 #### Scenario: A control meets its target
 

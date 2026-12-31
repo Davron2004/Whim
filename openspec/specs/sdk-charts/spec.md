@@ -18,7 +18,7 @@ The SDK SHALL export exactly one charting component, `Chart`, with `kind: 'bar' 
 #### Scenario: A bar chart renders one bar per point, scaled to the data
 
 - **WHEN** a mini-app renders `Chart` with `kind: 'bar'` and seven `{label, value}` points
-- **THEN** seven bars render with heights proportional to their values against the derived (or `maxValue`-pinned) scale, each with its label
+- **THEN** seven bars render with heights proportional to their values against the derived (or `maxValue`-pinned) scale, labelled from their points
 
 #### Scenario: A line chart renders a trend across ordered points
 
@@ -29,6 +29,20 @@ The SDK SHALL export exactly one charting component, `Chart`, with `kind: 'bar' 
 
 - **WHEN** a mini-app renders `Chart` with `kind: 'heatmap'` and `{date, value}` day points spanning several weeks
 - **THEN** a week-column calendar grid renders in which each supplied day's cell intensity reflects its value bucket and unsupplied days render as neutral cells
+
+### Requirement: Bar labels are whole or left out
+
+A bar chart SHALL draw each category label under its bar on at most two lines, breaking only between words, and when the labels don't all fit SHALL show every n-th one, from the first, at the smallest n at which those shown fit. It SHALL NOT break or cut a word, draw an ellipsis or let two labels touch. The labels SHALL be fitted again when the chart's width changes.
+
+#### Scenario: A phrase wraps
+
+- **WHEN** a label such as "Eating out" is wider than its bar's share of the chart but each of its words is not
+- **THEN** it takes two lines, and every label still shows
+
+#### Scenario: A long word thins the labels
+
+- **WHEN** six bars labelled Groceries, Transport, Rent, Household, Health and Fun render on a 360 px wide screen
+- **THEN** Groceries, Rent and Health show in full, and the other labels are left out
 
 ### Requirement: Charts are theme-derived and self-contained
 

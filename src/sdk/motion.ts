@@ -328,22 +328,30 @@ export function createSpring(
   return spring;
 }
 
+function translateAlong(axis: 'x' | 'y', offset: number): string {
+  return axis === 'x' ? `${offset}px 0px` : `0px ${offset}px`;
+}
+
+export interface SlideSpringOptions {
+  /** The way the element slides: across (`x`, the default) or down (`y`). */
+  axis?: 'x' | 'y';
+  /** Holds while the element must move at once (a finger is on it). */
+  immediate?: () => boolean;
+  /** Gets the drawn offset each frame, for a part that travels with the element. */
+  follow?: (offset: number) => void;
+}
+
 /**
- * Keep an element's on-screen position continuous when its layout position (`offsetLeft`) moves
+ * Keep an element's on-screen position continuous when its layout position along `axis` moves
  * because `trigger` (the control's value) changed: the element is drawn where it was, through the
  * CSS `translate` property, and springs (`snappy`) to its new place with the velocity it already
  * had, so a new value mid-flight turns it around without a jump. It moves at once when `immediate()`
- * holds (a finger is on it), under Reduce Motion, and when its layout moved for any other reason (a
- * resize). `follow` gets the same offset each frame, for a part that travels with it.
+ * holds, under Reduce Motion, and when its layout moved for any other reason (a resize).
  */
-export function useSlideSpring(
-  trigger: unknown,
-  immediate: () => boolean = () => false,
-  follow?: (offset: number) => void,
-): (node: unknown) => void {
+export function useSlideSpring(trigger: unknown, { axis = 'x', immediate, follow }: SlideSpringOptions = {}): (node: unknown) => void {
   const element = React.useRef<MotionElement | null>(null);
   const spring = React.useRef<SpringValue | null>(null);
-  const lastLeft = React.useRef<number | null>(null);
+  const lastPlace = React.useRef<number | null>(null);
   const lastTrigger = React.useRef<unknown>(trigger);
   const followRef = React.useRef(follow);
   followRef.current = follow;
@@ -351,23 +359,23 @@ export function useSlideSpring(
   React.useLayoutEffect(() => {
     const el = element.current;
     if (!el) return;
-    const left = el.offsetLeft;
-    const previous = lastLeft.current;
+    const place = axis === 'x' ? el.offsetLeft : el.offsetTop;
+    const previous = lastPlace.current;
     const changed = !Object.is(trigger, lastTrigger.current);
-    lastLeft.current = left;
+    lastPlace.current = place;
     lastTrigger.current = trigger;
-    if (previous === null || previous === left) return;
+    if (previous === null || previous === place) return;
     spring.current ??= createSpring('snappy', (offset) => {
       const target = element.current;
-      if (target) target.style.translate = offset === 0 ? '' : `${offset}px 0px`;
+      if (target) target.style.translate = offset === 0 ? '' : translateAlong(axis, offset);
       followRef.current?.(offset);
     });
     const s = spring.current;
-    if (!changed || immediate() || reduceMotion() || !supportsTranslateProperty()) {
+    if (!changed || immediate?.() || reduceMotion() || !supportsTranslateProperty()) {
       s.jump(0);
       return;
     }
-    s.shift(previous - left);
+    s.shift(previous - place);
     s.to(0);
   });
   React.useEffect(() => () => spring.current?.stop(), []);
