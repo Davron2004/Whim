@@ -32,7 +32,7 @@ export interface ChipProps {
  *  pill grows with it, instead of the label filling it edge to edge. */
 const PADDING_VERTICAL = (CHIP.height - TYPE_SCALE.callout.lineHeight) / 2;
 
-const styles = makeStyles(() => ({
+const styles = makeStyles((t) => ({
   capsule: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
@@ -43,7 +43,7 @@ const styles = makeStyles(() => ({
     borderRadius: RADII.full.radius,
     borderCurve: 'continuous' as const,
   },
-  label: { ...typeStyle('callout'), fontWeight: '500' as const, flexShrink: 1 },
+  label: { ...typeStyle(t, 'callout'), fontWeight: '500' as const, flexShrink: 1 },
 }));
 
 export function Chip({ label, onPress, kind = 'choice', selected = false, multiple = false, disabled = false }: Readonly<ChipProps>) {

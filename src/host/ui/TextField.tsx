@@ -86,7 +86,7 @@ export function areaHeight(lines: number, fontScale: number): number {
 }
 
 const styles = makeStyles((t) => ({
-  label: { ...typeStyle('footnote', true), color: t.colors['text-2'], paddingHorizontal: FIELD.captionInset, marginBottom: FIELD.labelGap },
+  label: { ...typeStyle(t, 'footnote', true), color: t.colors['text-2'], paddingHorizontal: FIELD.captionInset, marginBottom: FIELD.labelGap },
   box: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
@@ -94,11 +94,11 @@ const styles = makeStyles((t) => ({
     borderRadius: RADII.md.radius,
     borderCurve: 'continuous' as const,
   },
-  input: { ...typeStyle('body'), color: t.colors.text, flex: 1, padding: 0, margin: 0 },
+  input: { ...typeStyle(t, 'body'), color: t.colors.text, flex: 1, padding: 0, margin: 0 },
   clear: { marginLeft: SPACE[2], alignItems: 'center' as const, justifyContent: 'center' as const },
   helperRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: SPACE[1], paddingHorizontal: FIELD.captionInset, marginTop: FIELD.labelGap },
-  helper: { ...wrappingType('footnote'), color: t.colors['text-2'], flexShrink: 1 },
-  error: { ...wrappingType('footnote'), color: t.colors['danger-text'], flexShrink: 1 },
+  helper: { ...wrappingType(t, 'footnote'), color: t.colors['text-2'], flexShrink: 1 },
+  error: { ...wrappingType(t, 'footnote'), color: t.colors['danger-text'], flexShrink: 1 },
 }));
 
 interface FieldFrameProps {

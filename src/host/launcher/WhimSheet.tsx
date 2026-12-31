@@ -97,7 +97,7 @@ const styles = makeStyles((t) => ({
     marginBottom: LAYOUT.gapBetweenGroups,
   },
   input: {
-    ...typeStyle('body'),
+    ...typeStyle(t, 'body'),
     color: t.colors.text,
     flex: 1,
     padding: 0,

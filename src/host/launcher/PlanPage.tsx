@@ -446,7 +446,7 @@ function RowShown({ row, onStart }: Readonly<Pick<PlanRowViewProps, 'row' | 'onS
             {row.label}
           </Text>
         ) : null}
-        {row.edited ? <Text>{row.text}</Text> : <WhimProse text={row.text} style={{ ...wrappingType('body'), color: t.colors.text }} />}
+        {row.edited ? <Text>{row.text}</Text> : <WhimProse text={row.text} style={{ ...wrappingType(t, 'body'), color: t.colors.text }} />}
       </View>
       {row.edited ? (
         <Text type="footnote" color="text-2">

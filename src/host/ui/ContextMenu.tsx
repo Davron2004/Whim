@@ -115,7 +115,7 @@ const styles = makeStyles((t) => ({
     overflow: 'hidden' as const,
   },
   heading: {
-    ...wrappingType('footnote', true),
+    ...wrappingType(t, 'footnote', true),
     color: t.colors['text-2'],
     paddingHorizontal: SPACE[4],
     paddingTop: SPACE[2],
@@ -129,7 +129,7 @@ const styles = makeStyles((t) => ({
     paddingHorizontal: SPACE[4],
     paddingVertical: SPACE[2],
   },
-  label: { ...wrappingType('body'), flexShrink: 1 },
+  label: { ...wrappingType(t, 'body'), flexShrink: 1 },
   separator: { height: StyleSheet.hairlineWidth, backgroundColor: t.colors.separator, marginVertical: SPACE[1] },
   // Laid out unseen until its size places it.
   unplaced: { left: 0, top: 0, opacity: 0 },

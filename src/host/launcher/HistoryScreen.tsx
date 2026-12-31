@@ -321,7 +321,7 @@ function Prose({
   color,
 }: Readonly<{ text: string; marks: SummaryMark[]; storedPrompt: string; apps: { name: string; color: string }[]; type: TypeToken; color: ColorRole }>) {
   const t = useTokens();
-  const face = { ...wrappingType(type), color: t.colors[color] };
+  const face = { ...wrappingType(t, type), color: t.colors[color] };
   return (
     <RNText style={face} maxFontSizeMultiplier={MAX_FONT_SCALE}>
       <WhimProse text={text} apps={apps} storedPrompt={storedPrompt} marks={marks} style={face} />
@@ -491,7 +491,7 @@ export default function HistoryScreen({ app, access, onBack, onChangeIt, onRepor
           <TilePlate size="menu" state="ready" tint={tint} glyph={icon} />
         </View>
         <View style={s.appNames}>
-          <RNText style={{ ...wrappingType('headline'), color: nameColor }} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+          <RNText style={{ ...wrappingType(t, 'headline'), color: nameColor }} maxFontSizeMultiplier={MAX_FONT_SCALE}>
             {app.name}
           </RNText>
           {/* Its line is kept while the versions are read, so nothing under it moves when they land. */}

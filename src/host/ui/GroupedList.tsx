@@ -82,8 +82,8 @@ export function groupFill(t: ShellTokens, on: GroupedSurface): string {
 
 const styles = makeStyles((t) => ({
   section: { marginBottom: LAYOUT.gapBetweenGroups },
-  header: { ...wrappingType('footnote', true), color: t.colors['text-2'], paddingHorizontal: ROW.paddingHorizontal, marginBottom: ROW.headerGap },
-  footer: { ...wrappingType('footnote'), color: t.colors['text-2'], paddingHorizontal: ROW.paddingHorizontal, marginTop: ROW.headerGap },
+  header: { ...wrappingType(t, 'footnote', true), color: t.colors['text-2'], paddingHorizontal: ROW.paddingHorizontal, marginBottom: ROW.headerGap },
+  footer: { ...wrappingType(t, 'footnote'), color: t.colors['text-2'], paddingHorizontal: ROW.paddingHorizontal, marginTop: ROW.headerGap },
   group: {
     borderRadius: RADII.lg.radius,
     borderCurve: 'continuous' as const,
@@ -105,11 +105,11 @@ const styles = makeStyles((t) => ({
   /** The icon (or dot) and the texts, centred in the row as one block beside whatever trails it. */
   lead: { flex: 1, flexDirection: 'row' as const, gap: SPACE[3] },
   texts: { flex: 1 },
-  title: { ...wrappingType('body') },
-  subtitle: { ...wrappingType('footnote'), color: t.colors['text-2'], marginTop: LAYOUT.gapTitleToSubtitle / 2 },
-  value: { ...wrappingType('callout'), color: t.colors['text-2'], flexShrink: 1, textAlign: 'right' as const },
+  title: { ...wrappingType(t, 'body') },
+  subtitle: { ...wrappingType(t, 'footnote'), color: t.colors['text-2'], marginTop: LAYOUT.gapTitleToSubtitle / 2 },
+  value: { ...wrappingType(t, 'callout'), color: t.colors['text-2'], flexShrink: 1, textAlign: 'right' as const },
   // At large text the value sits under the title, where the whole width is the title's.
-  valueStacked: { ...wrappingType('callout'), color: t.colors['text-2'], marginTop: LAYOUT.gapTitleToSubtitle / 2 },
+  valueStacked: { ...wrappingType(t, 'callout'), color: t.colors['text-2'], marginTop: LAYOUT.gapTitleToSubtitle / 2 },
   pressed: { backgroundColor: t.colors.fill },
   copy: { paddingRight: ROW.paddingHorizontal },
   dotSlot: { width: ROW.icon, height: ROW.icon, alignItems: 'center' as const, justifyContent: 'center' as const },

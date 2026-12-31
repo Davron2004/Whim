@@ -29,8 +29,8 @@ const LINE_ROOM = 0.0006;
  * a single line keeps exactly the token's height in pixels. 0.001 loses a line of `title1` at 178.6%;
  * 0.002 and more shorten a single line by a pixel.
  */
-export function wrappingType(token: TypeToken, header = false): TypeStyle {
-  const type = typeStyle(token, header);
+export function wrappingType(t: Pick<ShellTokens, 'platform'>, token: TypeToken, header = false): TypeStyle {
+  const type = typeStyle(t, token, header);
   return { ...type, lineHeight: type.lineHeight - LINE_ROOM };
 }
 
@@ -67,7 +67,7 @@ export function Text({ children, type = 'body', color = 'text', header = false, 
   const live = useTokens();
   const t = tokens ?? live;
   const face: TextStyle = {
-    ...wrappingType(type, header),
+    ...wrappingType(t, type, header),
     color: t.colors[color],
     ...(tabular ? TABULAR : {}),
     ...(italic ? { fontStyle: 'italic' as const } : {}),

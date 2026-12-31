@@ -118,20 +118,22 @@ export interface TypeStyle {
   fontSize: number;
   lineHeight: number;
   fontWeight: FontWeight;
-  /** Tracking in pt: the token's em value × size. */
+  /** Tracking in pt: the token's em value × size, never positive on iOS (`typeStyle`). */
   letterSpacing: number;
 }
 
-/** A type-scale size as an RN text style. `header` takes the size's header weight (footnote 600
- *  for section headers), where it has one. */
-export function typeStyle(token: TypeToken, header = false): TypeStyle {
+/** A type-scale size as an RN text style on `t`'s platform. `header` takes the size's header weight
+ *  (footnote 600 for section headers), where it has one. SF opens its own spacing at small sizes, so
+ *  on iOS the scale's positive tracking is left out (§2.7). */
+export function typeStyle(t: Pick<ShellTokens, 'platform'>, token: TypeToken, header = false): TypeStyle {
   const spec = TYPE_SCALE[token];
   const weight = header && spec.headerWeight !== undefined ? spec.headerWeight : spec.weight;
+  const tracking = t.platform === 'ios' ? Math.min(spec.tracking, 0) : spec.tracking;
   return {
     fontSize: spec.size,
     lineHeight: spec.lineHeight,
     fontWeight: String(weight) as FontWeight,
-    letterSpacing: Math.round(spec.tracking * spec.size * 1000) / 1000,
+    letterSpacing: Math.round(tracking * spec.size * 1000) / 1000,
   };
 }
 
