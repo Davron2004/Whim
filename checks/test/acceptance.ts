@@ -39,6 +39,7 @@ import { run as runDesignSystem } from './repo/design-system.suite';
 import { run as runBindingProvenance } from './repo/binding-provenance.suite';
 import { run as runOnlyFilter } from './repo/only-filter.suite';
 import { run as runWebviewFloor } from './repo/webview-floor.suite';
+import { run as runOverlayModal } from './repo/overlay-modal.suite';
 import { run as runDependencyPins } from './repo/dependency-pins.suite';
 import { run as runDepsAudit } from './repo/deps-audit.suite';
 import {
@@ -1478,6 +1479,7 @@ async function main(): Promise<void> {
   await runDesignSystem();
   await runBindingProvenance();
   await runWebviewFloor();
+  await runOverlayModal();
   await runDependencyPins();
   await runDepsAudit();
   await runOnlyFilter();

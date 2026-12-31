@@ -20,12 +20,14 @@ import { Harness } from './harness';
 import { COPY } from '../copy';
 import ScreenBoundary from '../ScreenBoundary';
 import ScreenErrorFallback from '../ScreenErrorFallback';
-import DevLogOverlay from '../DevLogOverlay';
+import DevLogOverlay, { DevLogPanel } from '../DevLogOverlay';
+import { Sheet } from '../../ui/Sheet';
 import HomeScreen from '../HomeScreen';
 import { PendingBuildStore } from '../pending-builds';
 import { JOURNAL_KEY, RunJournalStore } from '../run-journal';
 import { withLauncher } from './rendered-launcher';
-import { button, press, textOf, hostType } from './react-screen';
+import { holdModalDismissals, modalPresentations } from './native-host';
+import { button, freshApp, press, textOf, hostType } from './react-screen';
 import type { ScreenFallbackProps } from '../ScreenBoundary';
 import {
   ALL_CHANNELS_FILTER,
@@ -286,6 +288,33 @@ export async function runObservabilityUiTests(h: Harness): Promise<void> {
     TestRenderer.act(() => { tree = TestRenderer.create(React.createElement(DevLogOverlay, { visible: true, onClose: () => {}, buffer: ring })); });
     h.ok(tree!.toJSON() === null, 'nothing is rendered');
     TestRenderer.act(() => tree!.unmount());
+  });
+
+  await h.test('overlay: opened while a sheet is still going, it waits its turn and is presented, not refused; closed, it leaves no window behind (#179)', async () => {
+    const ring = new LogRing(10);
+    ring.push(record(1, 'error', CHANNELS.app, 'SENTINEL_LOG_LINE'));
+    const screen = (sheet: boolean, logs: boolean) =>
+      React.createElement(React.Fragment, null,
+        React.createElement(Sheet, { visible: sheet, onClose: () => {}, title: 'A sheet', children: null }),
+        React.createElement(DevLogPanel, { visible: logs, onClose: () => {}, buffer: ring }));
+    freshApp();
+    const refused = modalPresentations.refused;
+    let tree!: TestRenderer.ReactTestRenderer;
+    await TestRenderer.act(async () => { tree = TestRenderer.create(screen(true, false)); });
+    const windows = () => tree.root.findAll((n) => hostType(n) === 'Modal').length;
+    const release = holdModalDismissals();
+    try {
+      await TestRenderer.act(async () => tree.update(screen(false, true)));
+      h.eq([windows(), textOf(tree.root).includes('SENTINEL_LOG_LINE')], [1, false], 'the sheet’s window is still going: the log is not presented over it');
+      await TestRenderer.act(async () => release());
+      h.eq([windows(), textOf(tree.root).includes('SENTINEL_LOG_LINE')], [1, true], 'then the log is up, with what the buffer holds');
+      h.eq(modalPresentations.refused, refused, 'and the system refused nothing');
+      await TestRenderer.act(async () => tree.update(screen(false, false)));
+      h.eq(windows(), 0, 'closed, its window goes at once');
+    } finally {
+      release();
+      await TestRenderer.act(async () => tree.unmount());
+    }
   });
 
   await h.test('launcher: a screen that throws is replaced by the error screen inside the shell, whose way out returns Home; no log affordance ships', async () => {
