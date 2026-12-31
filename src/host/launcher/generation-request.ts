@@ -11,9 +11,10 @@ import type { Clarification, DeclaredField, GenerateRequest, RewriteRequest } fr
 import type { AppliedSchema } from '../storage-engine/schema';
 import type { SchemaArtifact } from '../storage-engine/contract';
 import type { InstalledApp } from './app-index';
-import { messageOf, type StoreAccess } from './store-access';
+import type { StoreAccess } from './store-access';
 import { log } from '../logging';
 import { CHANNELS } from '../logging/channels';
+import { messageOf } from '../logging/message-of';
 
 /**
  * Reads a storage group's LIVE, accumulated applied-schema union for `appId` (always called

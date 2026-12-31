@@ -10,7 +10,8 @@ import path from 'node:path';
 import { createEngine } from '../engine';
 import { createNodeSqlExecutor } from '../bindings/node-sqlite';
 import { SchemaArtifact } from '../contract';
-import { CopyOpener, copyStore, messageOf, storeFileName } from '../copy';
+import { messageOf } from '../../logging/message-of';
+import { CopyOpener, copyStore, storeFileName } from '../copy';
 import { createNodeCopyOpener } from '../copy-node';
 import { DataCopyError } from '../copy-contract';
 
@@ -57,6 +58,6 @@ export async function runCopyErrorTests(root: string, h: CopySuiteHelpers): Prom
   eq(messageOf('plain'), 'plain', '§H copy: a string reports itself');
   eq(messageOf(42), '42', '§H copy: a number is stringified');
   eq(messageOf({ message: 'obj' }), 'obj', '§H copy: an object with a message reports it');
-  eq(messageOf({ code: 1 }), 'non-Error object thrown', '§H copy: an object without a message is not stringified');
-  eq(messageOf(null), 'non-Error null thrown', '§H copy: null is named, not stringified');
+  eq(messageOf({ code: 1 }), '{"code":1}', '§H copy: an object without a message is its JSON, never "[object Object]"');
+  eq(messageOf(null), 'null', '§H copy: null is named');
 }

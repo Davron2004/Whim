@@ -18,7 +18,8 @@ import { createStorageEngine, deleteStorage } from './index';
 import { createEngine } from './engine';
 import { createOpSqlExecutor } from './bindings/op-sqlite';
 import { copyStorage } from './copy-device';
-import { messageOf, storeFileName } from './copy';
+import { messageOf } from '../logging/message-of';
+import { storeFileName } from './copy';
 import { SchemaArtifact } from './contract';
 
 const MIB = 1024 * 1024;
