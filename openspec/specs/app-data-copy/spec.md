@@ -63,7 +63,7 @@ The source store SHALL be the one the source resolves to: its storage group's st
 ### Requirement: A copy is all-or-nothing across crashes
 A data copy SHALL become visible only through its launcher entry. That entry SHALL be written only after the copied store has been fully written, closed and verified: the integrity check passes, and its `_meta` contains every collection and field of the source's accumulated schema read before the copy. Before any byte of the copy is written, a persisted copy journal entry SHALL record the copy's appId. On every launch, before any app's store is opened, the launcher SHALL sweep the journal:
 - an entry whose appId has a launcher entry SHALL be cleared;
-- an entry whose appId has no launcher entry SHALL have that appId's database file deleted, and then be cleared.
+- an entry whose appId has no launcher entry SHALL have that appId's database file deleted, with any journal or other sidecar file beside it, and then be cleared.
 
 A crash at any point SHALL therefore leave either no copy at all or a complete, verified copy. It SHALL never leave a launcher entry bound to a partially copied store.
 
@@ -85,7 +85,7 @@ A crash at any point SHALL therefore leave either no copy at all or a complete, 
 
 ### Requirement: A failed copy creates nothing and says so
 If the snapshot, its verification, or the entry write fails, the copy operation SHALL:
-- delete any partially written database file;
+- delete any partially written database file, with any sidecar file beside it;
 - clear its journal entry;
 - write no launcher entry;
 - leave the original's data unchanged;

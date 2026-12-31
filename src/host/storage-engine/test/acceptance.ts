@@ -26,6 +26,7 @@ import { AppliedSchema, burnedIdFloor, emptyApplied } from '../schema';
 import { runCopyTests } from './copy.suite';
 import { runCopyErrorTests } from './copy-errors.suite';
 import { runSavedDataTests } from './saved-data.suite';
+import { runStoreDeleteTests } from './store-delete.suite';
 import { onlyRanNothing } from '../../../../scripts/lib/only-ran.mjs';
 
 // ── tiny harness ─────────────────────────────────────────────────────────────
@@ -825,6 +826,12 @@ await runCopyErrorTests(TMP, { ok, eq, fail: msg => failures.push(msg) });
 // ═══════════════════════════════════════════════════════════════════════════
 
 runSavedDataTests(TMP, { ok, eq, fail: msg => failures.push(msg) });
+
+// ═══════════════════════════════════════════════════════════════════════════
+// §J  the device's store delete takes the sidecar files too (store-delete.suite.ts)
+// ═══════════════════════════════════════════════════════════════════════════
+
+runStoreDeleteTests(TMP, { ok, eq, fail: msg => failures.push(msg) });
 
 // ── verdict ──────────────────────────────────────────────────────────────────
 

@@ -37,7 +37,7 @@ export interface CopyConnection {
 export interface CopyOpener {
   /** Connect to appId's store. Throws when the store cannot be opened. */
   open(appId: string): CopyConnection;
-  /** Delete appId's store file. A store that does not exist is a no-op. */
+  /** Delete appId's store file and any sidecar beside it. A store that does not exist is a no-op. */
   remove(appId: string): void;
 }
 
