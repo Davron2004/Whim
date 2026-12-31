@@ -68,6 +68,9 @@ const FORBIDDEN: RegExp[] = [
   /\bschema\b/i, /\bdatabase\b/i, /\bstorage\b/i, /\bclone\b/i,
 ];
 
+/** What Google Play calls it: the one name with "WebView" in it a person has to look for. */
+const SYSTEM_WEBVIEW_NAME = 'Android System WebView';
+
 const NOW = Date.UTC(2026, 9, 20, 12);
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -93,6 +96,7 @@ function composedLines(): Readonly<Record<string, readonly string[]>> {
     makingStallLine: [makingStallLine(40)],
     failureCouldntRunLine: [failureCouldntRunLine(3, true), failureCouldntRunLine(3, false)],
     readyTitle: [readyTitle('Pour Timer')],
+    webViewTooOldBody: [copyModule.webViewTooOldBody(SYSTEM_WEBVIEW_NAME), copyModule.webViewTooOldBody('Google Chrome')],
     changedTitle: [changedTitle('Pour Timer')],
     appCrashedTitle: [appCrashedTitle('Pour Timer')],
     crashFixWords: [crashFixWords('Error: x is undefined')],
@@ -145,7 +149,7 @@ export async function runProductVerbsTests(h: Harness): Promise<void> {
     ];
     for (const str of strings) {
       for (const bad of FORBIDDEN) {
-        h.ok(!bad.test(str), `"${str}" must not contain mechanism term ${bad}`);
+        h.ok(!bad.test(str.replaceAll(SYSTEM_WEBVIEW_NAME, '')), `"${str}" must not contain mechanism term ${bad}`);
       }
     }
   });

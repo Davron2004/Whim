@@ -293,9 +293,11 @@ export const FORBIDDEN_MEMBER_PATHS: readonly (readonly string[])[] = [['navigat
 // Data table: built-ins above the WebView floor
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** The oldest Chromium a mini-app's WebView may be: the Android 10 (API 29) system image's
- *  WebView, the oldest one tested. esbuild (`target: 'es2019'`) lowers syntax for it but never
- *  polyfills a built-in, so a built-in shipped after this version throws a TypeError there. */
+/** The newest Chromium generated code may rely on, never above the oldest one apps open in
+ *  (`MIN_WEBVIEW_CHROMIUM`, `src/host/launcher/webview-floor.ts`; the launcher's suite holds the two in
+ *  order). It is lower today, so nothing it lets through can fail there. esbuild (`target: 'es2019'`)
+ *  lowers syntax but never polyfills a built-in, so one shipped after an app's WebView throws a
+ *  TypeError there. */
 export const WEBVIEW_FLOOR_CHROMIUM = 91;
 
 /** A JS built-in shipped after `WEBVIEW_FLOOR_CHROMIUM`, in the shape its use takes in source:

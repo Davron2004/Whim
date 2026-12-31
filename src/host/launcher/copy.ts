@@ -445,6 +445,10 @@ export const COPY = {
   updateBody: 'Making and changing apps needs the latest version of Whim. The apps you already have keep working.',
   updateAction: 'Update Whim',
   updateNotNow: 'Not now',
+  // Opening an app on an Android phone whose WebView is below the floor (`webview-floor.ts`).
+  webViewTooOldTitle: 'Apps can’t open on this phone yet',
+  webViewTooOldAction: 'Open Google Play',
+  webViewTooOldBack: 'Back to your apps',
   // Review mode's action set (spec "Settings shows consent and can review or turn it off"): the
   // large button is always the safe one — keeping AI features on, or turning them on from off.
   consentReviewKeepOn: 'Keep AI features on',
@@ -629,7 +633,7 @@ export const COPY_KINDS: Readonly<Record<keyof typeof COPY, CopyKind>> = {
   firstRunStays: 'prose', firstRunNeverTitle: 'prose', firstRunNever: 'prose', firstRunDetails: 'control',
   firstRunLanguage: 'control', firstRunContinue: 'control', firstRunTermsCheck: 'person',
   updateRequiredLine: 'prose', permissionRequiredLine: 'prose', updateTitle: 'prose', updateBody: 'prose',
-  updateAction: 'control', updateNotNow: 'control', consentReviewKeepOn: 'control', consentReviewTurnOff: 'control',
+  updateAction: 'control', updateNotNow: 'control', webViewTooOldTitle: 'prose', webViewTooOldAction: 'control', webViewTooOldBack: 'control', consentReviewKeepOn: 'control', consentReviewTurnOff: 'control',
   consentReviewTurnOn: 'control', privacyPolicyLabel: 'control', supportLabel: 'control', termsOfUseLabel: 'control',
   termsUpdatedLine: 'prose', termsLabel: 'control', ageBlockedTitle: 'prose', ageBlockedBody: 'prose',
   ageUnder13Title: 'prose', ageUnder13Body: 'prose', ageBack: 'control', legalLanguageSwitch: 'control',
@@ -657,7 +661,7 @@ export const COMPOSED_KINDS: Readonly<Record<string, CopyKind>> = {
   olderVersionCopySubtitle: 'prose', copyOfName: 'prose', sharesDataLine: 'prose', deletedToast: 'prose', discardedManyToast: 'prose', serverProbeLabel: 'prose',
   addedFieldsLine: 'prose', makingTitle: 'prose', makingRepairLine: 'prose', makingQueueLine: 'prose',
   makingStallLine: 'prose', failureCouldntRunLine: 'prose', readyTitle: 'prose', copyReadyTitle: 'prose', changedTitle: 'prose',
-  appCrashedTitle: 'prose', composeHeadline: 'prose', planHeadline: 'prose', planMakeHeader: 'prose',
+  appCrashedTitle: 'prose', webViewTooOldBody: 'prose', composeHeadline: 'prose', planHeadline: 'prose', planMakeHeader: 'prose',
   workingPlanPhrase: 'prose', editingEyebrow: 'prose', whimSheetVersionLine: 'prose', historyVersionCount: 'prose',
   historyRowMeta: 'prose', versionSwitchToast: 'prose', reportRecipientLine: 'prose', reportCodeLine: 'prose',
   reportThanksLine: 'prose', reportCodeSizeLabel: 'prose', timelineStageLabel: 'prose', timelineDurationLabel: 'prose',
@@ -1078,6 +1082,11 @@ export function reportThanksLine(ownServer?: string): string {
 /** The Language row's value: the active legal language, named in itself. */
 export function legalLanguageName(language: LegalLanguage): string {
   return language === 'fr' ? 'Français' : 'English';
+}
+
+/** Under `webViewTooOldTitle`: `component` is what the person updates, by its name in Google Play. */
+export function webViewTooOldBody(component: string): string {
+  return `Whim runs your apps with ${component}, and the one on this phone is too old to do that safely. Update it in Google Play, then come back. Your apps and what you saved are still here.`;
 }
 
 /** "<App name> is ready": the toast when a run delivers with the making sheet closed. */

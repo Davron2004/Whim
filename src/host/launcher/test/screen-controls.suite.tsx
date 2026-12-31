@@ -4,7 +4,7 @@ import { Harness } from './harness';
 import { androidBack, button, press, renderScreen, unmountScreen, hostType, textOf } from './react-screen';
 import { hardwareBack, backListenerCount, setColorScheme, StyleSheet, windowMetrics } from './native-host';
 import { androidHeaderBack, headerBackShown, iosPop } from './native-screens';
-import { COPY, LEGAL_COPY } from '../copy';
+import { COPY, LEGAL_COPY, webViewTooOldBody } from '../copy';
 import type { LegalLanguage } from '../legal-language';
 import type { ScreenKind } from '../screen-exits';
 import type { InstalledApp } from '../app-index';
@@ -20,6 +20,8 @@ import { testAppInfo } from './client-fixtures';
 import HistoryScreen from '../HistoryScreen';
 import AppLinkMissingScreen from '../AppLinkMissingScreen';
 import UpdateRequiredScreen from '../UpdateRequiredScreen';
+import WebViewTooOldScreen from '../WebViewTooOldScreen';
+import { webViewStanding } from '../webview-floor';
 import ConsentScreen from '../ConsentScreen';
 import { FirstRunSheet } from '../FirstRunSheet';
 import AgeScreen from '../AgeScreen';
@@ -39,6 +41,9 @@ export const SCREEN_APP: InstalledApp = {
   record: { appId: 'timer', name: 'Timer', manifest: { capabilities: [] } },
 };
 const noop = () => {};
+const TOO_OLD = webViewStanding('android', { provider: () => ({ packageName: 'com.google.android.webview', versionName: '91.0.4472.114' }), userAgent: () => null });
+if (TOO_OLD.ok) throw new Error('WebView 91 passed the floor');
+const { update } = TOO_OLD;
 const access = { timeline: async () => [], activeId: async () => null } as unknown as StoreAccess;
 
 /** `screen` pushed over Home on the native stack, its header's back leaving through `leave` — the
@@ -70,6 +75,7 @@ const cases: Record<Exclude<ScreenKind, 'home' | 'app' | 'dev'>, { label: Exit; 
   history: { label: COPY.backLabel, render: leave => <ToastHost><HistoryScreen app={SCREEN_APP} access={access} onBack={leave} onReport={noop} onFork={async () => null} onOpen={noop} onUseVersion={async () => {}} /></ToastHost> },
   'link-missing': { label: COPY.appLinkMissingBack, render: leave => <AppLinkMissingScreen onBackToApps={leave} /> },
   'update-required': { label: COPY.updateNotNow, render: leave => <UpdateRequiredScreen onNotNow={leave} /> },
+  'webview-too-old': { label: COPY.webViewTooOldBack, render: leave => <WebViewTooOldScreen update={update} onBackToApps={leave} /> },
   age: { label: COPY.ageBack, render: leave => <AgeScreen language="en" onLanguageChange={noop} held="minor-not-approved" onClose={leave} /> },
   terms: { label: COPY.consentDecline, render: leave => <FirstRunSheet visible language="en" onLanguageChange={noop} termsDue consentDue onAgree={noop} onClose={leave} />, sheet: true },
   consent: { label: COPY.consentDecline, render: leave => <FirstRunSheet visible language="en" onLanguageChange={noop} termsDue={false} consentDue onAgree={noop} onClose={leave} />, sheet: true },
@@ -127,6 +133,7 @@ export async function runScreenControlTests(h: Harness): Promise<void> {
   const drawn: [string, React.ReactElement, { title: string; line: string; lineRole: 'text' | 'text-2'; action: string; switch?: string }][] = [
     ['link-missing', <AppLinkMissingScreen onBackToApps={noop} />, { title: COPY.appLinkMissingTitle, line: COPY.appLinkMissingBody, lineRole: 'text-2', action: COPY.appLinkMissingBack }],
     ['update-required', <UpdateRequiredScreen onNotNow={noop} />, { title: COPY.updateTitle, line: COPY.updateBody, lineRole: 'text-2', action: COPY.updateAction }],
+    ['webview-too-old', <WebViewTooOldScreen update={update} onBackToApps={noop} />, { title: COPY.webViewTooOldTitle, line: webViewTooOldBody(update.name), lineRole: 'text-2', action: COPY.webViewTooOldAction }],
     ['age', <AgeScreen language="en" onLanguageChange={noop} held="minor-not-approved" onClose={noop} />, { title: COPY.ageBlockedTitle, line: COPY.ageBlockedBody, lineRole: 'text', action: COPY.ageBack, switch: COPY.legalLanguageSwitch }],
     ['consent review', <ConsentScreen language="en" onLanguageChange={noop} consentOn={false} onAgree={noop} onClose={noop} />, { title: COPY.consentTitle, line: COPY.consentLead, lineRole: 'text', action: COPY.consentReviewTurnOn, switch: COPY.legalLanguageSwitch }],
     ['error fallback', <ScreenErrorFallback error={new Error('screen failed')} screen="history" resetErrorBoundary={noop} />, { title: COPY.screenErrorTitle, line: COPY.screenErrorBody, lineRole: 'text-2', action: COPY.screenErrorRetry }],
@@ -155,6 +162,7 @@ export async function runScreenControlTests(h: Harness): Promise<void> {
   const scrolled: [string, React.ReactElement, { line: string; actions: string[] }][] = [
     ['link-missing', <AppLinkMissingScreen onBackToApps={noop} />, { line: COPY.appLinkMissingBody, actions: [COPY.appLinkMissingBack] }],
     ['update-required', <UpdateRequiredScreen notice={LONG_NOTICE} onNotNow={noop} />, { line: LONG_NOTICE, actions: [COPY.updateAction, COPY.updateNotNow] }],
+    ['webview-too-old', <WebViewTooOldScreen update={update} onBackToApps={noop} />, { line: webViewTooOldBody(update.name), actions: [COPY.webViewTooOldAction, COPY.webViewTooOldBack] }],
     ['age', <AgeScreen language="en" onLanguageChange={noop} held="minor-not-approved" onClose={noop} />, { line: COPY.ageBlockedBody, actions: [COPY.ageBack] }],
     ['error fallback', <ScreenErrorFallback error={new Error('screen failed')} screen="history" resetErrorBoundary={noop} onLeave={noop} />, { line: COPY.screenErrorBody, actions: [COPY.screenErrorRetry, COPY.screenErrorBack] }],
   ];

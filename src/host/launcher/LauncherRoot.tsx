@@ -86,6 +86,9 @@ import ConsentScreen from './ConsentScreen';
 import AgeScreen from './AgeScreen';
 import AppLinkMissingScreen from './AppLinkMissingScreen';
 import UpdateRequiredScreen from './UpdateRequiredScreen';
+import WebViewTooOldScreen from './WebViewTooOldScreen';
+import { installedWebView } from './installed-webview';
+import type { WebViewComponent } from './webview-floor';
 import { parseAppLink } from './app-link';
 import { schemeAndHostOf } from './scheme-host';
 import { resolveAppLink, linkExitFor, PendingLinkHolder } from './link-routing';
@@ -237,6 +240,9 @@ type Screen =
   // the same app picks it back up rather than losing it. `updateNotice` is the plain-text notice
   // of a message this build can't use whose fallback opened the screen (beta-1 D16).
   | { kind: 'update-required'; heldPrompt?: HeldPrompt; updateNotice?: string }
+  // `app` was opened on a phone whose WebView is below the floor (`webview-floor.ts`): it says what to
+  // update, and opens the app when the person comes back with that done.
+  | { kind: 'webview-too-old'; app: InstalledApp; update: WebViewComponent }
   // The legal flow (legal-surface-v2 design D5; `consent-flow.ts`): the terms step, then the
   // ask-mode consent screen, each open in place of a data-sending action taken without a current
   // terms acceptance / consent grant. Both carry the flow (`LegalFlow`): the continuation to
@@ -1022,6 +1028,8 @@ function LauncherShell({
   const [apps, setApps] = useState<InstalledApp[]>([]);
   const [pendingBuilds, setPendingBuilds] = useState<PendingBuildView[]>([]);
   const [ready, setReady] = useState(false);
+  // Whether this phone's WebView may run an app, as last read: at launch, and at every open.
+  const [webViewOk, setWebViewOk] = useState(() => installedWebView().ok);
   // M17: the grid rises in the first time it shows after launch, not on every return to Home, and
   // not under the launch screen: it waits for that to have faded (M27).
   const gridAppeared = useRef(false);
@@ -1401,8 +1409,15 @@ function LauncherShell({
    *  active version's code, that version's id and the record it runs with, read together
    *  (`StoreAccess.activeLaunch`, decision #81) — never the caller's `app.record`, which can be a copy
    *  older than an Undo that landed since, or than one still running. A read past
-   *  `OPEN_READ_TIMEOUT_MS` rejects, and nothing shows when it settles. */
+   *  `OPEN_READ_TIMEOUT_MS` rejects, and nothing shows when it settles. Every open goes through here,
+   *  so this is where a WebView below the floor turns it into the page that says so. */
   const launchApp = async (app: InstalledApp, tappedAt: number, show: (launch: AppScreen) => void, changesSince?: number) => {
+    const standing = installedWebView();
+    setWebViewOk(standing.ok);
+    if (!standing.ok) {
+      setScreen({ kind: 'webview-too-old', app, update: standing.update });
+      return;
+    }
     const launch = await readWithin(access.activeLaunch(app), OPEN_READ_TIMEOUT_MS);
     show({
       kind: 'app',
@@ -1772,6 +1787,14 @@ function LauncherShell({
     }
     onOpen(app, undefined, fromTile === true).catch(() => undefined);
   };
+
+  // Back from Google Play with the WebView updated: the app the person had tapped opens.
+  useEffect(() => {
+    if (!appForeground || screen.kind !== 'webview-too-old' || !installedWebView().ok) return;
+    onOpen(screen.app, goHome).catch(() => undefined);
+    // Only a return to the foreground asks again: Google Play is where an update comes from.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appForeground]);
 
   /** The update screen's `Not now`, and system back: Home, carrying the prompt the screen held for
    *  the next compose on the same app. */
@@ -3675,6 +3698,8 @@ function LauncherShell({
     } else if (screen.kind === 'update-required') {
       const held = screen.heldPrompt;
       return <UpdateRequiredScreen notice={screen.updateNotice} onNotNow={() => onUpdateNotNow(held)} />;
+    } else if (screen.kind === 'webview-too-old') {
+      return <WebViewTooOldScreen update={screen.update} onBackToApps={goHome} />;
     }
     return null;
   };
@@ -4158,9 +4183,9 @@ function LauncherShell({
    *  task 18.4): hidden, with one WebView waiting, while no app is open; the open app when one is.
    *  Both branches render it at the same place, so opening and closing never remount it. The app stays
    *  open under a change's pages the Whim sheet grew into, and under the legal flow a change waits on
-   *  (`running`). */
+   *  (`running`). Below the WebView floor there is no container, so not even a waiting WebView. */
   const renderMiniApp = (sheetOpen: boolean, screenContent: React.ReactNode): React.ReactNode => {
-    if (!ready) return screenContent;
+    if (!ready || !webViewOk) return screenContent;
     if (running === null) return <MiniAppStage launch={null} onFrame={setAppFrame}>{screenContent}</MiniAppStage>;
     const { tappedAt } = running;
     const launch: MiniAppLaunch = {

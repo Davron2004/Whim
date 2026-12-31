@@ -338,8 +338,16 @@ const whimRandom = {
     return hex;
   },
 };
+/** The WebView the `WhimWebView` module reports: a current Android System WebView unless a test says
+ *  otherwise. `loads` counts the user-agent reads, which load WebView code on a phone. */
+export const CURRENT_WEBVIEW = { packageName: 'com.google.android.webview', versionName: '158.0.8040.2' };
+export const installedWebViews: { provider: { packageName: string; versionName: string } | null; userAgent: string | null; loads: number } = { provider: CURRENT_WEBVIEW, userAgent: null, loads: 0 };
+const whimWebView = {
+  provider: () => installedWebViews.provider,
+  userAgent: () => { installedWebViews.loads += 1; return installedWebViews.userAgent; },
+};
 /** The TurboModules this host registers; every other name resolves to null. */
-const turboModules: Record<string, object> = { WhimHaptics: whimHaptics, WhimKeyboard: whimKeyboard, WhimRandom: whimRandom };
+const turboModules: Record<string, object> = { WhimHaptics: whimHaptics, WhimKeyboard: whimKeyboard, WhimRandom: whimRandom, WhimWebView: whimWebView };
 export const TurboModuleRegistry = {
   get: (name: string) => (Object.hasOwn(turboModules, name) ? turboModules[name] : null),
   getEnforcing: () => ({ play: () => {}, stop: () => {} }),
