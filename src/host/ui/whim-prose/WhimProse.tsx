@@ -13,6 +13,7 @@
 import React, { useMemo } from 'react';
 import { StyleProp, Text, TextStyle } from 'react-native';
 import { useTokens } from '../tokens';
+import { MAX_FONT_SCALE } from '../tokens-pure';
 import { renderProse, RenderProseOptions } from './render';
 import { proseStyle } from './styles';
 
@@ -39,7 +40,7 @@ export default function WhimProse({
   );
 
   return (
-    <Text style={style} numberOfLines={numberOfLines}>
+    <Text style={style} numberOfLines={numberOfLines} maxFontSizeMultiplier={MAX_FONT_SCALE}>
       {segments.map((segment, index) =>
         segment.cls === null ? (
           segment.text
