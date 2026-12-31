@@ -59,7 +59,7 @@ import { Skeleton, SkeletonBlock } from '../ui/Skeleton';
 import { Text, wrappingType } from '../ui/Text';
 import { useToast } from '../ui/Toast';
 import { useTokens } from '../ui/tokens';
-import { ICON_BUTTON, makeStyles, MAX_FONT_SCALE, springReachMs, timingOf, type ShellTokens } from '../ui/tokens-pure';
+import { ICON_BUTTON, iconBesideText, makeStyles, MAX_FONT_SCALE, springReachMs, timingOf, type ShellTokens } from '../ui/tokens-pure';
 import { haptics } from '../haptics';
 import { log } from '../logging';
 import { CHANNELS } from '../logging/channels';
@@ -725,7 +725,7 @@ function HistoryRowView({
             </Text>
             {chip && (
               <View style={s.chip}>
-                <Icon name={chip.icon} size={12} color={t.colors['text-2']} />
+                <Icon name={chip.icon} size={iconBesideText(t, 12)} color={t.colors['text-2']} />
                 <Text type="caption" color="text-2">
                   {chip.label}
                 </Text>

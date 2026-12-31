@@ -599,6 +599,10 @@ per second with a burst of 3; extra calls are dropped, not queued. SDK controls 
   `maximum-scale=1` so pinch zoom works; inputs are 17 px so iOS doesn't zoom on focus). From **135%**:
   Home 3 columns, the 128 ember drops to 64, paired buttons stack, ring labels move under the ring, SDK
   rows wrap and stack. From **200%**: Home becomes a list of 40 tiles with full names.
+- **Icons beside text** grow with it, to **150%**, where a row keeps its width for the words, and never go
+  under their §3.1 size: a row's icon and trailing mark, a button's, chip's, notice's or menu row's icon,
+  step marks, checkboxes and radios, and the back and close controls beside a sheet's title. Everything
+  else keeps its size: header and other icon buttons, tile glyphs and badges.
 - **Increase Contrast:** level-1 and 2a surfaces and tile plates get a 1 px `border` outline; `text-2`
   becomes `text`. Apps get it as `increaseContrast`.
 - **Reduce Motion** per §4.5. **Reduce Transparency:** nothing to do, there is no blur.

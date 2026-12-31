@@ -143,6 +143,16 @@ export const TABULAR = { fontVariant: ['tabular-nums' as const] };
 /** §2.7: text scales to 200%. */
 export const MAX_FONT_SCALE = 2;
 
+/** §6: how far an icon beside text grows with it; past this a row keeps its width for the words. */
+const MAX_ICON_SCALE = 1.5;
+
+/** The size of an icon, or a mark drawn like one, that sits beside text (§6): `base` at the default
+ *  text size, growing with the text to 150%, never under `base`. Icon
+ *  buttons and tile glyphs are drawn at their own size instead. */
+export function iconBesideText(t: Pick<ShellTokens, 'fontScale'>, base: number): number {
+  return Math.round(base * Math.min(Math.max(t.fontScale, 1), MAX_ICON_SCALE));
+}
+
 // ── Motion ───────────────────────────────────────────────────────────────────
 
 /** Mass of every token spring: tokens.ts derives stiffness and damping for mass 1 (§4.2), and

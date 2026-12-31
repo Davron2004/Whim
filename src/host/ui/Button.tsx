@@ -19,6 +19,7 @@ import {
   buttonColors,
   buttonMetrics,
   hitSlopFor,
+  iconBesideText,
   makeStyles,
   MAX_FONT_SCALE,
   PRESS_RETENTION,
@@ -120,7 +121,7 @@ export function Button({ label, onPress, variant, size = 'large', icon, tint, di
           press.style,
         ]}
       >
-        {icon ? <Icon name={icon} size={ICON_SIZE} color={colors.label} /> : null}
+        {icon ? <Icon name={icon} size={iconBesideText(t, ICON_SIZE)} color={colors.label} /> : null}
         <RNText style={[s.label, labelFace, { color: colors.label }]} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE}>
           {text}
         </RNText>

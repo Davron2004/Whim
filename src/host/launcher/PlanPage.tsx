@@ -36,7 +36,7 @@ import { Text, wrappingType } from '../ui/Text';
 import { TextArea, TextField } from '../ui/TextField';
 import { useTokens } from '../ui/tokens';
 import { useTravelSource } from '../ui/TravelLayer';
-import { buttonMetrics, CHIP, makeStyles, PRESS_RETENTION, springConfig, staggerDelay, timingOf } from '../ui/tokens-pure';
+import { buttonMetrics, CHIP, iconBesideText, makeStyles, PRESS_RETENTION, springConfig, staggerDelay, timingOf } from '../ui/tokens-pure';
 import { timing } from '../ui/motion';
 import WhimProse from '../ui/whim-prose/WhimProse';
 import { REFLOW, REFLOW_REDUCED, TilePlate } from '../ui/AppTile';
@@ -114,8 +114,8 @@ const styles = makeStyles((t) => ({
   grow: { flex: 1 },
   /** A block that changes size as a layout transition shows only what fits the size it has reached. */
   clip: { overflow: 'hidden' as const },
-  mark: { width: MARK, height: MARK, alignItems: 'center' as const, justifyContent: 'center' as const, borderWidth: 2 },
-  markDot: { width: MARK / 2, height: MARK / 2, borderRadius: MARK / 4 },
+  mark: { width: iconBesideText(t, MARK), height: iconBesideText(t, MARK), alignItems: 'center' as const, justifyContent: 'center' as const, borderWidth: 2 },
+  markDot: { width: iconBesideText(t, MARK) / 2, height: iconBesideText(t, MARK) / 2, borderRadius: iconBesideText(t, MARK) / 4 },
   folded: {
     minHeight: LAYOUT.listRowMinHeight,
     flexDirection: 'row' as const,
@@ -172,9 +172,9 @@ export function OptionMark({ multiple, checked, decide }: Readonly<{ multiple: b
   const t = useTokens();
   const s = styles(t);
   const accent = decide ? t.colors.ember : t.colors.ink;
-  const shape = { borderRadius: multiple ? RADII.sm.radius : MARK / 2, borderColor: checked ? accent : t.colors['text-2'], backgroundColor: checked && multiple ? accent : 'transparent' };
+  const shape = { borderRadius: multiple ? RADII.sm.radius : iconBesideText(t, MARK) / 2, borderColor: checked ? accent : t.colors['text-2'], backgroundColor: checked && multiple ? accent : 'transparent' };
   let inside: React.ReactNode = null;
-  if (checked) inside = multiple ? <Icon name="check" size={16} color={decide ? t.colors['on-ember'] : t.colors['on-ink']} /> : <View style={[s.markDot, { backgroundColor: accent }]} />;
+  if (checked) inside = multiple ? <Icon name="check" size={iconBesideText(t, 16)} color={decide ? t.colors['on-ember'] : t.colors['on-ink']} /> : <View style={[s.markDot, { backgroundColor: accent }]} />;
   return (
     <View style={[s.mark, shape]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       {inside}
@@ -257,7 +257,7 @@ function FoldedQuestion({ question, answer, onReopen }: Readonly<Pick<QuestionRo
       <View style={s.grow}>
         <Text numberOfLines={1}>{summary}</Text>
       </View>
-      <Icon name="chevron-down" size={20} color={t.colors['text-2']} />
+      <Icon name="chevron-down" size={iconBesideText(t, 20)} color={t.colors['text-2']} />
     </Pressable>
   );
 }
@@ -453,7 +453,7 @@ function RowShown({ row, onStart }: Readonly<Pick<PlanRowViewProps, 'row' | 'onS
           {COPY.planRowEdited}
         </Text>
       ) : (
-        <Icon name="pencil" size={16} color={t.colors['text-2']} />
+        <Icon name="pencil" size={iconBesideText(t, 16)} color={t.colors['text-2']} />
       )}
     </Pressable>
   );

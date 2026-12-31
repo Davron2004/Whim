@@ -409,12 +409,40 @@ export async function runShellControlsUiTests(h: Harness): Promise<void> {
           const text = (1 + extra) * line * scale;
           const mark = hostAround('dot' in lead ? row.find((n) => hostType(n) === 'View' && style(n)?.width === 8) : row.findByType(Icon));
           const words = all(tree, 'Text')[0];
-          h.eq(middle(mark, 20, 20, row, text), middle(words, text, line * scale, row, text), `${Object.keys(lead)[0]}, ${1 + extra} line(s) at ${scale * 100}%: beside the first line`);
+          const icon = Math.round(20 * Math.min(scale, 1.5));
+          h.eq(middle(mark, icon, icon, row, text), middle(words, text, line * scale, row, text), `${Object.keys(lead)[0]}, ${1 + extra} line(s) at ${scale * 100}%: beside the first line`);
           await unmountScreen(tree);
         }
       }
     }
     await resetPhone();
+  });
+
+  await h.test('an icon beside text grows with it to 150% and never shrinks; an icon button keeps its size (#190)', async () => {
+    const sizes = (tree: TestRenderer.ReactTestRenderer) => tree.root.findAllByType(Icon).map((icon) => [icon.props.name, icon.props.size]);
+    try {
+      for (const [scale, grown] of [[0.85, 20], [1, 20], [1.35, 27], [1.5, 30], [2, 30]]) {
+        windowMetrics.fontScale = scale;
+        const beside = await renderScreen(
+          <GroupedSection>
+            <GroupedRow title="Report a problem" icon="info" trailing={{ kind: 'chevron' }} onPress={() => {}} />
+            <GroupedRow title="Privacy policy" icon="lock" trailing={{ kind: 'external' }} onPress={() => {}} />
+          </GroupedSection>,
+        );
+        h.eq(sizes(beside), [['info', grown], ['chevron-right', grown], ['lock', grown], ['external-link', grown]], `${scale * 100}%: a row's icon and its trailing mark`);
+        const inset = all(beside, 'View').map(style).find((s) => s?.height === StyleSheet.hairlineWidth)?.marginLeft;
+        h.eq(inset, LAYOUT.separatorInsetWithIcon + grown - 20, `${scale * 100}%: the separator still starts where the titles do`);
+        await unmountScreen(beside);
+        const discard = await renderScreen(<Button label="Discard" variant="danger" icon="x" onPress={() => {}} />);
+        h.eq(sizes(discard), [['x', grown]], `${scale * 100}%: a button's icon`);
+        await unmountScreen(discard);
+        const alone = await renderScreen(<IconButton icon="settings" iconSize={24} label="Settings" onPress={() => {}} />);
+        h.eq(sizes(alone), [['settings', 24]], `${scale * 100}%: an icon with no text beside it stays`);
+        await unmountScreen(alone);
+      }
+    } finally {
+      await resetPhone();
+    }
   });
 
   await h.test('a switch row: iOS keeps its own haptic for a flip of the switch and plays ours for a row press; Android plays ours for both', async () => {

@@ -32,7 +32,7 @@ import { Notice } from '../ui/Notice';
 import { Sheet } from '../ui/Sheet';
 import { Text } from '../ui/Text';
 import { useTokens } from '../ui/tokens';
-import { makeStyles, PRESS_RETENTION } from '../ui/tokens-pure';
+import { iconBesideText, makeStyles, PRESS_RETENTION } from '../ui/tokens-pure';
 import { consentWhatsNewText, firstRunSentText, LEGAL_COPY } from './copy';
 import { disclosureOf } from './consent-disclosure';
 import KeyboardShell from './KeyboardShell';
@@ -98,7 +98,7 @@ const styles = makeStyles((t) => ({
   termsWords: { flex: 1 },
   // A target of its own beside the checkbox row, never a `hitSlop` that would reach into it.
   termsLink: { minWidth: t.touchTarget, minHeight: t.touchTarget, alignItems: 'center' as const, justifyContent: 'center' as const },
-  box: { width: BOX, height: BOX, borderRadius: RADII.sm.radius, borderWidth: 2, alignItems: 'center' as const, justifyContent: 'center' as const },
+  box: { width: iconBesideText(t, BOX), height: iconBesideText(t, BOX), borderRadius: RADII.sm.radius, borderWidth: 2, alignItems: 'center' as const, justifyContent: 'center' as const },
   footer: { paddingHorizontal: LAYOUT.gutter, paddingTop: LAYOUT.actionAreaTop, paddingBottom: LAYOUT.actionAreaBottom, gap: SPACE[1] },
 }));
 
@@ -153,7 +153,7 @@ function TermsRow({ language, accepted, onToggle }: Readonly<{ language: LegalLa
         accessibilityState={{ checked: accepted }}
       >
         <View style={[s.box, boxLook]}>
-          {accepted ? <Icon name="check" size={16} color={t.colors['on-ink']} /> : null}
+          {accepted ? <Icon name="check" size={iconBesideText(t, 16)} color={t.colors['on-ink']} /> : null}
         </View>
         <View style={s.termsWords}>
           <Text>{copy.firstRunTermsCheck}</Text>
@@ -166,7 +166,7 @@ function TermsRow({ language, accepted, onToggle }: Readonly<{ language: LegalLa
         accessibilityRole="link"
         accessibilityLabel={copy.termsLabel}
       >
-        <Icon name="external-link" size={20} color={t.colors['text-2']} />
+        <Icon name="external-link" size={iconBesideText(t, 20)} color={t.colors['text-2']} />
       </Pressable>
     </View>
   );

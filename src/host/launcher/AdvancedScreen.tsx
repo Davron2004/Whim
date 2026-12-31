@@ -24,7 +24,7 @@ import { Text } from '../ui/Text';
 import { TextField } from '../ui/TextField';
 import { useToast } from '../ui/Toast';
 import { useTokens } from '../ui/tokens';
-import { makeStyles, MAX_FONT_SCALE } from '../ui/tokens-pure';
+import { iconBesideText, makeStyles, MAX_FONT_SCALE } from '../ui/tokens-pure';
 import { COPY, LEGAL_COPY, serverProbeLabel } from './copy';
 import KeyboardShell from './KeyboardShell';
 import type { LegalLanguage } from './legal-language';
@@ -91,8 +91,8 @@ const styles = makeStyles((t) => ({
   // The lines under the field start where the field's label and a section header do.
   checkLine: { flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: SPACE[1], paddingHorizontal: LAYOUT.listRowPaddingHorizontal },
   caption: { paddingHorizontal: LAYOUT.listRowPaddingHorizontal },
-  // The 16 pt glyph centres on the line's first row of text, which scales with the text size.
-  checkGlyph: { marginTop: Math.max(0, (TYPE_SCALE.footnote.lineHeight * Math.min(t.fontScale, MAX_FONT_SCALE) - CHECK_GLYPH) / 2) },
+  // The glyph centres on the line's first row of text, which scales with the text size.
+  checkGlyph: { marginTop: Math.max(0, (TYPE_SCALE.footnote.lineHeight * Math.min(t.fontScale, MAX_FONT_SCALE) - iconBesideText(t, CHECK_GLYPH)) / 2) },
   checkText: { flex: 1 },
 }));
 
@@ -215,7 +215,7 @@ export default function AdvancedScreen({
               <View style={s.checkLine}>
                 {check !== 'neutral' && checkIcon !== undefined && (
                   <View style={s.checkGlyph}>
-                    <Icon name={checkIcon} size={CHECK_GLYPH} color={t.colors[PROBE_COLOR[check]]} />
+                    <Icon name={checkIcon} size={iconBesideText(t, CHECK_GLYPH)} color={t.colors[PROBE_COLOR[check]]} />
                   </View>
                 )}
                 <View style={s.checkText}>

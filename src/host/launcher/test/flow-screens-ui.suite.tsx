@@ -596,6 +596,21 @@ export async function runFlowScreensUiTests(h: Harness): Promise<void> {
     });
   });
 
+  await h.test('making: the step marks, done, waiting and current alike, grow with the words beside them to 150% (#190)', async () => {
+    try {
+      for (const [scale, size] of [[1, 20], [1.5, 30], [2, 30]]) {
+        windowMetrics.fontScale = scale;
+        await rendered(<MakingPage name="Tea timer" changing={false} words="A tea timer" stage="generate" delivering={false} stepSince={0} signals={null} now={0} activity={0} onStop={noop} />, async (tree) => {
+          h.eq(tree.root.findAllByType(Icon).filter((icon) => icon.props.name === 'circle-check').map((icon) => icon.props.size), [size], `${scale * 100}%: the done step's check`);
+          const rings = tree.root.findAll((n) => hostType(n) === 'View' && flat(n.props.style).borderWidth === 1.5).map((n) => flat(n.props.style));
+          h.ok(rings.length >= 3 && rings.every((ring) => ring.width === size && ring.height === size && ring.borderRadius === size / 2), `${scale * 100}%: the current step's ring and the waiting ones`);
+        });
+      }
+    } finally {
+      windowMetrics.fontScale = 1;
+    }
+  });
+
   await h.test('ready: the app’s tile, its name and the words; Open it in the app’s tint opens it, Done goes home', async () => {
     const s = spies();
     await rendered(<ReadyPage app={APP} words="A tea timer" changed={false} onOpen={s.fn('open')} onDone={s.fn('done')} />, async (tree) => {
