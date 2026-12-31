@@ -821,6 +821,8 @@ const ASSOCIATION_ROUTES = ['/.well-known/apple-app-site-association', '/.well-k
 const ROOT_FILE_ROUTES = ROOT_FILES.map((file) => `/${file}`);
 /** Served straight from the published files, never rewritten (the pages' pictures and icons). */
 const ASSET_ROUTES = ['/assets/*'];
+/** The one header an asset route sets: browsers keep a picture for a day. */
+const ASSET_CACHE_HEADER = 'header Cache-Control public, max-age=86400';
 const PAGE_ROUTES: ReadonlyArray<readonly [string, string]> = [
   ['/', 'index.html'],
   ['/privacy', 'privacy.html'],
@@ -852,12 +854,16 @@ function apiSiteProblems(site: readonly CaddyNode[], maxBodyBytes: number): stri
   return problems;
 }
 
-/** Each root-file and asset route serves the published files as they are: no rewrite, no header. */
+/** Each root-file and asset route serves the published files as they are: no rewrite, and no header
+ *  but the asset routes' one Cache-Control. */
 function assetRouteProblems(handles: ReadonlyMap<string, CaddyNode>, siteFiles: readonly string[]): string[] {
   const problems: string[] = [];
   for (const route of [...ROOT_FILE_ROUTES, ...ASSET_ROUTES]) {
     const lines = childLines(handles.get(route));
-    if (!lines.includes('file_server') || lines.some((line) => line.startsWith('rewrite') || line.startsWith('header'))) problems.push(`${route} is not served straight from the published files`);
+    if (!lines.includes('file_server') || lines.some((line) => line.startsWith('rewrite'))) problems.push(`${route} is not served straight from the published files`);
+    const headers = lines.filter((line) => line.startsWith('header'));
+    const expected = ASSET_ROUTES.includes(route) ? [ASSET_CACHE_HEADER] : [];
+    if (!sameList(headers, expected)) problems.push(`${route} sets the headers [${headers.join(', ')}], not [${expected.join(', ')}]`);
     const published = route.endsWith('/*') ? siteFiles.some((file) => file.startsWith(route.slice(1, -1))) : siteFiles.includes(route.slice(1));
     if (!published) problems.push(`${route} serves nothing the site publishes`);
   }
@@ -4119,6 +4125,9 @@ function caddyTests(files: ReadonlyMap<string, string>, maxBodyBytes: number, si
   red('dropping the / route fails', plant(caddyfile, '\thandle / {\n', '\thandle /home {\n'), 'not the D21 route table');
   red('dropping the /beta/thanks route fails', plant(caddyfile, '\thandle /beta/thanks {\n\t\trewrite * /beta-thanks.html\n', '\thandle /beta/thanks-page {\n\t\trewrite * /beta-thanks.html\n'), 'not the D21 route table');
   red('rewriting /assets/* to a page fails', plant(caddyfile, '\thandle /assets/* {\n', '\thandle /assets/* {\n\t\trewrite * /beta.html\n'), '/assets/* is not served straight');
+  const cache = '\t\theader Cache-Control "public, max-age=86400"\n';
+  red('dropping the assets Cache-Control fails', plant(caddyfile, cache, ''), '/assets/* sets the headers []');
+  red('a longer assets cache fails', plant(caddyfile, cache, cache.replace('86400', '31536000')), 'max-age=31536000');
   const referrer = `\t\tReferrer-Policy ${PAGES_REFERRER_POLICY}\n`;
   red('dropping the pages Referrer-Policy fails', plant(caddyfile, referrer, ''), `Referrer-Policy ${PAGES_REFERRER_POLICY}`);
   red('a no-referrer pages policy (signup posts would carry Origin: null) fails', plant(caddyfile, referrer, '\t\tReferrer-Policy no-referrer\n'), `Referrer-Policy ${PAGES_REFERRER_POLICY}`);
@@ -4126,6 +4135,7 @@ function caddyTests(files: ReadonlyMap<string, string>, maxBodyBytes: number, si
   const cloudRunCaddyfile = files.get('deploy/cloudrun/Caddyfile') ?? '';
   checkClean('the Cloud Run pages Caddyfile, the one production runs, serves exactly the D21 route table from /srv/site with the pages CSP, nosniff and Referrer-Policy', cloudRunCaddyfileProblems(cloudRunCaddyfile, siteFiles));
   const cloudRed = (name: string, text: string, needle: string): void => checkCaught(`  red: ${name}`, cloudRunCaddyfileProblems(text, siteFiles), needle);
+  cloudRed('dropping the Cloud Run assets Cache-Control fails', plant(cloudRunCaddyfile, cache, ''), '/assets/* sets the headers []');
   cloudRed('dropping the Cloud Run Referrer-Policy fails', plant(cloudRunCaddyfile, referrer, ''), `Referrer-Policy ${PAGES_REFERRER_POLICY}`);
   cloudRed('a same-origin Cloud Run policy (signup posts would carry Origin: null) fails', plant(cloudRunCaddyfile, referrer, '\t\tReferrer-Policy same-origin\n'), `Referrer-Policy ${PAGES_REFERRER_POLICY}`);
   const pageHandle = (route: string, file: string): string => `\thandle ${route} {\n\t\trewrite * /${file}\n\t\tfile_server {\n\t\t\tdisable_canonical_uris\n\t\t}\n\t}\n`;
