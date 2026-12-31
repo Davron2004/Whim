@@ -966,9 +966,9 @@ function LauncherShell({
   // The words in the Whim sheet's send area, for the app they were typed over. Held here, above the
   // sheet's content, which a text-size change builds again.
   const [whimWords, setWhimWords] = useState<{ appId: string; text: string } | null>(null);
-  // The Whim sheet's reading of the running app's versions, for the opening it was read in (`at`, the
-  // launch's `tappedAt`): the running version, and whether a newer one is current.
-  const [whimVersions, setWhimVersions] = useState<{ at: number; version: RunningVersion | null; newVersion: boolean } | null>(null);
+  // The version the running app runs, as the Whim sheet names it, for the launch it was read in (`at`,
+  // its `tappedAt`). Whether a newer one is current is `runningBehind`.
+  const [whimVersion, setWhimVersion] = useState<{ at: number; version: RunningVersion | null } | null>(null);
   // A sender-landing (`neutral`-tone) notice on whichever step currently carries one clears the
   // instant its retry window ends (design D12: "A sender refusal clears when its window ends").
   // Leaving the step already clears it for free — the step's own constructor never carries a
@@ -1526,8 +1526,9 @@ function LauncherShell({
   // Whether the running launch is behind its app's current version (a change landed unreloaded, an
   // Undo moved the app after it opened), read when it opens and whenever a change lands, and taken
   // from a switch or an Undo of the app the moment it lands (below), so no read of the store can leave
-  // it a step behind. The crash screen then leads with Reload and offers no fix of the error: that
-  // error belongs to code no longer current, and a change is made from the current version.
+  // it a step behind. The Whim sheet then says a new version is ready, and the crash screen leads with
+  // Reload and offers no fix of the error: that error belongs to code no longer current, and a change
+  // is made from the current version.
   const [activeRead, setActiveRead] = useState<{ appId: string; at: number; behind: boolean } | null>(null);
 
   // History's "Use this version" and its Undo, the shell's (`VersionSwitches`): the Undo's toast
@@ -3490,21 +3491,18 @@ function LauncherShell({
 
   // ── The Whim sheet over a running app (app-launcher "The Whim sheet is a running app's one menu") ──
 
-  /** Reads, for the Whim sheet opened over `on`, the version it runs and whether a newer one is current. */
-  const readWhimVersions = (on: AppScreen) => {
-    Promise.all([listVersions(access, on.app), access.activeId(on.app)]).then(
-      ([timeline, active]) => {
-        const runningId = on.versionId;
-        setWhimVersions({ at: on.tappedAt, version: runningVersion(timeline, runningId), newVersion: active !== null && runningId !== active });
-      },
-      (e: unknown) => log.debug(CHANNELS.app, 'whim sheet versions unavailable', errorFields(e)),
+  /** Reads, for the Whim sheet opened over `on`, the version it runs. */
+  const readWhimVersion = (on: AppScreen) => {
+    listVersions(access, on.app).then(
+      (timeline) => setWhimVersion({ at: on.tappedAt, version: runningVersion(timeline, on.versionId) }),
+      (e: unknown) => log.debug(CHANNELS.app, 'whim sheet version unavailable', errorFields(e)),
     );
   };
 
   /** The orb's tap: the Whim sheet opens over the running app. */
   const openWhimSheet = () => {
     if (screen.kind !== 'app') return;
-    readWhimVersions(screen);
+    readWhimVersion(screen);
     setScreen((s) => (s.kind === 'app' ? { ...s, sheet: 'menu' } : s));
   };
 
@@ -3609,15 +3607,14 @@ function LauncherShell({
         ),
       };
     }
-    const read = whimVersions?.at === on.tappedAt ? whimVersions : null;
     return {
       key: `whim:${app.id}`,
       detent: 'fit',
       node: (
         <WhimSheet
           app={app}
-          version={read?.version ?? null}
-          newVersion={runningChange.landed !== undefined || (read?.newVersion ?? false)}
+          version={whimVersion?.at === on.tappedAt ? whimVersion.version : null}
+          newVersion={runningBehind}
           changing={runningChange.changing !== undefined}
           onStopChange={() => {
             if (runningChange.changing) onCancelPending(runningChange.changing);
