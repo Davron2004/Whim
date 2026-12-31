@@ -29,9 +29,13 @@ import type { KVBackend } from '../../version-store/fs/kv-fs';
 import { APP_BUNDLES } from '../../../runtime/generated/app-bundles';
 import { rebuild, sharerOf } from './change-rig';
 import { failNativeCopiesWith, hasDatabase, savedUserData, saveUserData } from './native-storage';
+import { consentStatus, revokeConsent } from '../ai-consent';
+import { termsStatus } from '../terms-acceptance';
+import { createMmkvBackend } from '../../version-store/fs/mmkv-backend';
+import { hardwareBack } from './native-host';
 import { androidBack, button, hostType, press, screenReaderElement, textOf, unmountScreen } from './react-screen';
 import { chooseRow, dismissToast, longPress, pressToastAction, tileLabels, toastOf } from './home-rig';
-import { makingSheetOpen, planLoaded, resultEvent, settle, sseStream, waitFor, withLauncher, type Launcher, type SentRequest, type Tree } from './rendered-launcher';
+import { firstRunOpen, makingSheetOpen, json, planLoaded, resultEvent, settle, sseStream, waitFor, withLauncher, type Launcher, type SentRequest, type Tree } from './rendered-launcher';
 import { streamingServer } from './prompt-flow-ui.suite';
 import { afterRelaunch } from './attempt-lifecycle-ui.suite';
 import { controlsIn, hasButton, home, openSheet, openTipSplitter, runningApp, sheetModal, showing, typeWords } from './whim-sheet-ui.suite';
@@ -83,7 +87,7 @@ const describeWords = async (tree: Tree, words: string) => {
 };
 
 /** Every place a change starts, up to the moment its words are sent. */
-const ENTRIES: readonly { from: string; words?: string; ask: (tree: Tree) => Promise<void> }[] = [
+const ENTRIES: readonly { from: string; inApp?: true; words?: string; ask: (tree: Tree) => Promise<void> }[] = [
   {
     from: 'the tile menu’s Change it',
     ask: async (tree) => {
@@ -107,6 +111,7 @@ const ENTRIES: readonly { from: string; words?: string; ask: (tree: Tree) => Pro
   },
   {
     from: 'the Whim sheet inside the running app',
+    inApp: true,
     ask: async (tree) => {
       await openTipSplitter(tree);
       await paintRunningApp(tree);
@@ -117,6 +122,7 @@ const ENTRIES: readonly { from: string; words?: string; ask: (tree: Tree) => Pro
   },
   {
     from: 'Ask Whim to fix it on the crash screen',
+    inApp: true,
     words: COPY.appCrashedFixRequest,
     ask: async (tree) => {
       await openTipSplitter(tree);
@@ -148,8 +154,37 @@ const scenario = (body: (launcher: Launcher, streams: ReturnType<typeof sseStrea
   return withLauncher({ examples: true, server: streamingServer(streams) }, (launcher) => body(launcher, streams));
 };
 
+/** What the phone has stored of the two acts, as the shell reads it: the terms, then the consent. */
+const permissions = (): string[] => {
+  const kv = createMmkvBackend('whim.launcher');
+  return [termsStatus(kv).kind, consentStatus(kv).kind];
+};
+
+/** A phone on which nothing was agreed to yet. `unpermitted`: every request, the health probes
+ *  included, that left while either consent was missing. */
+const beforePermission = (body: (launcher: Launcher & { unpermitted: string[] }, streams: ReturnType<typeof sseStream>[]) => Promise<void>) => {
+  const streams: ReturnType<typeof sseStream>[] = [];
+  const unpermitted: string[] = [];
+  const noted = (path: string) => { if (permissions().join() !== 'accepted,granted') unpermitted.push(path); };
+  const answer = streamingServer(streams);
+  return withLauncher(
+    {
+      examples: true,
+      terms: false,
+      consent: false,
+      health: () => { noted('/health'); return json({ service: 'whim-server' }); },
+      server: (request) => { noted(request.path); return answer(request); },
+    },
+    (launcher) => body({ ...launcher, unpermitted }, streams),
+  );
+};
+
+/** The words in the Whim sheet's field, or `undefined` while it is not open. */
+const sheetWords = (tree: Tree): string | undefined =>
+  tree.root.findAll((n) => hostType(n) === 'TextInput' && n.props.accessibilityLabel === COPY.whimSheetAsk)[0]?.props.value;
+
 export async function runOlderVersionUiTests(h: Harness): Promise<void> {
-  for (const { from, ask, words = WORDS } of ENTRIES) {
+  for (const { from, inApp, ask, words = WORDS } of ENTRIES) {
     await h.test(`older version: from ${from}, one page in the same sheet asks where the change should go before anything is sent; the newest version gets it, made from that version`, async () => {
       await scenario(async ({ tree, kv, sent }, streams) => {
         const [v1, v2, v3] = await threeVersions(tree, TIPS, 2);
@@ -180,7 +215,6 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
     await h.test(`older version: from ${from}, "Change a copy of this one" makes the change on a new app from the version the person was on, and leaves the app alone`, async () => {
       await scenario(async ({ tree, kv, sent }, streams) => {
         const [v1, v2, v3] = await threeVersions(tree, TIPS, 2);
-        const inApp = from.includes('app') || from.includes('crash');
         await ask(tree);
         await waitFor(() => asked(tree), 'the older-version page');
         await press(row(tree, COPY.olderVersionCopy));
@@ -219,6 +253,105 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
       });
     });
   }
+
+  for (const { from, ask, words = WORDS } of ENTRIES.filter((entry) => entry.inApp)) {
+    for (const [choice, source] of [[COPY.olderVersionNewest, 'SOURCE 3'], [COPY.olderVersionCopy, 'SOURCE 2']] as const) {
+      await h.test(`older version, permission due: from ${from}, the legal page comes first over the app, then the older-version page, then the plan ("${choice}"); nothing is sent before both consents are stored`, async () => {
+        await beforePermission(async ({ tree, sent, unpermitted }, streams) => {
+          await threeVersions(tree, TIPS, 2);
+          await ask(tree);
+          await waitFor(() => firstRunOpen(tree), 'the first-run sheet');
+          await settle();
+          const launch = runningApp(tree).props.tappedAt;
+          h.eq([asked(tree), makingSheetOpen(tree), aiRequests(sent)], [false, false, []], 'permission is asked for first, and alone');
+          await press(button(tree, COPY.firstRunTermsCheck));
+          h.eq([asked(tree), permissions(), aiRequests(sent)], [false, ['absent', 'absent'], []], 'ticking the terms box stores nothing and goes nowhere');
+          await press(button(tree, COPY.consentAgree));
+          await waitFor(() => asked(tree), 'the older-version page');
+          await settle();
+          h.eq([firstRunOpen(tree), showing(tree, DescribePage), runningApp(tree).props.tappedAt], [false, false, launch], 'it takes the legal page’s place over the same running app, with no other page between');
+          h.ok(textOf(older(tree)).includes(quotedWords(words).slice(0, 20)), 'over the person’s own words');
+          h.eq([permissions(), aiRequests(sent)], [['accepted', 'granted'], []], 'both consents are stored and still nothing was sent: where the change goes is not settled');
+
+          await press(row(tree, choice));
+          await makeIt(tree, streams);
+          h.ok(String(bodyOf(sent, '/v1/clarify')?.prompt).startsWith(words), 'the words go out as they were');
+          h.eq(bodyOf(sent, '/v1/generate')?.app?.source, source, 'about the version chosen');
+          h.eq([makingSheetOpen(tree), orbState(tree)], [false, COPY.orbStateChanging], 'and the change is made under the app’s orb');
+          h.eq(unpermitted, [], 'no request left before both consents were stored');
+        });
+      });
+    }
+
+    await h.test(`older version, permission due: from ${from}, declining the legal page, or leaving either page after agreeing, returns to the app with the words kept`, async () => {
+      await beforePermission(async ({ tree, sent }) => {
+        await threeVersions(tree, TIPS, 2);
+        await ask(tree);
+        await waitFor(() => firstRunOpen(tree), 'the first-run sheet');
+        const launch = runningApp(tree).props.tappedAt;
+        let kept: string | undefined;
+        const theApp = (what: string) =>
+          h.eq([showing(tree, HomeScreen), firstRunOpen(tree), makingSheetOpen(tree), runningApp(tree).props.tappedAt], [false, false, false, launch], `${what}: the same launch of the app, and nothing over it`);
+        const backInApp = async (what: string) => {
+          theApp(what);
+          await openSheet(tree);
+          const held = sheetWords(tree);
+          h.ok(held?.startsWith(words) === true && held === (kept ?? held), `${what}: the words are in its Whim sheet, whole (${held})`);
+          kept = held;
+        };
+        await press(button(tree, COPY.consentDecline));
+        await backInApp('declined');
+        h.eq([permissions(), sent.length], [['absent', 'absent'], 0], 'declining stored nothing');
+
+        await press(button(tree, COPY.whimSheetSend));
+        await waitFor(() => firstRunOpen(tree), 'the first-run sheet again');
+        await press(button(tree, COPY.firstRunTermsCheck));
+        await press(button(tree, COPY.consentAgree));
+        await waitFor(() => asked(tree), 'the older-version page');
+        await press(button(tree, COPY.sheetClose));
+        await backInApp('left on the older-version page');
+        h.eq(aiRequests(sent), [], 'and nothing was sent');
+
+        await press(button(tree, COPY.whimSheetSend));
+        await waitFor(() => asked(tree), 'the older-version page, with no permission left to ask for');
+        await press(row(tree, COPY.olderVersionCopy));
+        await waitFor(() => planLoaded(tree), 'the plan');
+        await press(button(tree, COPY.sheetClose));
+        theApp('left on the plan');
+        await TestRenderer.act(async () => { hardwareBack(); });
+        await waitFor(() => showing(tree, HomeScreen) && !showing(tree, MiniAppView), 'Home');
+        await longPress(tree, NAMES[TIPS]);
+        await chooseRow(tree, COPY.actionChangeIt);
+        await waitFor(() => planLoaded(tree), 'the plan, as it was left');
+        h.eq([tree.root.findByType(PlanPage).props.screen.text, phoneOf(tree).index.list().length], [kept, 3], 'its words are still on it, and no app was made of them');
+      });
+    });
+  }
+
+  await h.test('older version, permission due: Try again on a failed change asks for permission, then where the change goes, over its words', async () => {
+    await scenario(async ({ tree, kv, sent }, streams) => {
+      const [v1] = await threeVersions(tree, TIPS, 3);
+      await longPress(tree, NAMES[TIPS]);
+      await chooseRow(tree, COPY.actionChangeIt);
+      await describeWords(tree, WORDS);
+      await makeIt(tree, streams);
+      streams[0].push({ type: 'failure', reason: 'It did not run.', diagnostics: [] });
+      streams[0].end();
+      await waitFor(() => showing(tree, FailurePage), 'the Failure page');
+      await press(button(tree, COPY.sheetClose));
+      const { access, index } = phoneOf(tree);
+      await access.rollback(index.get(TIPS)!, v1);
+      revokeConsent(kv);
+      const before = sent.length;
+      await longPress(tree, NAMES[TIPS]);
+      await chooseRow(tree, COPY.actionTryAgain);
+      await waitFor(() => firstRunOpen(tree), 'the first-run sheet');
+      h.ok(!asked(tree), 'permission first');
+      await press(button(tree, COPY.consentAgree));
+      await waitFor(() => asked(tree), 'the older-version page');
+      h.eq([textOf(older(tree)).includes(quotedWords(WORDS)), aiRequests(sent.slice(before)), streams.length], [true, [], 1], 'over the words it was asked for with, and nothing is made yet');
+    });
+  });
 
   for (const [answer, data, kept] of [[COPY.copyQuestionData, 'copy', '1'], [COPY.copyQuestionFresh, 'fresh', undefined]] as const) {
     await h.test(`older version: a copy of an app that has saved data asks "${COPY.copyQuestionTitle}" once, as the sheet’s next page; "${answer}" is what the copy gets as the change lands`, async () => {

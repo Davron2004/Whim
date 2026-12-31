@@ -1708,7 +1708,15 @@ function LauncherShell({
     if (isDraftPage(from)) {
       drafts.keep(draftOf(from));
       syncComposerDraft();
+      // Words not sent yet, over a running app: its Whim sheet is where they are looked for.
+      if (running !== null && from.kind !== 'plan') setWhimWords({ appId: running.app.id, text: from.text });
     }
+  };
+
+  /** `words` about `appId` are on their way: the Whim sheet's field starts empty next time, unless it
+   *  holds others by now. */
+  const wordsSent = (appId: string, words: string) => {
+    setWhimWords((held) => (held?.appId === appId && held.text === words ? null : held));
   };
 
   /** A Failure page replacing a draft page that a run's end reached while the person was on it:
@@ -2152,8 +2160,7 @@ function LauncherShell({
     const known = standingRead.current;
     const standing = await (known?.id === editing.id ? known.read : readStanding(editing));
     if (screenRef.current !== asked) return;
-    // Words sent from the Whim sheet are on their way: its field starts empty next time.
-    setWhimWords((words) => (words?.appId === editing.id && words.text === text ? null : words));
+    wordsSent(editing.id, text);
     if (standing === null) {
       setScreen(failure({ editing }, text, new Error('no version of the app to change'), 'versions unread'));
     } else if (onOlderVersion(standing)) {
@@ -3354,6 +3361,7 @@ function LauncherShell({
     if (!resolveClientOptions() || !firstTake(from)) return;
     drafts.clear(draftKey(from));
     syncComposerDraft();
+    if (from.editing) wordsSent(from.editing.id, from.text);
     await runAttempt(makingStep(from), undefined, from);
   };
 
