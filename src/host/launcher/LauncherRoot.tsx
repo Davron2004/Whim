@@ -2114,7 +2114,7 @@ function LauncherShell({
     if (opened.kind === 'plan') resumePlan(opened);
     if (editing) {
       readAbout(editing, 'openCompose').catch(() => undefined);
-      readStanding(editing);
+      readStanding(editing).catch(() => undefined);
     }
   };
 
@@ -2133,7 +2133,7 @@ function LauncherShell({
   };
 
   /** Reads where `editing` stands among its versions, kept for the change being asked for. `null` when
-   *  it cannot be read. */
+   *  it cannot be read, so the promise never rejects. */
   const readStanding = (
     editing: InstalledApp,
     versions = Promise.all([listVersions(access, editing), access.activeId(editing)]),

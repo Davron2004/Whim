@@ -141,7 +141,8 @@ function trees(roots) {
   }
   return new Map(roots.map((root) => {
     const pids = [root];
-    for (let i = 0; i < pids.length; i++) pids.push(...(children.get(pids[i]) ?? []));
+    // The iterator reaches what is appended while it runs, so this walks the whole tree.
+    for (const pid of pids) pids.push(...(children.get(pid) ?? []));
     return [root, { pids, mb: pids.reduce((sum, pid) => sum + (rss.get(pid) ?? 0), 0) / 1024 }];
   }));
 }

@@ -58,7 +58,8 @@ USER 10001:10001
 # /app/server, as the server's user and the way main.mjs imports it: the closure model in
 # deploy-config reads this file and the lockfile, never the built image.
 COPY --from=build /src/server/package.json ./server/package.json
-RUN cd server && node --input-type=module -e '\
+WORKDIR /app/server
+RUN node --input-type=module -e '\
   import { readFileSync } from "node:fs"; \
   const names = Object.keys(JSON.parse(readFileSync("package.json", "utf8")).dependencies); \
   const unresolved = names.filter((name) => !name.startsWith("@whim/")).filter((name) => { \
@@ -68,6 +69,7 @@ RUN cd server && node --input-type=module -e '\
     console.error(`server dependencies that do not resolve from ${process.cwd()}: ${unresolved.join(", ")}`); \
     process.exit(1); \
   }'
+WORKDIR /app
 # The commit this image is built from (developer-observability D13): deploy/cloudbuild.yaml passes
 # Cloud Build's $COMMIT_SHA, the same SHA that tags the image, so /health and the boot log describe
 # these bytes and a rollback reports its own commit. Any other build reports "unknown". Declared

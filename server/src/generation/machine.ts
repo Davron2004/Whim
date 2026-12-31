@@ -915,11 +915,12 @@ export class GenerationMachine {
     );
     const usageResult = settle(stream.usage);
     // Settles no later than the id, so whoever has waited for the id has these on the trace too.
+    // Never rejects (`ModelStream.abandonedIds`).
     stream.abandonedIds?.then((ids) => {
       if (!trace || ids.length === 0) return;
       trace.generationIds.push(...ids);
       trace.uncreditedGenerationIds = [...(trace.uncreditedGenerationIds ?? []), ...ids];
-    });
+    }).catch(() => undefined);
     const idResult = settle(stream.id).then((result) => {
       // Start observing the id immediately, rather than after the delta stream completes. The id
       // resolves from the provider's first frame, and aborted-run reconciliation depends on the

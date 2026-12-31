@@ -296,8 +296,10 @@ export function formatMarkdownReport(report: FlowBenchmarkReport): string {
     '| Delivered | Failed | Stopped by the provider | Limits | Posts sent again |',
     '| ---: | ---: | ---: | ---: | ---: |',
     `| ${results} | ${failures} | ${providerUnavailable} | ${limits} | ${retries} |`,
+    '',
+    '| Case | Runs | Limit | Questions | Empty | Failure |',
+    '| --- | ---: | ---: | ---: | ---: | ---: |',
   );
-  lines.push('', '| Case | Runs | Limit | Questions | Empty | Failure |', '| --- | ---: | ---: | ---: | ---: | ---: |');
   for (const tally of report.summary.tallies) {
     lines.push(`| ${tally.caseId} | ${tally.runs} | ${tally.limit} | ${tally.questions} | ${tally.empty} | ${tally.failure} |`);
   }

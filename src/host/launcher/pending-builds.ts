@@ -107,7 +107,7 @@ export interface CreatePendingBuildInput {
   workingTitle: string;
   editingAppId?: string;
   baseVersionId?: string;
-  copyOf?: PendingBuildRecord['copyOf'];
+  copyOf?: NonNullable<PendingBuildRecord['copyOf']>;
 }
 
 /** A new attempt was asked to write to an id whose attempt is still running in this process. Nothing

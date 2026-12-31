@@ -150,6 +150,18 @@ function measureLabelStep(row: MeasuredElement, fontSize: number): number | null
   return labelStep(needs, width / needs.length, LABEL_GUTTER_PX * 2);
 }
 
+/** Each of `texts` with a React key made of its words and how many times they came before, so equal
+ *  texts stay apart. */
+function keyed(texts: readonly string[]): { text: string; key: string }[] {
+  const seen = new Map<string, number>();
+  return texts.map((text) => {
+    const before = seen.get(text) ?? 0;
+    seen.set(text, before + 1);
+    // The count leads: it ends at the first colon, so no two texts can make the same key.
+    return { text, key: `${before}:${text}` };
+  });
+}
+
 /** The category labels under the bars (system.md §7.2): each on up to two lines, never a broken or
  *  cut word; when they don't all fit, every n-th shows, in the room of the ones left out. Those keep
  *  their place in the document, unseen, so a screen reader still reads every category. */
@@ -190,7 +202,7 @@ function CategoryLabels({ labels }: { labels: readonly string[] }) {
         overflow: 'hidden',
       },
     },
-    ...labels.map((label, i) => {
+    ...keyed(labels).map(({ text: label, key }, i) => {
       const shown = i % step === 0;
       const { start, end } = labelSpan(i, shown ? step : 1, labels.length);
       // The free room is shared as the bar's centre divides the span, so a label sits over its bar in
@@ -200,7 +212,7 @@ function CategoryLabels({ labels }: { labels: readonly string[] }) {
       return React.createElement(
         'div',
         {
-          key: `label-${i}`,
+          key,
           style: {
             ...style,
             gridRow: 1,
@@ -217,9 +229,9 @@ function CategoryLabels({ labels }: { labels: readonly string[] }) {
         React.createElement(
           'span',
           { style: { flex: '0 1 auto', minWidth: 0 } },
-          ...words.flatMap((word, w) => [
+          ...keyed(words).flatMap(({ text: word, key: wordKey }, w) => [
             ...(w > 0 ? [' '] : []),
-            React.createElement('span', { key: `word-${w}`, style: { whiteSpace: 'nowrap' } }, word),
+            React.createElement('span', { key: wordKey, style: { whiteSpace: 'nowrap' } }, word),
           ]),
         ),
         spacer(end - i - 0.5),
