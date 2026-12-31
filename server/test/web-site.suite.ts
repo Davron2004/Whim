@@ -16,6 +16,7 @@ import {
   associationState,
   buildSite,
   DEPLOY_VALUE_PAGES,
+  pageSource,
   renderPage,
   RenderPageError,
   type AssociationFilesRunner,
@@ -80,7 +81,7 @@ const FULL_IDENTITY = [
 ].reduce((identity, [field, value]) => withField(identity, field, value), REAL_IDENTITY);
 
 function legalSources(): Record<LegalPage, string> {
-  return Object.fromEntries(LEGAL_PAGES.map((page) => [page, readPage(page)])) as Record<LegalPage, string>;
+  return Object.fromEntries(LEGAL_PAGES.map((page) => [page, pageSource(REPO_ROOT, page)])) as Record<LegalPage, string>;
 }
 
 function renderLegal(

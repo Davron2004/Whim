@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { check, eq, section } from './harness';
-import { buildSite, DEPLOY_VALUE_PAGES, type AssociationFilesRunner, type BuildSiteResult } from '../src/site/build';
+import { buildSite, DEPLOY_VALUE_PAGES, pageSource, type AssociationFilesRunner, type BuildSiteResult } from '../src/site/build';
 import { LEGAL_IDENTITY_PATH, LEGAL_PAGES, pageText, renderLegalSite, statedKeepPeriods } from '../src/site/legal-pages';
 import { signupNoticeFindings, SIGNUP_PAGE } from '../src/site/notice-check';
 import { CURRENT_NOTICE_ID, NOTICES, noticeFingerprint } from '../src/waitlist/notices';
@@ -449,7 +449,7 @@ function privacyTests(): void {
   section('Beta site: the privacy policy covers the waitlist, and the app consent stays');
 
   const identity: unknown = JSON.parse(fs.readFileSync(path.join(ROOT, LEGAL_IDENTITY_PATH), 'utf8'));
-  const sources = Object.fromEntries(LEGAL_PAGES.map((page) => [page, fs.readFileSync(path.join(SITE_DIR, page), 'utf8')])) as Parameters<typeof renderLegalSite>[0]['sources'];
+  const sources = Object.fromEntries(LEGAL_PAGES.map((page) => [page, pageSource(ROOT, page)])) as Parameters<typeof renderLegalSite>[0]['sources'];
   const { pages, findings } = renderLegalSite({ sources, identity });
   eq('the legal-pages check passes with the waitlist in the manifest', findings, []);
   eq('the current manifest publishes the store\'s waitlist retention', keepLimit(MANIFESTS[latestVersion()], 'waitlist')?.days, WAITLIST_RETENTION_DAYS);
