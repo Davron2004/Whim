@@ -34,6 +34,7 @@
 }
 .steps p { margin-top: 4px; }
 .steps .button { margin-top: 12px; }
+.steps .button + p { margin-top: 12px; }
 .stay { padding: 16px; border-radius: 14px; background: var(--ember-soft); }
 .stay h3 + p { margin-top: 4px; }
 .news { display: grid; gap: 24px 64px; margin-top: 64px; }
@@ -90,7 +91,7 @@ form:has(#platform-ios:checked) .ios-hint, form:has(#platform-android:checked) .
 <main id="main" class="wrap">
   <header class="intro">
     <h1>Get Whim on your phone</h1>
-    <p>The beta is open and free. There's no account to make and no invitation to wait for.</p>
+    <p>The beta is open and free to anyone 13 or older. There's no account to make and no invitation to wait for.</p>
   </header>
 
   <div class="phones">
@@ -113,8 +114,9 @@ form:has(#platform-ios:checked) .ios-hint, form:has(#platform-android:checked) .
       <ol class="steps">
         <li>
           <h3>Join the testers group</h3>
-          <p>Use the same Google account as Google Play on your phone.</p>
+          <p>Use the same Google account as Google Play on your phone. Sign in to Google first if the page says you don't have permission.</p>
           <a class="button" href="https://groups.google.com/g/whim-beta-testers">Join the group</a>
+          <p class="muted small">Joining shows us the Google address you use. We only use it for this test, and you can leave the group any time.</p>
         </li>
         <li>
           <h3>Become a tester and install</h3>
@@ -155,7 +157,7 @@ form:has(#platform-ios:checked) .ios-hint, form:has(#platform-android:checked) .
       <label class="opt-in" for="updates-opt-in" data-notice><input type="checkbox" id="updates-opt-in" name="updates_opt_in" value="1"><span>Email me news about Whim</span></label>
       <div class="bot-field" hidden aria-hidden="true"><label for="hp_ref">Leave this empty</label><input type="text" id="hp_ref" name="hp_ref" tabindex="-1" autocomplete="off" aria-hidden="true"></div>
       <button class="button quiet submit" type="submit">Join the list</button>
-      <p class="notice" data-notice>We keep your email and phone type to invite you to the beta. We email you news about Whim only if you tick the box above, and every email says how to stop. Leave the list by writing to <a href="mailto:{{WHIM_SUPPORT_EMAIL}}">{{WHIM_SUPPORT_EMAIL}}</a>. Read our <a href="/privacy">privacy policy</a>.</p>
+      <p class="notice" data-notice>We keep your email and phone type either way. We email you news about Whim only if you tick the box above, and every email says how to stop. Leave the list by writing to <a href="mailto:{{WHIM_SUPPORT_EMAIL}}">{{WHIM_SUPPORT_EMAIL}}</a>. Read our <a href="/privacy">privacy policy</a>.</p>
     </form>
   </section>
 </main>

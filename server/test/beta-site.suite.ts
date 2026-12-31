@@ -414,6 +414,7 @@ async function noticeTests(): Promise<void> {
   const currentWording = source.slice(consentFrom, consentTo);
   const betaOneWording = currentWording
     .replace('<span>Email me news about Whim</span>', '<span>Don\'t email me about Whim updates</span>')
+    .replace('We keep your email and phone type either way.', 'We keep your email and phone type to invite you to the beta.')
     .replace('We email you news about Whim only if you tick the box above, and every email says how to stop.', 'Unless you tick the box above, we may occasionally email you about Whim.');
   check('setup: the beta-1 page differs from the checked-in one', consentFrom !== -1 && consentTo !== -1 && betaOneWording !== currentWording);
   const superseded = await build(ENV, { file: SIGNUP_PAGE, from: currentWording, to: betaOneWording });

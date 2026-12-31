@@ -699,7 +699,7 @@ string the deploy scripts use, from `deploy/lib.sh`).
   ```
 
   **News consent.** The page's box is an unticked opt-in ("Email me news about Whim", notice
-  `beta-2`), so a row has consent only when its person ticked it, and `--updates-ok` is exactly the
+  `beta-3`), so a row has consent only when its person ticked it, and `--updates-ok` is exactly the
   `updates_opt_in=true` rows. Once consent is off (an unticked re-signup, or `updates … off`), no
   signup turns it back on. Only `updates <email> on` does, and only on a written request from that
   address; it records `written-request` as the wording. A withdrawn row keeps its old
