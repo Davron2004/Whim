@@ -258,7 +258,8 @@ export type ClarifyResponse = z.infer<typeof ClarifyResponse>;
  *  its store) declares that `appliedSchema` does not hold — a version delivered and never opened,
  *  or one a rollback left behind. Each id is burned and its type fixed, so it raises the floor and
  *  a candidate may reuse it only with that type; the store has no column for it, so a candidate
- *  that names it still needs a default, and nothing requires a candidate to keep it. Absent means
+ *  that names it still needs a default (but see decision #100 for a collection the store does not
+ *  hold at all), and nothing requires a candidate to keep it. Absent means
  *  none. A server built before this field strips it (the object is not strict) and checks against
  *  `appliedSchema` alone, which is why the device never folds these fields into `appliedSchema`.
  *

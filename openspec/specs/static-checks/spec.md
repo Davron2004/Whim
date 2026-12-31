@@ -234,9 +234,12 @@ allocation contract). Collections absent from the applied schema have no floor t
 A collection that only the supplied declared fields name (a saved version declares it, the store never
 created it) SHALL count as burned: a candidate MAY reuse its id only when it declares every one of that
 collection's declared fields and gives every field in the collection a default, so that this version and
-the saved one can both open, whichever opens first. A missing declared field SHALL be an `id_reuse` error
+the saved one can both open, whichever opens first. A field that the schema of the version being changed
+declares in that collection without a default SHALL need none, since every version before it has the field
+too; a field it declares with a default, or does not declare, still needs one, as does every field when that
+schema is absent or not a valid artifact. A missing declared field SHALL be an `id_reuse` error
 diagnostic on the collection whose hint names the missing fields and the next free collection id, and a
-field without a default SHALL be a `missing_default` error diagnostic.
+field without a default it needs SHALL be a `missing_default` error diagnostic.
 
 #### Scenario: Generation-time conflict caught before any run
 
@@ -279,6 +282,18 @@ field without a default SHALL be a `missing_default` error diagnostic.
 
 - **WHEN** the candidate declares `c2` with `f1` and `f2`, each with its declared type and a default
 - **THEN** the report contains no schema diagnostic for `c2`
+
+#### Scenario: A never-opened app's own schema is accepted unchanged
+
+- **WHEN** the declared fields name `c1` with `f1`, the applied schema is empty, the version being changed
+  declares `c1.f1` without a default, and the candidate declares the same
+- **THEN** the report contains no schema diagnostic
+
+#### Scenario: A default the version being changed has is not dropped
+
+- **WHEN** the version being changed declares `c1.f2` with a default, the store has no `c1`, and the candidate
+  declares `c1.f2` without one, or adds `f3` without one
+- **THEN** the report contains a `missing_default` error diagnostic for that field
 
 ### Requirement: The kind vocabulary grows additively for the generation loop
 

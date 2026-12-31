@@ -96,6 +96,8 @@ export interface CheckContext {
   appliedSchema?: AppliedSchema;
   /** `GenerateRequest.app.declaredFields`: burned ids no column holds yet (decision #82). */
   declaredFields?: readonly DeclaredField[];
+  /** `GenerateRequest.app.schema`: what the version being changed declares (decision #100). */
+  baseSchema?: Record<string, unknown>;
   /** The storage surface of the source this candidate REPLACES — the drift baseline, and the same
    *  value the edit turn's location list was rendered from (design D3: one scanner, two consumers).
    *  Absent for a new app and for an edit with no pre-flighted source, which is how a caller says
@@ -456,7 +458,7 @@ function schemaContextFor(request: GenerateRequest): string {
     `Applied schema (the storage identities the user's existing data already lives under): ${JSON.stringify(appliedSchema)}`,
     ...(declared.length > 0
       ? [
-          `Field IDs saved versions declare that hold no data yet (burned: reuse one only for that same field, with its type and a default): ${JSON.stringify(declared)}`,
+          `Field IDs saved versions declare that hold no data yet (burned: reuse one only for that same field, with its type and, unless a line below says otherwise, a default): ${JSON.stringify(declared)}`,
         ]
       : []),
     ...Object.entries(floors).map(
@@ -464,10 +466,11 @@ function schemaContextFor(request: GenerateRequest): string {
         `- collection "${collectionId}": new field IDs start above ${floor} (the next free ID is "f${floor + 1}").`,
     ),
     ...(burned && burned.collections.length > 0 ? [`- a new collection takes the next free collection ID, "${nextCollectionId(burned)}".`] : []),
-    ...[...declaredOnlyCollections(appliedSchema, declared).keys()].map(
-      (collectionId) =>
+    ...[...declaredOnlyCollections(appliedSchema, declared, request.app?.schema)].map(
+      ([collectionId, { needNoDefault }]) =>
         `- collection "${collectionId}" is declared by a saved version and holds no data yet: reuse its ID only for that same collection, ` +
-        'declaring every one of its fields listed above and giving every field in it a default.',
+        'declaring every one of its fields listed above and giving every field in it a default' +
+        (needNoDefault.size > 0 ? `, except ${[...needNoDefault].join(', ')}: the current version declares those without one, so they need none.` : '.'),
     ),
     'Keep the existing collection and field IDs for every concept that already has one — the ' +
       "user's rows are stored under those IDs, and a different ID is a different, empty column. " +
@@ -1256,7 +1259,7 @@ export class GenerationMachine {
     if (signal?.aborted) return { kind: 'aborted' };
     const checkReport = await this.deps.check.check(
       source,
-      { appliedSchema: request.app?.appliedSchema, declaredFields: request.app?.declaredFields, previousSurface: edit.previousSurface },
+      { appliedSchema: request.app?.appliedSchema, declaredFields: request.app?.declaredFields, baseSchema: request.app?.schema, previousSurface: edit.previousSurface },
       signal,
     );
     if (signal?.aborted) return { kind: 'aborted' };

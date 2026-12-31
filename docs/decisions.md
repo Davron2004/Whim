@@ -2131,8 +2131,11 @@ before the new surface listens.
 ### 100. A collection id is burned by a saved version's declaration `[BUILT — issue #210; amends #81's floor bullet and #82]`
 
 A collection that only `declaredFields` names has no table yet, and the saved version or the new change may create it first. The checker knows that version's fields but
-not their defaults, so a change may reuse the id only with every declared field and a default on every field; otherwise it takes the next free id. The prompt states the
-same rule from the same functions. ***Sending defaults on the wire rejected:*** one more thing to keep compatible, for the few fields every version shares.
+not their defaults, so a change may reuse the id only with every declared field and a default on every field; otherwise it takes the next free id. One field needs no
+default: one the version being changed (`app.schema`) declares without one. That version was accepted against every version before it (#95), so they all hold the field and
+whichever opens first creates it; an app never opened can be changed as it is. Where that fails (a version accepted before this rule, or against a store that already held
+the field and then copied to start fresh), the change is refused at open like the version it was made from, with no data lost or mixed, and the next change is asked for the
+default. The prompt states the same rule from the same functions. ***Sending defaults on the wire rejected:*** one more thing to keep compatible, for the few fields every version shares.
 
 ### 101. Admissions queue inside the process, and the daily counter is not sharded `[BUILT — issue #154]`
 

@@ -61,7 +61,7 @@ export function createCheckStage(): CheckStage {
     check(source: string, ctx: CheckContext): CheckReport {
       // Both edit-turn inputs are opt-in by input: `undefined` means "unconstrained" (a new app),
       // never a bug — passing them through untouched is this stage's whole job here.
-      const report = runStaticChecks(source, { appliedSchema: ctx.appliedSchema, declaredFields: ctx.declaredFields, previousSurface: ctx.previousSurface });
+      const report = runStaticChecks(source, { appliedSchema: ctx.appliedSchema, declaredFields: ctx.declaredFields, baseSchema: ctx.baseSchema, previousSurface: ctx.previousSurface });
       // A tint or icon name is never an error and never costs a repair turn (generation-pipeline
       // "The delivered app record is harness-validated"): its warnings are recorded here, by kind,
       // and kept out of the diagnostics the machine's repair policy reads.

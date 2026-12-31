@@ -57,11 +57,12 @@ const PASSES: readonly Pass[] = [
  * pass, `storage_surface_drift`/`storage_surface_dynamic` in the continuity pass). Absent, a
  * candidate is a first generation and neither rule constrains it. `declaredFields` (an edit turn)
  * are burned ids no column holds yet: the schema pass counts them in the floor and fixes their
- * type, and still requires a default from a candidate that names one.
+ * type, and still requires a default from a candidate that names one, except where `baseSchema` (the
+ * schema of the version being changed) shows that no saved version can lack it.
  */
 export function runStaticChecks(
   source: string,
-  opts?: { appliedSchema?: AppliedSchema; declaredFields?: readonly DeclaredField[]; previousSurface?: StorageSurface; filename?: string },
+  opts?: { appliedSchema?: AppliedSchema; declaredFields?: readonly DeclaredField[]; baseSchema?: unknown; previousSurface?: StorageSurface; filename?: string },
 ): CheckReport {
   const { sourceFile, diagnostics: parseDiagnostics } = parseSource(source, opts?.filename);
   if (parseDiagnostics.length > 0) {
@@ -69,7 +70,7 @@ export function runStaticChecks(
   }
 
   const diagnostics: Diagnostic[] = [];
-  const ctx = buildContext(source, sourceFile, (d) => diagnostics.push(d), opts?.appliedSchema, opts?.previousSurface, opts?.declaredFields);
+  const ctx = buildContext(source, sourceFile, (d) => diagnostics.push(d), opts?.appliedSchema, opts?.previousSurface, opts?.declaredFields, opts?.baseSchema);
   for (const pass of PASSES) pass(ctx);
 
   return { ok: diagnostics.length === 0, diagnostics, manifest: ctx.manifest };

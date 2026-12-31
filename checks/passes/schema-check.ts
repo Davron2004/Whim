@@ -49,6 +49,10 @@
  * the saved version's fields but not their defaults, so a candidate that reuses the id must declare
  * them all (then the saved version finds every column) and give each of its fields there a default
  * (then the candidate can add what the saved version left out). Otherwise it takes a fresh id.
+ * One field needs no default: one the version being changed (`ctx.baseSchema`) declares without one.
+ * That version was accepted under this rule too, so every version before it has the field and
+ * whichever opens first creates it. Where an older rule let it through, the store refuses to open the
+ * candidate just as it refuses the version it was made from: nothing is lost or mixed.
  */
 
 import { Diagnostic, DiagnosticKind } from '../contract';
@@ -283,18 +287,35 @@ function declaredTypeDiagnostics(
   return diagnostics;
 }
 
-/** The declared fields of each collection the applied schema does not hold (field id → its field),
- *  keyed by collection id: collections that are burned though no table exists. */
+/** What a candidate reusing the id of a collection only saved versions declare has to keep to. */
+interface DeclaredOnlyCollection {
+  /** Every field it must declare, by id. */
+  fields: Map<string, DeclaredField>;
+  /** The ids of the fields that need no default; every other field in the collection needs one. */
+  needNoDefault: Set<string>;
+}
+
+/** Each collection the declared fields name and the applied schema does not hold, by id: burned though
+ *  no table exists. `base` is the schema of the version being changed; one that is absent or is not a
+ *  valid artifact spares no field its default. */
 export function declaredOnlyCollections(
   applied: AppliedSchema | undefined,
   declared: readonly DeclaredField[] | undefined,
-): Map<string, Map<string, DeclaredField>> {
+  base: unknown,
+): Map<string, DeclaredOnlyCollection> {
   const held = new Set((applied?.collections ?? []).map((c) => c.id));
-  const collections = new Map<string, Map<string, DeclaredField>>();
+  const collections = new Map<string, DeclaredOnlyCollection>();
   for (const field of declared ?? []) {
     if (held.has(field.collection)) continue;
-    const fields = collections.get(field.collection) ?? new Map<string, DeclaredField>();
-    collections.set(field.collection, fields.set(field.id, field));
+    const collection = collections.get(field.collection) ?? { fields: new Map(), needNoDefault: new Set() };
+    collection.fields.set(field.id, field);
+    collections.set(field.collection, collection);
+  }
+  if (collections.size === 0 || validateArtifact(base).length > 0) return collections;
+  for (const { id, fields } of Object.values((base as SchemaArtifact).collections)) {
+    for (const field of Object.values(fields)) {
+      if (field.default === undefined) collections.get(id)?.needNoDefault.add(field.id);
+    }
   }
   return collections;
 }
@@ -305,14 +326,15 @@ export function nextCollectionId(burned: AppliedSchema): string {
 }
 
 /** Diagnoses a candidate collection that reuses an id only a saved version declares, unless both
- *  versions can open in either order: every declared field is there, and every field has a default. */
+ *  versions can open in either order: every declared field is there, and every field has a default
+ *  that needs one (`declaredOnlyCollections`). */
 function declaredCollectionDiagnostics(
   ctx: CheckContext,
   burned: AppliedSchema,
   incoming: SchemaArtifact,
   anchor: { line: number; column: number },
 ): Diagnostic[] {
-  const declaredOnly = declaredOnlyCollections(ctx.appliedSchema, ctx.declaredFields);
+  const declaredOnly = declaredOnlyCollections(ctx.appliedSchema, ctx.declaredFields, ctx.baseSchema);
   if (declaredOnly.size === 0) return [];
   // Past the candidate's own collections as well, so the hint never names an id it already uses.
   const freeId = nextCollectionId({
@@ -320,11 +342,11 @@ function declaredCollectionDiagnostics(
   });
   const diagnostics: Diagnostic[] = [];
   for (const [collName, coll] of Object.entries(incoming.collections)) {
-    const declared = declaredOnly.get(coll.id);
-    if (!declared) continue;
+    const reused = declaredOnly.get(coll.id);
+    if (!reused) continue;
     const fields = Object.entries(coll.fields);
     const present = new Set(fields.map(([, f]) => f.id));
-    const absent = [...declared.values()].filter((f) => !present.has(f.id));
+    const absent = [...reused.fields.values()].filter((f) => !present.has(f.id));
     if (absent.length > 0) {
       const list = absent.map((f) => `\`${f.id}\` (${f.type})`).join(', ');
       const hint = `Collection \`${collName}\` reuses ID \`${coll.id}\`, which a saved version of this app declares with fields this one leaves out: ${list}. If it is the same collection, declare them too, each with its type and a default; if it is a different one, use the next free collection ID \`${freeId}\`.`;
@@ -340,7 +362,7 @@ function declaredCollectionDiagnostics(
       continue;
     }
     for (const [fieldName, field] of fields) {
-      if (field.default !== undefined) continue;
+      if (field.default !== undefined || reused.needNoDefault.has(field.id)) continue;
       const hint = `Field \`${fieldName}\` in \`${collName}\` needs a default: a saved version of this app also declares collection \`${coll.id}\` and may already have stored rows without this field.`;
       diagnostics.push({
         kind: 'missing_default',

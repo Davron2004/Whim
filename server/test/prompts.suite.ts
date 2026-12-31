@@ -557,8 +557,9 @@ async function testDeclaredFieldsThreading(): Promise<void> {
     clock: { now: () => 0 },
     bounds: { repairAttempts: 0 },
   });
-  const declaredFields = [{ collection: 'c1', id: 'f9', type: 'int' as const }, { collection: 'c4', id: 'f1', type: 'text' as const }];
-  const request: GenerateRequest = { ...EDIT_WITH_SOURCE, app: { ...EDIT_WITH_SOURCE.app!, declaredFields } };
+  const declaredFields = [{ collection: 'c1', id: 'f9', type: 'int' as const }, { collection: 'c4', id: 'f1', type: 'text' as const }, { collection: 'c4', id: 'f2', type: 'int' as const }];
+  const schema = { schemaVersion: 1, collections: { Tags: { id: 'c4', tombstones: [], fields: { label: { id: 'f1', type: 'text' }, uses: { id: 'f2', type: 'int', default: 0 } } } } };
+  const request: GenerateRequest = { ...EDIT_WITH_SOURCE, app: { ...EDIT_WITH_SOURCE.app!, schema, declaredFields } };
 
   const capture = captureLogs();
   try {
@@ -568,7 +569,9 @@ async function testDeclaredFieldsThreading(): Promise<void> {
   }
 
   eq('machine: the check stage gets the declared fields', seen[0]?.declaredFields, declaredFields);
+  eq('machine: the check stage gets the schema of the version being changed', seen[0]?.baseSchema, schema);
   const generateUser = userContent((scripted.requests as CapturedRequest[])[1]?.request.messages ?? []);
+  check('machine: only the field that version declares without a default is said to need none', generateUser.includes('a default, except f1: the current version declares'));
   check('machine: the stated floor counts a declared field above the applied schema’s', generateUser.includes('collection "c1": new field IDs start above 9'));
   check('machine: the declared fields are named to the model', generateUser.includes('"id":"f9"'));
   check('machine: a new collection is sent past the one only a saved version declares', generateUser.includes('a new collection takes the next free collection ID, "c5"'));

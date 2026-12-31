@@ -505,7 +505,8 @@ occupied id is forbidden.
 It SHALL also state the next free collection id, past every collection the store holds or a saved version
 declares, and name each collection only a saved version declares with the rule the checker enforces on it
 (static-checks): reuse the id only for that same collection, with all its declared fields and a default on
-every field.
+every field, except the fields it names as needing none because the version being changed declares them
+without one.
 
 #### Scenario: The floor reaches the model
 

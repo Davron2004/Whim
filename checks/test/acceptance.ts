@@ -1022,6 +1022,37 @@ async function testSchemaCheck(): Promise<void> {
     }
   });
 
+  /** `fields` as a change of a version declaring `base` under c1, in an app nobody opened yet. */
+  type BaseField = { id: string; type: string; default?: unknown };
+  const changeOfNeverOpened = (fields: Record<string, { id: string; type: string; default?: string }>, base: Record<string, BaseField> | undefined, schemaVersion: unknown = 1): string[] =>
+    runStaticChecks(typedSource(fields), {
+      appliedSchema: { collections: [] },
+      declaredFields: [{ collection: 'c1', id: 'f1', type: 'text' }, { collection: 'c1', id: 'f2', type: 'int' }],
+      baseSchema: base && { schemaVersion, collections: { Notes: { id: 'c1', tombstones: [], fields: base } } },
+    }).diagnostics.filter((d) => SCHEMA_REFUSALS.includes(d.kind)).map((d) => `${d.kind}:${String(d.symbol)}`);
+
+  await test('schema (declared fields): a field the version being changed declares without a default needs none; one it gives a default, and a new one, still do', () => {
+    const base: Record<string, BaseField> = { a: { id: 'f1', type: 'text' }, amount: { id: 'f2', type: 'int', default: 0 } };
+    const a = { id: 'f1', type: 'text' };
+    const amount = { id: 'f2', type: 'int', default: '0' };
+    const refusals = (fields: Parameters<typeof changeOfNeverOpened>[0]): string => changeOfNeverOpened(fields, base).join(',');
+    assert(refusals({ a, amount }) === '', `the version’s own schema should be clean, got ${refusals({ a, amount })}`);
+    assert(refusals({ renamed: a, amount }) === '', 'the field is known by its id, not its name');
+    assert(refusals({ a, amount: { id: 'f2', type: 'int' } }) === 'missing_default:amount', 'a dropped default is refused');
+    assert(refusals({ a, amount, note: { id: 'f3', type: 'text' } }) === 'missing_default:note', 'a new field without a default is refused');
+    assert(refusals({ amount }) === 'id_reuse:c1', 'leaving a declared field out is still refused');
+    assert(refusals({ a: { id: 'f1', type: 'int' }, amount }) === 'type_change:a', 'its type is still fixed');
+  });
+
+  await test('schema (declared fields): a missing or malformed schema of the version being changed spares no field its default', () => {
+    const fields = { a: { id: 'f1', type: 'text' }, amount: { id: 'f2', type: 'int' } };
+    const all = 'missing_default:a,missing_default:amount';
+    assert(changeOfNeverOpened(fields, undefined).join(',') === all, 'absent');
+    assert(changeOfNeverOpened(fields, fields).join(',') === '', 'setup: the same schema, well formed, spares both');
+    assert(changeOfNeverOpened(fields, fields, 2).join(',') === all, 'a version the engine does not know');
+    assert(changeOfNeverOpened(fields, { ...fields, broken: null as unknown as BaseField }).join(',') === all, 'one damaged field');
+  });
+
   await test('schema (declared fields): the burned view looks each declared field up once, not by scanning (linear in the request)', () => {
     // Every id the applied schema holds is a counting getter: a scan per declared field reads them
     // n² times; keyed lookups read each once.
