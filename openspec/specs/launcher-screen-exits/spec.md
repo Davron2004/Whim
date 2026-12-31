@@ -81,7 +81,7 @@ The table names, for each kind, whether system back is handled by the screen's o
 - **THEN** the launcher suite fails and names that component's file
 
 ### Requirement: Pushed shell screens sit on the native stack
-Settings, Advanced, AI features (consent review), History and Report (when opened from History or Settings) SHALL be on `react-native-screens`' native stack: iOS gives the edge and content-area swipe, Android a plain pop (#164). The launcher's state machine SHALL stay the single navigation truth: a gesture pop SHALL update it as the header back does. With the keyboard up, the first back SHALL put it away. A running app SHALL NOT be on it (#67); its Android back keeps its seam.
+Settings, Advanced, AI features (consent review), History and Report (when opened from History or Settings) SHALL be on `react-native-screens`' native stack: iOS gives the edge and content-area swipe, Android a plain pop, without a preview of the screen under it. The launcher's state machine SHALL stay the single navigation truth: a gesture pop SHALL update it as the header back does. With the keyboard up, the first back SHALL put it away. A running app SHALL NOT be on it (#67); its Android back keeps its seam.
 
 #### Scenario: Swiping back from History on an iPhone
 - **WHEN** a user drags from the leading edge on History

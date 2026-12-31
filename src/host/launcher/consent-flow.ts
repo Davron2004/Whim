@@ -2,7 +2,7 @@
  * consent-flow — the gate every data-sending entry point routes through (design D1/D2/D5;
  * legal-surface-v2 design D5; spec ai-data-consent "The first action that would send data asks for
  * consent at that moment", "Permission is explicit and declining keeps installed apps usable"; spec
- * terms-acceptance "Terms are accepted in their own step before the consent screen").
+ * terms-acceptance "Terms are accepted by their own act on the first-run sheet").
  *
  * The flow is: data-sending action → the store age check (when the terms step is due and no age
  * outcome holds; legal-surface-v2 D11) → the terms step (if the terms aren't current) → the

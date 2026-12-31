@@ -1887,7 +1887,7 @@ function LauncherShell({
 
   /** The one gate every data-sending entry point calls (spec ai-data-consent "The first action
    *  that would send data asks for consent at that moment"; spec terms-acceptance "Terms are
-   *  accepted in their own step before the consent screen"): current terms and a current grant
+   *  accepted by their own act on the first-run sheet"): current terms and a current grant
    *  run the continuation right away; otherwise the terms step or the consent screen opens in the
    *  entry point's place, carrying the continuation and the screen it replaced (`returnTo`), so
    *  declining knows where to land (design D5). */
