@@ -77,8 +77,9 @@ const CREDIT_MARK_KEEP_MS = 86_400_000;
 const DEVICE_DELETE_CHUNK = 100;
 
 /** Concurrent admissions for one counter abort each other's transactions; the client retries them.
- *  The default of 5 attempts lets a burst on one device's last unit fail with "too much contention"
- *  instead of answering. */
+ *  This process takes its own one at a time (`OneAtATime`), so that is left to a second instance or an
+ *  operator command. The default of 5 attempts lets a burst on one device's last unit fail with "too
+ *  much contention" instead of answering. */
 const ADMISSION_MAX_ATTEMPTS = 25;
 
 /** A credit runs inside an open SSE stream (`routes/generate.ts` awaits it before the run's terminal
@@ -88,6 +89,36 @@ const ADMISSION_MAX_ATTEMPTS = 25;
  *  per attempt, +/-50% jitter: 5 attempts wait 4-12 s in all, where `ADMISSION_MAX_ATTEMPTS` (25)
  *  would wait over 15 minutes. A credit that gives up leaves its tokens to the route's reconciliation. */
 const CREDIT_MAX_ATTEMPTS = 5;
+
+/** The longest an admission waits for the ones before it. They take well under a second each, so this
+ *  passes only when one is stuck on a failing connection, which must not hold up everyone behind it. */
+const ADMISSION_TURN_MS = 5000;
+
+/**
+ * Runs this process's admissions one after another. Every one writes its day's global counter, so
+ * run together they abort each other's transactions: 25 clarify and rewrite calls at once took 10 s
+ * at the median (#154, measured 2026-10-09). The server runs as one instance, so queueing here ends
+ * that. It is for speed alone: the transaction still decides who is admitted, which is why a turn may
+ * be taken early. Let a second instance run and the contention is back; shard the counter then.
+ */
+class OneAtATime {
+  private last: Promise<void> = Promise.resolve();
+
+  async run<T>(task: () => Promise<T>): Promise<T> {
+    const before = this.last;
+    let finish!: () => void;
+    this.last = new Promise((resolve) => { finish = resolve; });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waitedLongEnough = new Promise<void>((resolve) => { timer = setTimeout(resolve, ADMISSION_TURN_MS); });
+    try {
+      await Promise.race([before, waitedLongEnough]);
+      clearTimeout(timer);
+      return await task();
+    } finally {
+      finish();
+    }
+  }
+}
 
 /** One ledger row's document: `LedgerRow` without its id. */
 export interface RequestDoc {
@@ -189,6 +220,7 @@ export interface FirestoreUsageStoreOptions {
 
 export class FirestoreUsageStore implements UsageStore, UsageRecordKeeping {
   private readonly now: () => number;
+  private readonly admissions = new OneAtATime();
 
   constructor(
     private readonly db: Firestore,
@@ -295,7 +327,7 @@ export class FirestoreUsageStore implements UsageStore, UsageRecordKeeping {
       // Identifies the row this call writes across the client's retries of its transaction; a second
       // call with the same parameters is a reuse, not a retry.
       const admissionId = randomUUID();
-      return this.db.runTransaction(
+      const admitted = (): Promise<AdmitResult> => this.db.runTransaction(
         async (tx): Promise<AdmitResult> => {
           const [existing, ...snapshots] = await tx.getAll(ref, ...counters);
           // The client retries a commit whose reply was lost (DEADLINE_EXCEEDED, UNAVAILABLE, ...) even
@@ -328,6 +360,7 @@ export class FirestoreUsageStore implements UsageStore, UsageRecordKeeping {
         },
         { maxAttempts: ADMISSION_MAX_ATTEMPTS },
       );
+      return this.admissions.run(admitted);
     });
   }
 
@@ -338,7 +371,7 @@ export class FirestoreUsageStore implements UsageStore, UsageRecordKeeping {
 
   async refund(requestId: string): Promise<void> {
     const ref = this.request(requestId);
-    await this.db.runTransaction(
+    const refunded = (): Promise<void> => this.db.runTransaction(
       async (tx) => {
         const snapshot = await tx.get(ref);
         if (!snapshot.exists) return;
@@ -349,6 +382,7 @@ export class FirestoreUsageStore implements UsageStore, UsageRecordKeeping {
       },
       { maxAttempts: ADMISSION_MAX_ATTEMPTS },
     );
+    await this.admissions.run(refunded);
   }
 
   async settle(requestId: string, params: SettleParams): Promise<void> {
