@@ -174,20 +174,22 @@ const deletedAppTitle = (c: (typeof DELETED_APP_CASES)[number]) =>
 const refusePendingRemovals = (on: () => boolean) => failNativeStorageRemovalsWhen(({ id, key }) =>
   (on() && id === 'whim.launcher' && (key.startsWith('pending:') || key.startsWith('journal:')) ? 'return-false' : undefined));
 
-/** The dropped change left nothing, or (storage refusing) is out of sight with its purge armed. */
+/** The dropped change left nothing, or (storage refusing) is out of sight with its purge armed. The
+ *  app's own purge stays armed beside it either way: the change was still running when it was carried
+ *  out, so the next launch looks once more for what the change left. */
 async function expectChangeDropped(h: Harness, kv: KVBackend, id: string, leftover: boolean): Promise<void> {
   if (leftover) {
-    await waitFor(() => new PendingPurgeStore(kv).list().length === 1, 'the leftover to be armed');
+    await waitFor(() => new PendingPurgeStore(kv).has('attempt', id), 'the leftover to be armed');
     await settle();
     h.ok(kv.getString(`pending:${id}`) != null, 'precondition: storage kept the record');
-    h.eq(new PendingPurgeStore(kv).list().map((p) => [p.kind, p.id]), [['attempt', id]], 'its purge is armed, as a Discard arms one');
+    h.eq(new PendingPurgeStore(kv).list().map((p) => [p.kind, p.id]), [['app', id], ['attempt', id]], 'its purge is armed, as a Discard arms one');
     return;
   }
   await waitFor(() => nothingBuilding(kv), 'the change to settle');
   await settle();
   h.eq([new PendingBuildStore(kv).list().map(runOf), kv.getString(JOURNAL_KEY(id)) ?? null, new RunJournalStore(kv).getLastRun(id) ?? null],
     [[], null, null], 'the change left no record, no journal and no report');
-  h.eq(new PendingPurgeStore(kv).list(), [], 'and nothing waiting to be purged');
+  h.eq(new PendingPurgeStore(kv).list().map((p) => [p.kind, p.id]), [['app', id]], 'and nothing of it waiting to be purged');
 }
 
 export async function runChangingInUseUiTests(h: Harness): Promise<void> {
@@ -711,13 +713,15 @@ export async function runChangingInUseUiTests(h: Harness): Promise<void> {
           }
           // The app's delete completes while its change is being made: its purge, armed, finished as
           // when the Undo window ends. No menu reaches this state (D8), so it is simulated through
-          // `completePurge`.
+          // `completePurge`, over a store that knows, as the shell's own does, that the change runs.
           const index = new AppIndex(kv);
           const purges = new PendingPurgeStore(kv);
           const entry = index.get(app.id)!;
+          const pending = new PendingBuildStore(kv);
+          pending.activateAttempt(id);
           purges.armApp(entry);
           await TestRenderer.act(async () => completePurge(
-            { purges, index, access, pending: new PendingBuildStore(kv), journal: new RunJournalStore(kv) },
+            { purges, index, access, pending, journal: new RunJournalStore(kv) },
             { kind: 'app', id: app.id, entry },
           ));
           const entries = index.list().map((e) => e.id);
