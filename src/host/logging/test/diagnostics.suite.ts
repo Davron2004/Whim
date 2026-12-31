@@ -207,6 +207,32 @@ export async function runDiagnosticsTests(h: Harness): Promise<void> {
     h.ok(typeof two.stack === 'string' && !JSON.stringify(two).includes('owes 40'), 'a second message line is dropped too');
   });
 
+  await h.test('projection: any error record’s stack keeps file names only, never the install folder, even where the cap cuts it', () => {
+    const folder = '/private/var/containers/Bundle/Application/1234ABCD-1234-ABCD-1234-ABCD12345678/Whim.app';
+    const seam = createSeam({ console: false });
+    seam.error(CHANNELS.gen, 'generation step failed', {
+      stack: `TypeError: no\n    at send (${folder}/main.jsbundle:1:650735)\n    at map (native)\n    at anonymous (address at ${folder}/main.jsbundle:1:668904)`,
+    });
+    h.eq(
+      toDiagnostic(lastRecord(seam)).stack,
+      '    at send (main.jsbundle:1:650735)\n    at map (native)\n    at anonymous (address at main.jsbundle:1:668904)',
+      'every frame keeps only its file name, line and column',
+    );
+    const frames = Array.from({ length: 400 }, (_, i) => `    at f${i} (${folder}/main.jsbundle:1:${i})`).join('\n');
+    seam.error(CHANNELS.gen, 'generation step failed', { stack: `Error: boom\n${frames}` });
+    const long = String(toDiagnostic(lastRecord(seam)).stack);
+    h.eq(long.length, 4096, 'a long stack is still cut at the cap');
+    h.ok(!long.includes('/'), 'and no part of a folder survives the cut');
+  });
+
+  await h.test('fatal slot: a kept record whose stack still names an install folder is never sent', async () => {
+    const kv = consentedStore();
+    kv.set('whim.fatal-error:v1', JSON.stringify({ at: 1, level: 'error', channel: 'whim', message: 'uncaught error', stack: '    at f (/var/Whim.app/main.jsbundle:1:2)' }));
+    const uploads: Upload[] = [];
+    await sendFatalRecord(kv, gatedSeam(kv, uploads).diagnostics);
+    h.eq(uploads.length, 0, 'nothing is sent');
+  });
+
   await h.test('projection: strings are capped at 128 characters and a stack at 4 KB', () => {
     const seam = createSeam({ console: false });
     const frames = Array.from({ length: 400 }, (_, i) => `    at frame${i} (index.android.bundle:1:${i})`).join('\n');
@@ -679,8 +705,8 @@ export async function runDiagnosticsTests(h: Harness): Promise<void> {
     ].join('\n');
     errorUtils.raise(ios, false);
     h.eq(
-      lastRecord(seam).fields.stack,
-      'TypeError: Alice owes 40\n    at redactObject (main.jsbundle:1:650735)\n    at anonymous (main.jsbundle:1:668904)',
+      toDiagnostic(lastRecord(seam)).stack,
+      '    at redactObject (main.jsbundle:1:650735)\n    at anonymous (main.jsbundle:1:668904)',
       'every frame keeps only main.jsbundle:line:column, no install path',
     );
 
@@ -690,7 +716,7 @@ export async function runDiagnosticsTests(h: Harness): Promise<void> {
       '    at redactObject (address at index.android.bundle:1:650735)',
     ].join('\n');
     errorUtils.raise(android, false);
-    h.eq(lastRecord(seam).fields.stack, android.stack, 'an Android frame, already a bare file name, is unchanged');
+    h.eq(toDiagnostic(lastRecord(seam)).stack, '    at redactObject (address at index.android.bundle:1:650735)', 'an Android frame, already a bare file name, is unchanged');
   });
 
   await h.test('crash capture: a fatal error keeps its projection, without the message, before the process ends', () => {

@@ -201,6 +201,10 @@ The app SHALL reduce every stack frame's location to its file name plus line and
 - **WHEN** a fatal diagnostic is captured on iOS with frames under `…/Bundle/Application/<UUID>/Whim.app/main.jsbundle`
 - **THEN** the uploaded frames read `main.jsbundle:<line>:<column>` with no folder path
 
+#### Scenario: A handled error
+- **WHEN** a caught error is logged with its raw stack by any part of the app, not only by the crash hooks
+- **THEN** its uploaded frames carry no folder path either
+
 #### Scenario: Symbolication still works
 - **WHEN** a trimmed release stack is symbolicated with the build's source map
 - **THEN** it resolves to the same source locations as before trimming

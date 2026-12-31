@@ -123,13 +123,53 @@ function pathOnly(value: unknown): string | undefined {
 /** A stack frame line as Hermes and V8 print it (`    at fn (file:1:2)`). */
 const FRAME_LINE = /^\s+at\s/;
 
-/** A host stack without its message: the first line (`Name: message`) is dropped, and so is any
- *  other line that is not a frame, since a multi-line message spills onto the lines after it.
+/** A `:line:column` suffix, as Hermes/V8 print at the end of a frame's location. Deliberately
+ *  the ONLY regex here — a single small quantifier on either side of a literal `:`, so there is
+ *  no backtracking to simplify (sonarjs/super-linear-regex flags a broader `path:line:column`
+ *  pattern, since a path's character class overlaps the digits it must also match). The path
+ *  itself is found by a plain backward character scan below, not a regex. */
+const LINE_COL_SUFFIX = /:\d+:\d+/g;
+/** Characters that end a frame's location token (Hermes/V8 always wrap or space-separate one). */
+function endsLocationToken(ch: string): boolean {
+  return ch === ' ' || ch === '(' || ch === '\t' || ch === '\n';
+}
+
+/** Reduces every frame's location in a stack to its file name plus line:column, on every
+ *  platform (spec device-diagnostics "Diagnostic stacks carry file names, not install paths").
+ *  {@link framesOnly} applies it to every uploaded stack, so no logging call site has to.
+ *  Android frames already have no path to strip, so this is a no-op there; an iOS frame's
+ *  `…/Whim.app/main.jsbundle:1:234567` becomes `main.jsbundle:1:234567`. Only the path is
+ *  dropped — line and column, which is all symbolication reads from a single flat map, are
+ *  untouched, so a trimmed stack still symbolicates to the same source lines. */
+export function trimFrameLocations(stack: string): string {
+  let result = '';
+  let cursor = 0;
+  for (const match of stack.matchAll(LINE_COL_SUFFIX)) {
+    const suffixStart = match.index;
+    let tokenStart = suffixStart;
+    let lastSlash = -1;
+    while (tokenStart > 0 && !endsLocationToken(stack[tokenStart - 1])) {
+      // The FIRST '/' found scanning backward from the suffix is the one closest to the
+      // basename — further ones (higher up the path) must not overwrite it.
+      if (lastSlash === -1 && stack[tokenStart - 1] === '/') lastSlash = tokenStart - 1;
+      tokenStart -= 1;
+    }
+    const basenameStart = lastSlash === -1 ? tokenStart : lastSlash + 1;
+    result += stack.slice(cursor, tokenStart) + stack.slice(basenameStart, suffixStart) + match[0];
+    cursor = suffixStart + match[0].length;
+  }
+  return result + stack.slice(cursor);
+}
+
+/** A host stack without its message and without its files' folders: the first line
+ *  (`Name: message`) is dropped, and so is any other line that is not a frame, since a multi-line
+ *  message spills onto the lines after it. Trimmed before it is capped, so the cap can't cut a
+ *  location short of the suffix the trim looks for.
  *  `undefined` when no frame is left. */
 function framesOnly(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const frames = value.split('\n').slice(1).filter(line => FRAME_LINE.test(line));
-  return frames.length > 0 ? capString(frames.join('\n'), DIAGNOSTIC_STACK_MAX) : undefined;
+  return frames.length > 0 ? capString(trimFrameLocations(frames.join('\n')), DIAGNOSTIC_STACK_MAX) : undefined;
 }
 
 /** Whether a record describes something a mini-app did: its error name is the mini-app's own
@@ -157,7 +197,7 @@ function miniAppErrorClass(value: unknown): string {
 
 /**
  * Project a redacted seam record onto the diagnostic allowlist. Unknown fields are dropped,
- * strings capped, `route` reduced to a path, `stack` to its frames, and a `reason` outside
+ * strings capped, `route` reduced to a path, `stack` to its path-free frames, and a `reason` outside
  * {@link DIAGNOSTIC_REASONS} dropped. A mini-app record keeps only
  * its site (`where`) and its class (`errorClass`, mapped onto the built-in names). The
  * bridge-exposure record keeps only `exposure` and `webview`, each in its grammar; every other
@@ -231,7 +271,7 @@ export function isDiagnosticRecord(value: unknown): value is DiagnosticRecord {
   return Object.entries(record).every(([key, field]) => {
     if (key === 'at' || key === 'level' || key === 'channel' || key === 'message') return true;
     if (!(DIAGNOSTIC_FIELDS as readonly string[]).includes(key)) return false;
-    if (key === 'stack') return typeof field === 'string' && field.length <= DIAGNOSTIC_STACK_MAX;
+    if (key === 'stack') return typeof field === 'string' && field.length <= DIAGNOSTIC_STACK_MAX && trimFrameLocations(field) === field;
     if (key === 'route') return typeof field === 'string' && pathOnly(field) === field;
     if (key === 'reason') return closedReason(field) !== undefined;
     if (key === 'exposure' || key === 'webview') {

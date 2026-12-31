@@ -22,7 +22,7 @@ import nodeAssert from 'node:assert';
 import { test } from '../harness';
 import { loadNativeReleaseConfig } from '../../../scripts/release/lib/native-config';
 import { symbolicateStack, realCommandRunner } from '../../../scripts/release/lib/source-map';
-import { trimFrameLocations } from '../../../src/host/logging/crash-capture';
+import { trimFrameLocations } from '../../../src/host/logging/diagnostic';
 
 const REPO_ROOT = process.cwd();
 const MAPS_DIR = path.join(REPO_ROOT, 'checks/test/release/fixtures/sourcemaps');
