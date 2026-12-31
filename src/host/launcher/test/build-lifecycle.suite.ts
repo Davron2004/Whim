@@ -27,6 +27,7 @@ import {
   pendingFailure,
   refusedGenerateOutcome,
   retryBuildScreen,
+  settleDeliveredAttempts,
   settleRefusedGenerate,
   startPendingBuild,
 } from '../build-lifecycle';
@@ -392,6 +393,43 @@ export async function runBuildLifecycleTests(h: Harness): Promise<void> {
   });
 
   // ── failure persists; cancel and dismiss delete ──────────────────────────────────────────────
+
+  await h.test('launch: a new app that was installed just before Whim closed stands, and only its attempt’s record goes', async () => {
+    const kv = new MapKVBackend();
+    const index = new AppIndex(kv);
+    const access = new StoreAccess({ store: createMemoryStore({ autoCompact: false }), index });
+    const store = new PendingBuildStore(kv);
+    const journal = new RunJournalStore(kv);
+    const id = startPendingBuild(store, { text: 'a new app' });
+    journal.create(id);
+    journal.appendStage(id, 'plan');
+    // The process dies on the settling write: the app and its record are both on disk.
+    const dying = new PendingBuildStore(new (class extends MapKVBackend {
+      delete(): void { throw new Error('the process died'); }
+    })(kv.raw()));
+    await h.throws(() => deliverAndSettle(dying, { access, appId: id, text: 'a new app', wire: WIRE }), 'the process died', 'the death');
+    h.eq([index.get(id)?.name, store.get(id)?.state], ['Tip Splitter', 'building'], 'precondition: the app and its building record coexist');
+    const waiting = startPendingBuild(store, { text: 'another app' });
+    const change = startPendingBuild(store, { editing: index.get(id)!, text: 'a change', reuseId: `${id}-other` });
+
+    const relaunched = new PendingBuildStore(kv);
+    settleDeliveredAttempts(relaunched, journal, index);
+    relaunched.demoteBuildingToInterrupted();
+    h.eq(relaunched.get(id), null, 'the delivered attempt is gone, not shown as stopped');
+    h.eq(index.get(id)?.name, 'Tip Splitter', 'and the app it made stands');
+    h.eq([journal.get(id), journal.getLastRun(id)?.length], [null, 1], 'with the run’s journal as its last-run report');
+    h.eq([waiting, change].map((other) => relaunched.get(other)?.state), ['interrupted', 'interrupted'], 'an attempt with no app, and a change of an app, are interrupted as before');
+  });
+
+  await h.test('launch: a change interrupted under its app’s own id is never taken for a delivery', async () => {
+    const kv = new MapKVBackend();
+    const index = new AppIndex(kv);
+    index.put(APP);
+    const store = new PendingBuildStore(kv);
+    h.eq(startPendingBuild(store, { editing: APP, text: 'bigger numbers' }), APP.id, 'precondition: the change’s record has the app’s id');
+    settleDeliveredAttempts(store, new RunJournalStore(kv), index);
+    h.eq(store.get(APP.id)?.prompt, 'bigger numbers', 'the change keeps its record, to try again');
+  });
 
   await h.test('failure: the record is persisted as failed with its payload, never deleted', async () => {
     const store = new PendingBuildStore(new MapKVBackend());

@@ -16,7 +16,8 @@
  *     never mints its own.
  *   • Delivery deletes the pending record only AFTER the store and the index have both been
  *     written (D5). A crash inside delivery therefore leaves a `building` record behind, which the
- *     next launch demotes to `interrupted` — degraded, never a lost app.
+ *     next launch demotes to `interrupted` — degraded, never a lost app. When the new app itself was
+ *     already written, the launch removes the record instead (`settleDeliveredAttempts`).
  *   • A failure PERSISTS the record; only a successful delivery, a user cancel or a user dismiss
  *     deletes it (`pending-builds` spec).
  *
@@ -27,7 +28,7 @@
 import type { GenerationEvent, RunSummary, WireAppRecord } from '@whim/contract';
 import type { AppManifest, AppRecord } from '../bridge';
 import type { SchemaArtifact } from '../storage-engine';
-import type { InstalledApp } from './app-index';
+import type { AppIndex, InstalledApp } from './app-index';
 import type { StoreAccess } from './store-access';
 import type { PendingBuildFailure, PendingBuildRecord, PendingBuildStore, PendingFailureRemedy } from './pending-builds';
 import type { MakingScreen, RunSignals } from './prompt-flow';
@@ -40,6 +41,7 @@ import { bundleDefinesApp } from './bundle-validity';
 import { COPY } from './copy';
 import { log } from '../logging';
 import { CHANNELS } from '../logging/channels';
+import { messageOf } from '../logging/message-of';
 
 /**
  * Thrown by `deliverResult` when a delivered wire record's bundle fails `bundleDefinesApp` —
@@ -245,6 +247,27 @@ export async function deliverAndSettle(pending: PendingBuildStore, spec: Deliver
   const delivered = await deliverResult(spec);
   pending.delete(spec.appId);
   return delivered;
+}
+
+/**
+ * At launch, before any attempt is demoted or shown: settle the attempts that had already delivered
+ * when Whim closed. `deliverAndSettle` installs the app and only then deletes the record, so a death
+ * between the two leaves both under one id, and the tile would read Stopped over a finished app (and
+ * a Try again be refused its id). A new app's id is minted for its attempt, so an installed app under
+ * it is that attempt's delivery: the app stands, the run's journal becomes its last-run report and
+ * the record goes. A change's record names an app that was installed before it, so it says nothing.
+ * One that cannot be settled keeps its record for the next launch and does not stop the others.
+ */
+export function settleDeliveredAttempts(pending: PendingBuildStore, journal: RunJournalStore, index: AppIndex): void {
+  for (const { id, editingAppId } of pending.list()) {
+    if (editingAppId != null || !index.has(id)) continue;
+    try {
+      journal.moveToLastRun(id, id);
+      pending.delete(id);
+    } catch (e) {
+      log.warn(CHANNELS.gen, 'delivered attempt record could not be settled at launch', { pendingId: id, detail: messageOf(e) });
+    }
+  }
 }
 
 /** Delivery can outlive the attempt that started it. Keep the pending mutation at this awaited
