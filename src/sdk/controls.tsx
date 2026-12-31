@@ -7,7 +7,7 @@
 // only ambient capability touched is the one-way `ReactNativeWebView.postMessage` transport via
 // `emitUiEvent` (constraint #2, shared from `events.ts` — not duplicated).
 import * as React from 'react';
-import { space, radius, color, weight, textSize, textColor, activeTheme, own, FONT, TABULAR_NUMS, WEIGHT, type PaintRole } from './tokens';
+import { space, radius, color, weight, textSize, textColor, activeTheme, own, FONT, LONG_WORDS, TABULAR_NUMS, WEIGHT, type PaintRole } from './tokens';
 import { raisedShadow, stacks, touchTarget, typeStyle, useGroupSurface, type TypeStyle } from './kit';
 import { emitUiEvent } from './events';
 import { CONTROL_RESET, TAP_RESET } from './press';
@@ -176,7 +176,7 @@ function controlRow(props: Record<string, unknown>, children: React.ReactNode[])
 }
 
 function rowLabel(label: string): React.ReactElement {
-  return React.createElement('span', { key: 'label', style: { flex: '1 1 auto', minWidth: 0 } }, label);
+  return React.createElement('span', { key: 'label', style: { flex: '1 1 auto', minWidth: 0, ...LONG_WORDS } }, label);
 }
 
 // ── Switch ────────────────────────────────────────────────────────────────────
@@ -553,7 +553,7 @@ function Segment({ option, selected, onSelect, label, target }: SegmentProps) {
         margin: 0,
         minHeight: `${target}px`,
         padding: `${space('sm')} ${space('md')}`,
-        ...(stacks() ? { overflowWrap: 'anywhere' } : {}),
+        ...(stacks() ? LONG_WORDS : {}),
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',

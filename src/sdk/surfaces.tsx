@@ -8,7 +8,7 @@
 // `ReactNativeWebView.postMessage` transport via `emitUiEvent` (constraint #2, shared from
 // `events.ts` — not duplicated).
 import * as React from 'react';
-import { space, radius, color, textSize, textColor, activeTheme, own, FONT, TABULAR_NUMS, WEIGHT, type SpaceToken, type RadiusToken } from './tokens';
+import { space, radius, color, textSize, textColor, activeTheme, own, FONT, LONG_WORDS, TABULAR_NUMS, WEIGHT, type SpaceToken, type RadiusToken } from './tokens';
 import { Glyph } from './icon';
 import { emitUiEvent } from './events';
 import { CONTROL_RESET, TAP_RESET, usePressed } from './press';
@@ -617,7 +617,7 @@ function listItemText(title: string, subtitle: string | undefined): React.ReactE
   const caption = textSize('caption');
   return React.createElement(
     'div',
-    { key: 'text', style: { display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 } },
+    { key: 'text', style: { display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0, ...LONG_WORDS } },
     React.createElement('span', { style: { fontSize: body.size, lineHeight: body.line, color: textColor('text') } }, title),
     subtitle
       ? React.createElement('span', { key: 'subtitle', style: { fontSize: caption.size, lineHeight: caption.line, color: textColor('text-muted') } }, subtitle)

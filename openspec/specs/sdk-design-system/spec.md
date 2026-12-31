@@ -190,6 +190,11 @@ SDK components SHALL take their sizes, radii, colours and states from `system.md
 - **WHEN** a `Row` of an `Icon` and a `Text` too long for the rest of the line renders with `fontScale: 2`
 - **THEN** the text SHALL wrap beside the icon, inside the row
 
+#### Scenario: A word too long for a line
+
+- **WHEN** an app shows a link or any text with no space, longer than the line, in a `Text`, a `ListItem` or a control's label
+- **THEN** it SHALL break at the line's edge and go on under it, the page SHALL NOT scroll sideways, and a word that fits a line SHALL stay whole
+
 #### Scenario: A stepper at large text
 
 - **WHEN** a `Stepper` labelled Laps and one labelled Glasses of water today render on a 360 px wide phone with `fontScale: 2`
