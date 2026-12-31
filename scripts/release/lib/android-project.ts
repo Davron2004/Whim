@@ -1,8 +1,8 @@
 /**
  * Checks the Android project's identity-independent shape: the app-link intent filter,
  * `singleTask` + portrait + the handled config changes on `MainActivity`, its opting out of the
- * navigation bar's contrast scrim, and the one network security config every build type
- * uses (specs/app-links/spec.md "The Android app verifies and delivers app links";
+ * navigation bar's contrast scrim, the new-architecture flag the native libraries read, and the one
+ * network security config every build type uses (specs/app-links/spec.md "The Android app verifies and delivers app links";
  * specs/native-release-config/spec.md "Store builds carry no cleartext exception" as beta-1 D20
  * amends it, "The iOS app declares its export, device and permission surface" Android portrait
  * sentence; design D4, D5). Pure text reading, no shelling out, so it runs in the Linux
@@ -15,6 +15,7 @@ import path from 'node:path';
 export const ANDROID_MANIFEST_PATH = 'android/app/src/main/AndroidManifest.xml';
 export const ANDROID_MAIN_NETWORK_CONFIG_PATH = 'android/app/src/main/res/xml/network_security_config.xml';
 export const ANDROID_MAIN_ACTIVITY_PATH = 'android/app/src/main/java/com/whim/MainActivity.kt';
+export const ANDROID_GRADLE_PROPERTIES_PATH = 'android/gradle.properties';
 /** The least time `MainActivity`'s scrim walk may keep looking for an unwatched window's Modal host. */
 const SCRIM_WALK_FLOOR_MS = 1000;
 /** The fewest drawing checks `MainActivity`'s scrim walk may spend on an unwatched window: a check
@@ -400,8 +401,29 @@ function checkNavigationBarIcons(code: string): string[] {
 }
 
 /** Every finding across the manifest, MainActivity and the network security configs. Empty means the project passes. */
+/** `newArchEnabled=true` in the project's Gradle properties, where a `#` line is a comment and the
+ *  last assignment of a key wins. React Native ignores the flag, but the native libraries named
+ *  beside it in that file read it `== "true"` and otherwise build for the old architecture, which
+ *  this app does not run. */
+function checkNewArchitecture(repoRoot: string): AndroidProjectFinding[] {
+  const file = ANDROID_GRADLE_PROPERTIES_PATH;
+  const absolute = path.join(repoRoot, file);
+  const lines = fs.existsSync(absolute) ? fs.readFileSync(absolute, 'utf8').split('\n') : [];
+  const value = lines
+    .map((line) => line.split('='))
+    .filter(([key]) => key.trim() === 'newArchEnabled')
+    .at(-1)
+    ?.slice(1)
+    .join('=')
+    .trim();
+  if (value === 'true') return [];
+  const found = value === undefined ? 'it is missing' : `it is "${value}"`;
+  return [{ file, message: `newArchEnabled must be true, and ${found}: libraries that read it (react-native-webview, react-native-mmkv and others) would build for the old architecture` }];
+}
+
 export function checkAndroidProject(repoRoot: string): AndroidProjectFinding[] {
   return [
+    ...checkNewArchitecture(repoRoot),
     ...checkManifest(repoRoot),
     ...checkNavigationBarScrim(repoRoot),
     ...checkMainNetworkConfig(repoRoot),
