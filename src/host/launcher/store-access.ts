@@ -300,7 +300,7 @@ export class StoreAccess {
    * its id, so asking of the id would call a full store empty and the copy route would lose the
    * group's data.
    *
-   * When no code that opens that store ever declared storage (`everDeclaredStorage`), the answer is
+   * When nothing can have put data in that store (`mayHoldData`), the answer is
    * `false` and the store is not touched, so no file is created for it. Otherwise the store's rows
    * are read; that may create a table-less file for an app that declares storage but never ran,
    * which the engine opens normally before the app's first run. Nothing is ever deleted. Without
@@ -311,7 +311,7 @@ export class StoreAccess {
     if (!this.savedData) return true;
     const appId = this.engineAppId(entry);
     try {
-      if (!(await this.everDeclaredStorage(entry))) return false;
+      if (!(await this.mayHoldData(entry))) return false;
       return await this.savedData(appId);
     } catch (e) {
       log.warn(CHANNELS.app, 'whether an app has saved data could not be read', { appId, detail: messageOf(e) });
@@ -603,8 +603,9 @@ export class StoreAccess {
   }
 
   /**
-   * Whether any code that opens `entry`'s store ever declared storage (copy-app-data ruling 40
-   * revised): the record each app sharing that store runs with now, then every version saved on
+   * Whether anything can have put data in `entry`'s store: it began as a copy of another app's data
+   * (`dataCopied`), or code that opens it once declared storage (copy-app-data ruling 40 revised):
+   * the record each app sharing that store runs with now, then every version saved on
    * each one's timeline, as `declaredSchemas` walks them. Only an app that declares storage gets an
    * engine (bridge `launchApp`), so when none ever did, no code has opened that store. A version
    * saved before versions kept their manifest cannot tell, so it counts as declaring.
@@ -613,11 +614,11 @@ export class StoreAccess {
    * each version's manifest and schema once per repo (kept with `declaredSchemas`'s,
    * `declarationOf`), never its code, and stops at the first version that declares.
    */
-  private async everDeclaredStorage(entry: InstalledApp): Promise<boolean> {
+  private async mayHoldData(entry: InstalledApp): Promise<boolean> {
     const repo = storeIdOf(entry);
     const group = this.engineAppId(entry);
     const members = [entry, ...this.index.list().filter((e) => e.id !== entry.id && storeIdOf(e) === repo && this.engineAppId(e) === group)];
-    if (members.some((m) => declaresStorage(m.record.manifest))) return true;
+    if (members.some((m) => m.dataCopied || declaresStorage(m.record.manifest))) return true;
     return this.serial(repo, async () => {
       const seen = new Set<string>();
       for (const member of members) {
@@ -696,7 +697,7 @@ export class StoreAccess {
   }
 
   /** The index entry for a new lineage of `entry`'s repo, running the version it starts from with the
-   *  record that version declares (`versionRecord`). Its tile is the original's glyph with the tint
+   *  record that version declares (`versionRecord`), on the store `store` names. Its tile is the original's glyph with the tint
    *  farthest from the original's among the least used — read from the index now, so an override set since the caller
    *  read `entry` counts. No await may sit between this and the `index.put` that writes it, so two
    *  copies landing together cannot take the same tint. */
@@ -704,7 +705,7 @@ export class StoreAccess {
     entry: InstalledApp,
     repo: string,
     from: { lineageId: string; declared: VersionDeclaration | null },
-    storageGroupId?: string,
+    store: Pick<InstalledApp, 'storageGroupId' | 'dataCopied'>,
   ): InstalledApp {
     const current = this.indexed(entry);
     const tile = copyTile(current, this.index.list());
@@ -717,7 +718,8 @@ export class StoreAccess {
       storeId: repo,
       lineageId,
       forkedFrom: { id: entry.id, name: entry.name },
-      ...(storageGroupId != null ? { storageGroupId } : {}),
+      ...(store.storageGroupId != null ? { storageGroupId: store.storageGroupId } : {}),
+      ...(store.dataCopied ? { dataCopied: true } : {}),
       tint: tile.tint,
       icon: tile.icon,
     };
@@ -757,7 +759,7 @@ export class StoreAccess {
         throw new DataCopyError('io', `cannot make a copy: an app already uses "${copyAppId}"`);
       }
       const commit = (): InstalledApp => {
-        const forkEntry = this.lineageEntry(source, repo, forked);
+        const forkEntry = this.lineageEntry(source, repo, forked, data === 'copy' ? { dataCopied: true } : {});
         this.index.put(forkEntry);
         return forkEntry;
       };
@@ -828,7 +830,7 @@ export class StoreAccess {
       const forked = await this.forkLineage(source, repo, undefined);
       const id = `${repo}__${forked.lineageId}`;
       if (this.idInUse(id)) throw new AppIdTakenError(id);
-      const continuation = this.lineageEntry(source, repo, forked, this.engineAppId(source));
+      const continuation = this.lineageEntry(source, repo, forked, { storageGroupId: this.engineAppId(source), dataCopied: source.dataCopied });
       this.index.put(continuation);
       return continuation;
     });

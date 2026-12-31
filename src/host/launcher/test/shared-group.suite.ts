@@ -266,7 +266,7 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
       const held = rig.index.get(b.id)!;
       const wrong: Required<InstalledApp> = {
         id: b.id, name: 'Another name', example: true, createdAt: 1, record: { ...b.record, name: 'Another name' },
-        storeId: 'x', lineageId: 'main', forkedFrom: { id: 'x', name: 'x' }, storageGroupId: 'x',
+        storeId: 'x', lineageId: 'main', forkedFrom: { id: 'x', name: 'x' }, storageGroupId: 'x', dataCopied: true,
         tint: held.tint === 'violet' ? 'ocean' : 'violet', icon: 'music', tileOverride: { tint: 'violet', icon: 'music' },
       };
       const record = { ...b.record, manifest: { capabilities: ['storage', 'cues'] } };
