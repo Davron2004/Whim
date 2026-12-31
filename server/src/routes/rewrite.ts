@@ -38,9 +38,10 @@ import { resolveRequestUsage, type ResolveBounds, type UsageAndCostTransport, ty
 import { buildRewriteMessages } from '../generation/prompts';
 import { parseJsonBlock } from '../generation/json-block';
 import { admitUnaryRequest, settleFailedUnaryRequest } from './clarify';
+import type { RequestDeps } from '../request-deps';
 import type { V1Env } from '../request-edge';
 import { consentPractice } from '../consent-practices';
-import { log as serverLog, type ServerLogger } from '../logger';
+import { log as serverLog } from '../logger';
 import { carriesStubPipelineMarker } from '../stub-markers';
 
 export const NOT_CONFIGURED: ApiError = {
@@ -108,26 +109,25 @@ function shapeRewrite(text: string): RewriteResponse {
   return rows.length > 0 ? { rewrittenPrompt, plan: rows } : { rewrittenPrompt };
 }
 
-type RewriteAttemptOutcome = {
-  generationIds: string[];
-  creditedGenerationIds: Set<string>;
-  usage: Usage;
-} & (
+/** What a rewrite's attempts have come to so far. Every completed one is counted here, so its usage
+ *  reaches settlement even when a later one fails. */
+interface AttemptState {
+  readonly generationIds: string[];
+  /** The attempts whose tokens were credited in-stream, so a failed retry can still recover its own
+   *  usage without crediting an earlier one twice. */
+  readonly creditedGenerationIds: Set<string>;
+  readonly usage: Usage;
+  /** The best reply yet. Absent when every one so far was cut off. */
+  best?: RewriteResponse;
+}
+
+type RewriteEnding =
   | { outcome: 'ok'; response: RewriteResponse }
   | { outcome: 'budget_exhausted' }
   | { outcome: 'server_busy' }
-  | { outcome: 'failed'; upstream: boolean }
-);
+  | { outcome: 'failed'; upstream: boolean };
 
-/** The pieces of `rewriteWithRetry`'s call that stay fixed across both attempts — grouped so the
- *  function itself takes few enough parameters for S107 (max 7), never a behaviour change. */
-interface RewriteRetryContext {
-  model: ModelClient;
-  roster: ModelRoster;
-  usageStore: UsageStore;
-  deviceId: string;
-  requestLog: ServerLogger;
-}
+type RewriteOutcome = AttemptState & RewriteEnding;
 
 /**
  * Runs the rewrite turn, re-asking once when the reply shapes to no plan. The plan step cannot
@@ -142,95 +142,58 @@ interface RewriteRetryContext {
  * Each attempt is individually bounded by `timeoutMs` (spec "Unary model calls have a bounded
  * lifetime"). A `402` from the provider on either attempt ends the retry immediately — a repair
  * spends more of an already-exhausted budget (design D6b) — rather than trying the second attempt.
- * `creditedGenerationIds` records which attempts credited tokens in-stream, so a failed retry
- * can still recover its own usage without crediting an earlier successful attempt twice.
  */
-async function rewriteWithRetry(
-  ctx: RewriteRetryContext,
-  messages: ModelMessage[],
-  signal: AbortSignal | undefined,
-  timeoutMs: number,
-): Promise<RewriteAttemptOutcome> {
-  const { model, roster, usageStore, deviceId, requestLog } = ctx;
-  let best: RewriteResponse | undefined;
-  const generationIds: string[] = [];
-  const creditedGenerationIds = new Set<string>();
-  const usage: Usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+async function rewriteWithRetry(deps: RequestDeps, messages: ModelMessage[], signal: AbortSignal | undefined, timeoutMs: number): Promise<RewriteOutcome> {
+  const state: AttemptState = { generationIds: [], creditedGenerationIds: new Set(), usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 } };
+  const ended = (ending: RewriteEnding): RewriteOutcome => ({ ...state, ...ending });
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    if (signal?.aborted) return { outcome: 'failed', upstream: false, generationIds, creditedGenerationIds, usage };
+    if (signal?.aborted) return ended({ outcome: 'failed', upstream: false });
 
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-    const step = await applyRewriteAttempt(model, roster, messages, combined, usageStore, deviceId, generationIds, best, creditedGenerationIds, usage, requestLog);
-    if (step.outcome) return step.outcome;
-    best = step.best;
-    if (step.stop) break;
+    const step = await applyRewriteAttempt(deps, messages, combined, state);
+    if (step === 'done') break;
+    if (step !== 'again') return ended(step);
   }
   // No `best` means every reply was cut off: any other reply sets it, and any other failure returned.
-  if (!best) return { outcome: 'failed', upstream: false, generationIds, creditedGenerationIds, usage };
-  return { outcome: 'ok', response: best, generationIds, creditedGenerationIds, usage };
+  if (!state.best) return ended({ outcome: 'failed', upstream: false });
+  return ended({ outcome: 'ok', response: state.best });
 }
 
 type RewriteAttempt =
   | { ok: true; shaped: RewriteResponse; usage: Usage; generationId?: string }
   | { ok: false; refusedAs?: 'budget_exhausted' | 'server_busy'; upstream: boolean; cutOff: boolean; generationId?: string };
 
-type RewriteAttemptStep =
-  | { outcome: RewriteAttemptOutcome; stop?: never; best?: never }
-  | { outcome?: never; stop: boolean; best: RewriteResponse | undefined };
-
 /**
- * Runs one attempt and folds it into the retry loop's running state: a failure/budget-exhaustion
- * is a terminal `outcome`; a success reports the new `best` reply and whether the loop should
- * `stop` (a usable plan came back). Accumulates generation ids and usage in place
- * so every completed attempt reaches request settlement, even if a later retry fails. Extracted so `rewriteWithRetry`'s loop
- * body carries none of this branching itself.
+ * Runs one attempt and folds it into `state`. Says what the retry loop does next: stop, because a usable
+ * plan came back (`done`); ask `again`, if it may; or end the rewrite on a failure. Extracted so
+ * `rewriteWithRetry`'s loop body carries none of this branching itself.
  */
-async function applyRewriteAttempt(
-  model: ModelClient,
-  roster: ModelRoster,
-  messages: ModelMessage[],
-  combined: AbortSignal,
-  usageStore: UsageStore,
-  deviceId: string,
-  generationIds: string[],
-  best: RewriteResponse | undefined,
-  creditedGenerationIds: Set<string>,
-  usage: Usage,
-  requestLog: ServerLogger,
-): Promise<RewriteAttemptStep> {
-  const result = await runRewriteAttempt(model, roster, messages, combined, requestLog);
-  if (result.generationId) generationIds.push(result.generationId);
+async function applyRewriteAttempt(deps: RequestDeps, messages: ModelMessage[], signal: AbortSignal, state: AttemptState): Promise<'done' | 'again' | RewriteEnding> {
+  const result = await runRewriteAttempt(deps, messages, signal);
+  if (result.generationId) state.generationIds.push(result.generationId);
 
-  if (!result.ok && result.cutOff) return { stop: false, best };
   if (!result.ok) {
-    const ending = result.refusedAs
-      ? { outcome: result.refusedAs }
-      : { outcome: 'failed' as const, upstream: result.upstream };
-    return { outcome: { ...ending, generationIds, creditedGenerationIds, usage } };
+    if (result.cutOff) return 'again';
+    return result.refusedAs ? { outcome: result.refusedAs } : { outcome: 'failed', upstream: result.upstream };
   }
 
-  await usageStore.credit(deviceId, result.usage);
-  if (result.generationId) creditedGenerationIds.add(result.generationId);
-  usage.promptTokens += result.usage.promptTokens;
-  usage.completionTokens += result.usage.completionTokens;
-  usage.totalTokens += result.usage.totalTokens;
+  await deps.usageStore.credit(deps.deviceId, result.usage);
+  if (result.generationId) state.creditedGenerationIds.add(result.generationId);
+  state.usage.promptTokens += result.usage.promptTokens;
+  state.usage.completionTokens += result.usage.completionTokens;
+  state.usage.totalTokens += result.usage.totalTokens;
   const { shaped } = result;
-  const nextBest = !best || shaped.rewrittenPrompt.length > 0 ? shaped : best;
-  return { stop: shaped.rewrittenPrompt.length > 0 && Boolean(shaped.plan), best: nextBest };
+  const hasPrompt = shaped.rewrittenPrompt.length > 0;
+  if (!state.best || hasPrompt) state.best = shaped;
+  return hasPrompt && shaped.plan ? 'done' : 'again';
 }
 
 /** One rewrite model call: streams the reply, shapes it, and reports its own generation id and
  *  usage — extracted so the retry loop above (`rewriteWithRetry`) only orchestrates attempts,
  *  never the stream-consumption branching itself. */
-async function runRewriteAttempt(
-  model: ModelClient,
-  roster: ModelRoster,
-  messages: ModelMessage[],
-  signal: AbortSignal,
-  requestLog: ServerLogger,
-): Promise<RewriteAttempt> {
+async function runRewriteAttempt({ model, roster, requestLog }: RequestDeps, messages: ModelMessage[], signal: AbortSignal): Promise<RewriteAttempt> {
   const stream = model.stream(
     { model: roster.rewrite.model, messages, reasoning: roster.rewrite.reasoning, role: 'rewrite', logger: requestLog },
     signal,

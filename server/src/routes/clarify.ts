@@ -58,6 +58,7 @@ import { buildClarifyMessages } from '../generation/prompts';
 import { parseJsonBlock } from '../generation/json-block';
 import { log as serverLog, type ServerLogger } from '../logger';
 import type { V1Env } from '../request-edge';
+import type { RequestDeps } from '../request-deps';
 import { consentPractice } from '../consent-practices';
 import { STUB_LIMIT, STUB_LIMIT_MARKER } from '../stub-markers';
 
@@ -511,7 +512,9 @@ export function makeClarifyRoute(
       };
 
       try {
-        const work = await runClarifyWork(model, roster, parsed.data, config, c.req.raw.signal, deviceId, usageStore, finish, options.stub, requestLog);
+        const work = options.stub
+          ? await stubClarifyWork(parsed.data, finish)
+          : await runClarifyWork(model && roster && { model, roster, usageStore, deviceId, requestLog }, parsed.data, finish, { signal: c.req.raw.signal, timeoutMs: config.unaryModelTimeoutMs });
         return c.json(work.body, work.status, work.headers);
       } catch (err) {
         await settleFailedUnaryRequest(usageStore, requestId, clock, err, requestLog, settlementUsage);
@@ -548,43 +551,39 @@ function refusalForFailedCall(err: unknown, signal: AbortSignal): ServiceRefusal
   return modelFailureOf(err, signal).upstream ? providerUnavailableRefusal() : undefined;
 }
 
+/** The stub's work: a canned answer and no model call. */
+async function stubClarifyWork(request: ClarifyRequest, finish: FinishFn): Promise<ClarifyWork> {
+  const stubbed = stubClarifyResponse(request.prompt);
+  await finish('ok', undefined, [], true);
+  return { body: stubbed satisfies ClarifyResponse, status: 200 };
+}
+
 /**
- * The route's actual work, once admission has allowed it through: the stub short-circuit, the
- * unconfigured-server refusal, or a real bounded model call — extracted so `makeClarifyRoute`'s
+ * The route's actual work, once admission has allowed it through: the unconfigured-server refusal
+ * (`deps` absent), or a real bounded model call — extracted so `makeClarifyRoute`'s
  * handler only orchestrates admission, never the model-call branching too. It returns the answer
  * rather than building a `Response`, so no branch can bypass `c.json`.
  */
 async function runClarifyWork(
-  model: ModelClient | undefined,
-  roster: ModelRoster | undefined,
-  parsed: ClarifyRequest,
-  config: ServerConfig,
-  requestSignal: AbortSignal | undefined,
-  deviceId: string,
-  usageStore: UsageStore,
+  deps: RequestDeps | undefined,
+  request: ClarifyRequest,
   finish: FinishFn,
-  stub: boolean | undefined,
-  requestLog: ServerLogger,
+  bounds: { signal: AbortSignal | undefined; timeoutMs: number },
 ): Promise<ClarifyWork> {
-  if (stub) {
-    const stubbed = stubClarifyResponse(parsed.prompt);
-    await finish('ok', undefined, [], true);
-    return { body: stubbed satisfies ClarifyResponse, status: 200 };
-  }
-
-  if (!model || !roster) {
+  if (!deps) {
     await finish('error', undefined, [], true, 'internal_error');
     return { body: NOT_CONFIGURED, status: 502 };
   }
 
-  const timeoutSignal = AbortSignal.timeout(config.unaryModelTimeoutMs);
-  const combined = requestSignal ? AbortSignal.any([requestSignal, timeoutSignal]) : timeoutSignal;
+  const { model, roster, usageStore, deviceId, requestLog } = deps;
+  const timeoutSignal = AbortSignal.timeout(bounds.timeoutMs);
+  const combined = bounds.signal ? AbortSignal.any([bounds.signal, timeoutSignal]) : timeoutSignal;
 
   // The clarify role's model — clarify asks two short questions, it does not write code.
   const stream = model.stream(
     {
       model: roster.clarify.model,
-      messages: buildClarifyMessages({ request: parsed }),
+      messages: buildClarifyMessages({ request }),
       reasoning: roster.clarify.reasoning,
       temperature: roster.clarify.temperature,
       role: 'clarify',
