@@ -146,8 +146,8 @@ export const DEPLOY_VALUE_PAGES = [
   'beta-retry.html',
 ] as const;
 
-/** What the deploy-value pages share (the head tags, the styles, the header and footer, the two ways
- *  in): `<!--INCLUDE:name.html-->`, or `/*INCLUDE:name.css*\/` inside a style element so the page stays valid
+/** What pages share (the deploy-value pages' head tags, styles, header, footer and the two ways in; the
+ *  privacy policies' Korean section): `<!--INCLUDE:name.html-->`, or `/*INCLUDE:name.css*\/` inside a style element so the page stays valid
  *  CSS, is replaced by `deploy/site/partials/<name>` before rendering.
  *  The CSP allows no stylesheet file, so each page carries the styles inline. A partial includes no
  *  other partial, and the directory itself is never published. */
@@ -188,9 +188,9 @@ function siteSource(repoRoot: string, file: string): string {
   return fs.readFileSync(path.join(repoRoot, 'deploy', 'site', file), 'utf8');
 }
 
-/** A deploy-value page's source with its partials in place. Throws `RenderPageError` for a partial
+/** A page's source with its partials in place. Throws `RenderPageError` for a partial
  *  that doesn't exist and for an INCLUDE marker left behind (misspelt, or inside a partial). */
-function deployValuePageSource(repoRoot: string, file: string): string {
+export function pageSource(repoRoot: string, file: string): string {
   const source = siteSource(repoRoot, file).replace(INCLUDE_RE, (marker, html?: string, css?: string) => {
     const partial = path.join(PARTIALS_DIR, html ?? css ?? '');
     if (!fs.existsSync(path.join(repoRoot, 'deploy', 'site', partial))) {
@@ -210,7 +210,13 @@ function renderLegalPages(repoRoot: string): { readonly pages: Readonly<Record<L
   } catch (e) {
     return { reason: `${LEGAL_IDENTITY_PATH} can't be read as JSON: ${(e as Error).message}` };
   }
-  const sources = Object.fromEntries(LEGAL_PAGES.map((page) => [page, siteSource(repoRoot, page)])) as Record<LegalPage, string>;
+  let sources: Record<LegalPage, string>;
+  try {
+    sources = Object.fromEntries(LEGAL_PAGES.map((page) => [page, pageSource(repoRoot, page)])) as Record<LegalPage, string>;
+  } catch (e) {
+    if (e instanceof RenderPageError) return { reason: e.message };
+    throw e;
+  }
   const { pages, findings } = renderLegalSite({ sources, identity });
   if (findings.length > 0) {
     const list = findings.map((finding) => `  - ${finding}`).join('\n');
@@ -230,7 +236,7 @@ function writeDeployValuePages(dir: string, repoRoot: string, values: Placeholde
   for (const file of DEPLOY_VALUE_PAGES) {
     let rendered: string;
     try {
-      rendered = renderPage(deployValuePageSource(repoRoot, file), values);
+      rendered = renderPage(pageSource(repoRoot, file), values);
     } catch (e) {
       if (e instanceof RenderPageError) return e.message;
       throw e;
