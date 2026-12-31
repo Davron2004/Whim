@@ -69,6 +69,8 @@ export interface LauncherSetup {
   /** Called on every commit of the shell, so a test can see each frame React showed, including
    *  one replaced before the test could look. */
   onCommit?: (tree: Tree) => void;
+  /** What a host view's ref holds, as a phone that measures it (default: a tile's place on Home). */
+  nodeMock?: (element: React.ReactElement) => unknown;
 }
 
 export interface Launcher {
@@ -197,7 +199,7 @@ export async function withLauncher(setup: LauncherSetup, body: (launcher: Launch
     const committed = onCommit
       ? <React.Profiler id="launcher" onRender={() => { if (tree) onCommit(tree); }}>{root}</React.Profiler>
       : root;
-    tree = await renderScreen(committed, { createNodeMock: tileNodeMock });
+    tree = await renderScreen(committed, { createNodeMock: setup.nodeMock ?? tileNodeMock });
     await body({ tree, kv, sent, probes, probeUrls, paths: () => sent.map((r) => r.path), clock });
   } finally {
     if (tree) await unmountScreen(tree);

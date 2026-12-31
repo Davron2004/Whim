@@ -19,6 +19,7 @@ import { besideFirstLine, textAt } from '../../ui/tokens-pure';
 import { Harness } from './harness';
 import { Platform, StyleSheet, windowMetrics } from './native-host';
 import { hostType, renderScreen, unmountScreen } from './react-screen';
+import { withLauncher } from './rendered-launcher';
 
 const APP: InstalledApp = { id: 'timer', name: 'Pour Timer', createdAt: 1, lineageId: 'main', record: { appId: 'timer', name: 'Pour Timer', manifest: { capabilities: [] } } };
 
@@ -94,6 +95,22 @@ export async function runDrawnLinesUiTests(h: Harness): Promise<void> {
     h.eq([tree.toJSON(), frames.length], [null, 0], 'nothing to find out at 100%');
     await unmountScreen(tree);
     Platform.OS = was;
+  });
+
+  await h.test('the shell measures the lines itself, on whatever it opens with', async () => {
+    const was = Platform.OS;
+    Platform.OS = 'android';
+    windowMetrics.fontScale = 2;
+    drawnLines.forget();
+    try {
+      await withLauncher({ server: () => { throw new Error('nothing is asked of the server'); }, nodeMock: measuredByAndroid }, async () => {
+        h.eq(drawnLines.at(2)?.body, BODY, 'the body line, as this phone draws it');
+      });
+    } finally {
+      drawnLines.forget();
+      windowMetrics.fontScale = 1;
+      Platform.OS = was;
+    }
   });
 
   await h.test('every layout that makes room for text goes by the drawn line: Home’s rows, a text area’s lines', async () => {
