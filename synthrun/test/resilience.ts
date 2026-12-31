@@ -15,6 +15,7 @@ import path from 'node:path';
 import { chromium, type BrowserContext, type LaunchOptions, type Page } from 'playwright';
 import { createSemaphore } from '../concurrency';
 import type { RunReport, Semaphore } from '../contract';
+import { awaitMount, mergeBudgets, openObservedRun } from '../observe';
 import { createRunCandidate } from '../report';
 import { browserLaunchOptions, SessionError, SynthRunSession, type LaunchFailure } from '../session';
 import nodeAssert from 'node:assert';
@@ -53,6 +54,25 @@ export default defineApp({ name: 'Eval', initial: 'Home', screens: { Home }, cap
 
 /** The same, by an app that first keeps the window's own error report from being raised. */
 const HIDDEN_MODULE_EVAL_THROW = MODULE_EVAL_THROW.replace('const price', "(globalThis as any).addEventListener('error', (e: any) => e.preventDefault());\nconst price");
+
+/** Rejects a promise and throws from a microtask while its module loads, neither of which stops it from
+ *  mounting; its first render then takes most of a second, so both errors arrive well before the paint. */
+const EARLY_ERRORS = `import { defineApp, Screen, Stack, Button } from 'vc-sdk';
+Promise.reject(new Error('early-rejection'));
+queueMicrotask(() => { throw new Error('early-throw'); });
+let rendered = false;
+function Home() {
+  if (!rendered) { rendered = true; for (const until = Date.now() + 800; Date.now() < until; ) { /* a slow first render */ } }
+  return <Screen><Stack><Button label="Only" onPress={() => {}} /></Stack></Screen>;
+}
+export default defineApp({ name: 'Early', initial: 'Home', screens: { Home }, capabilities: [] });
+`;
+
+/** Runs to its last line and leaves the loader nothing to mount. */
+const NO_APP = `import { defineApp } from 'vc-sdk';
+void defineApp;
+export const name = 'nothing';
+`;
 
 /** Paints, then throws from a timer its first-render effect armed. The delay clears the paint frame
  *  (a double rAF, tens of ms), so the exception lands after `paintAtMs` is set. A throw from the
@@ -213,6 +233,7 @@ async function startHangingRun(runCandidate: ReturnType<typeof createRunCandidat
 
 export async function testResilience(): Promise<void> {
   await testVerdictWithoutAMount();
+  await testSweepWaitsForThePaint();
   await testUnobservedPhase();
   await testSemaphore();
   await testAbortWhileQueued();
@@ -509,6 +530,41 @@ async function testVerdictWithoutAMount(): Promise<void> {
         ok(report.contained === true, `${name}: the authenticated verdict arrived (got ${JSON.stringify(report.contained)})`);
         ok(!('unobservedPhase' in report), `${name}: so the report has no unobservedPhase`);
         ok(!report.ok && report.diagnostics.some((d) => d.kind === 'runtime_throw' && d.severity === 'error'), `${name}: the report carries the error (got ${JSON.stringify(report.diagnostics)})`);
+      }
+    } finally {
+      await session.close();
+    }
+  });
+}
+
+async function testSweepWaitsForThePaint(): Promise<void> {
+  await test('mount: errors before the paint do not start the sweep, only the paint does (spec "An early rejection does not start the sweep")', async () => {
+    const session = await SynthRunSession.launch({ concurrency: 1 });
+    try {
+      const { obs, dispose } = await openObservedRun(session, EARLY_ERRORS);
+      try {
+        const diagnostic = await within(awaitMount(obs, mergeBudgets({ mountBudgetMs: 10000 })), 20000, 'the mount gate');
+        ok(['unhandled_rejection', 'runtime_throw'].every((kind) => obs.state.diagnostics.some((d) => d.kind === kind)), `precondition: both errors were seen (got ${JSON.stringify(obs.state.diagnostics)})`);
+        ok(diagnostic === null && obs.state.paintAtMs !== null, `the wait ended on the paint, not on an error before it (paintAtMs ${obs.state.paintAtMs})`);
+      } finally {
+        obs.detach();
+        await dispose();
+      }
+      const report = await within(createRunCandidate(session)(EARLY_ERRORS), 30000, 'the run');
+      ok(report.sweep.actions === 1 && report.contained === true, `the mounted screen was swept (got ${JSON.stringify(report.sweep)})`);
+    } finally {
+      await session.close();
+    }
+  });
+
+  await test('mount: a candidate that never mounts is not swept, and ends without waiting out the mount budget', async () => {
+    const session = await SynthRunSession.launch({ concurrency: 1 });
+    try {
+      for (const [name, source] of [['a module-scope throw', MODULE_EVAL_THROW], ['no app exported', NO_APP]]) {
+        const report = await within(createRunCandidate(session)(source, { budgets: HANGING_BUDGETS }), MOUNT_BUDGET_MS / 2, name);
+        ok(report.contained === true && !report.ok, `${name}: precondition: judged and not ok (got ${JSON.stringify(report.diagnostics)})`);
+        ok(report.timings.sweepMs === 0 && report.screens.visited.length === 0, `${name}: no sweep ran (sweepMs ${report.timings.sweepMs}, visited ${report.screens.visited.join(',')})`);
+        ok(!report.diagnostics.some((d) => d.kind === 'mount_timeout'), `${name}: and it is not reported as a timeout`);
       }
     } finally {
       await session.close();
