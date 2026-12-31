@@ -376,7 +376,7 @@ async function testProbe(): Promise<void> {
     invalidateCreditCache();
     let lookups = 0;
     const transport = { lookupKey: async () => { lookups++; return { status: 200, bodyText: '{"data":{"limit_remaining":null}}' }; }, lookupCredits: healthyCredits };
-    const primed = (): Promise<unknown> => checkCredit({ transport, clock: () => 0, ttlMs: 60_000, floorUsd: 0.5, balanceFloorUsd: 1, balanceAlertUsd: 5 });
+    const primed = (): Promise<unknown> => checkCredit({ transport, clock: () => 0, ttlMs: 60_000, floorUsd: 0.5, balanceFloorUsd: 1, balanceAlertUsd: 5, logger: log });
     for (const [label, err, expected] of [['401', new OpenRouterAuthError('bad key'), 1], ['402', new OpenRouterCreditError('out of credit'), 2]] as const) {
       const r = rig();
       await primed();

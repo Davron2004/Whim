@@ -64,7 +64,7 @@ import {
 } from '../usage/resolve';
 import { buildSseStream } from '../sse';
 import { eventForLevel, type WireEvent, type WireRegistry } from '../wire-level';
-import type { ServerLogger } from '../logger';
+import { log as serverLog, type ServerLogger } from '../logger';
 import { envelopeLogFields, type V1Env } from '../request-edge';
 import { consentPractice } from '../consent-practices';
 
@@ -283,7 +283,7 @@ async function admitGeneration(deps: AdmissionDeps): Promise<Admission> {
     if (!breaker.ok) return { ok: false, refusal: breakerRefusal(breaker.retryAfterSeconds) };
   }
 
-  const credit = creditCheckOptions(creditTransport, config, clock);
+  const credit = creditCheckOptions(creditTransport, config, clock, serverLog);
   if (!(await creditAllows(credit, 'generate', deps.log))) return { ok: false, refusal: budgetExhaustedRefusal() };
 
   const entry = slots.acquireInLine(deviceId);

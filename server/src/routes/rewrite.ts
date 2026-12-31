@@ -40,7 +40,7 @@ import { parseJsonBlock } from '../generation/json-block';
 import { admitUnaryRequest, settleFailedUnaryRequest } from './clarify';
 import type { V1Env } from '../request-edge';
 import { consentPractice } from '../consent-practices';
-import type { ServerLogger } from '../logger';
+import { log as serverLog, type ServerLogger } from '../logger';
 import { carriesStubPipelineMarker } from '../stub-markers';
 
 export const NOT_CONFIGURED: ApiError = {
@@ -325,7 +325,7 @@ export function makeRewriteRoute(
         clock,
         slots,
         providerBreaker,
-        credit: creditCheckOptions(creditTransport, config, clock),
+        credit: creditCheckOptions(creditTransport, config, clock, serverLog),
         policy,
         policyRoute: 'rewrite',
         policyInput: buildRewritePolicyInput(parsed.data),
