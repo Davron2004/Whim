@@ -16,10 +16,11 @@
 // Run: `npm run build && npm run bridge:invariants`. Exit 0 = all held, 1 = regression.
 import { chromium } from 'playwright';
 import { build as esbuild } from 'esbuild';
-import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { buildSrcdoc, buildOuterHtml } from '../../../build/assemble.mjs';
+import { tmpBundlePath } from '../../../scripts/lib/tmp-bundle.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..', '..');
@@ -27,7 +28,7 @@ const PAGES = join(HERE, '.build-pages');
 
 // Bundle the TS host shim to a temp ESM and import it (the storage:test runner idiom — keeps
 // the real gate/dispatcher/engine modules as the host, no re-implementation).
-const shimOut = join(ROOT, `.bridge-host-shim.${process.pid}.tmp.mjs`);
+const shimOut = tmpBundlePath('bridge-host-shim', ROOT);
 await esbuild({
   entryPoints: [join(HERE, 'host-shim.ts')],
   outfile: shimOut, bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'warning',
@@ -485,7 +486,6 @@ const chromiumBrowser = await chromium.launch();
 }
 
 await chromiumBrowser.close();
-await rm(shimOut, { force: true });
 
 console.log(notes.join('\n'));
 if (failures.length) {
