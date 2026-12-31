@@ -61,9 +61,12 @@ function placeOf(node: unknown): Rect | undefined {
   return undefined;
 }
 
+/** The sheet a test opens on, or none. */
+type Start = 'describe' | 'making' | null;
+
 /** Home's composer and one tile being made, and the making sheet over them: Describe begun from the
- *  composer, or the run's Making page. */
-function Rig({ start, activity }: Readonly<{ start: 'describe' | 'making' | null; activity: number }>) {
+ *  composer, or the run's Making page. `hosted` false: what the sheet was in has left the screen. */
+function Rig({ start, activity, hosted = true }: Readonly<{ start: Start; activity: number; hosted?: boolean }>) {
   useTokens();
   const [page, setPage] = useState(start);
   const node =
@@ -78,7 +81,11 @@ function Rig({ start, activity }: Readonly<{ start: 'describe' | 'making' | null
     <SheetAnchors>
       <AppTile layout={gridLayout(390, 1)} name="Tea" state="making" tint="slate" glyph="circle" activity={activity} onPress={() => setPage('making')} onLongPress={() => {}} anchor={tileAnchor(RUN)} />
       <ComposerBar onPress={() => setPage('describe')} />
-      <MakingSheet content={page ? { key: page, node } : null} onClose={() => setPage(null)} anchor={page === 'making' ? tileAnchor(RUN) : COMPOSER_ANCHOR} />
+      {hosted ? (
+        <View>
+          <MakingSheet content={page ? { key: page, node } : null} onClose={() => setPage(null)} anchor={page === 'making' ? tileAnchor(RUN) : COMPOSER_ANCHOR} />
+        </View>
+      ) : null}
     </SheetAnchors>
   );
 }
@@ -89,7 +96,7 @@ async function reduceMotion(on: boolean): Promise<void> {
 }
 
 /** Home under `start` (Reduce Motion `reduced`), every motion so far at rest, then motion held. */
-async function rig(start: 'describe' | 'making' | null, reduced = false, activity = 0.5) {
+async function rig(start: Start, reduced = false, activity = 0.5) {
   measuring.rectOf = placeOf;
   const tree = await renderScreen(<Rig start={start} activity={activity} />, { createNodeMock: nodeMock });
   await reduceMotion(reduced);
@@ -640,6 +647,59 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
       h.ok(Math.abs(body(led) - drawn) < 1e-3, `it sets out in the light it had (${drawn.toFixed(3)} → ${body(led).toFixed(3)})`);
       await run(hold);
     } finally { await leave(tree, release); }
+  });
+
+  await h.test('M6 and M5: a parent that takes the sheet away mid-spring, growing or shrinking, ends it with no exit of its own, and no UI frame of the plate and the face, which run on until the UI thread hears of it, measures a view that left with it', async () => {
+    const opening = (opener: (tree: Tree) => Node) => async (tree: Tree) => {
+      await press(opener(tree));
+      await cardLaidOut(tree);
+    };
+    const closing = async (tree: Tree) => {
+      await run(() => { elapseSprings(5000); elapse(5000); });
+      await cardLaidOut(tree);
+      await press(button(tree, COPY.sheetClose));
+      await run(() => elapse(FADE_OUT_MS));
+    };
+    const cases: [string, Start, (tree: Tree) => Promise<void>][] = [
+      ['growing out of the composer', null, opening(composerButton)],
+      ['growing out of the tile', null, opening(tileButton)],
+      ['shrinking into the composer', 'describe', closing],
+      ['shrinking into the tile', 'making', closing],
+    ];
+    for (const [name, start, begin] of cases) {
+      const { tree, release } = await rig(start);
+      let writes: ReturnType<typeof holdWrites> | null = null;
+      try {
+        await begin(tree);
+        for (let i = 0; i < 4; i++) await run(() => { elapseSprings(16); elapse(16); });
+        const running = [plate(tree), face(tree)].map((node) => node?.props.style);
+        const grown = grownOf(tree, start === 'making' || name.endsWith('the tile') ? TILE : CAPSULE);
+        h.ok(grown > 0 && grown < 1 && running.every((style) => style !== undefined), `${name}: caught mid-spring (${grown.toFixed(2)}) with its plate and face`);
+        measureWarnings.unattached = 0;
+        measureWarnings.outOfTree = 0;
+        let inWindow = 0;
+        measuring.rectOf = (node) => {
+          const at = placeOf(node);
+          if (at === FRAME || at === MAKING_EMBER) inWindow += 1;
+          return at;
+        };
+        for (const style of running) frameStyles(style);
+        h.ok(inWindow > 0, `${name}: on the frame before, those styles measured the window`);
+        inWindow = 0;
+        writes = holdWrites();
+        await TestRenderer.act(async () => tree.update(<Rig start={start} activity={0.5} hosted={false} />));
+        h.eq(modal(tree), undefined, `${name}: the window went with the parent`);
+        const frame = () => run(() => { elapseSprings(16); elapse(16); for (const style of running) frameStyles(style); });
+        for (let i = 0; i < 3; i++) await frame();
+        await run(writes.release);
+        writes = null;
+        for (let i = 0; i < 3; i++) await frame();
+        h.eq([inWindow, measureWarnings], [0, { unattached: 0, outOfTree: 0 }], `${name}: no frame before or after the UI thread hears of it measures a view of the window, and Reanimated warns of nothing`);
+      } finally {
+        if (writes) await run(writes.release);
+        await leave(tree, release);
+      }
+    }
   });
 
   await h.test('M5 under Reduce Motion: a close cross-fades the sheet away, no shrink and no ember travel (the pair: without it, it shrinks on smooth)', async () => {
