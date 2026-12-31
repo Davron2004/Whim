@@ -593,7 +593,7 @@ Tapping the orb SHALL open the Whim sheet over the running app: the app's tile, 
 
 ### Requirement: Changing an app keeps it running and offers Reload
 
-While a change to an open app is being made the app SHALL stay open on its current version and the orb's ember SHALL follow the stream. When the change lands a toast "<name> changed" SHALL offer Reload, which recreates the realm on the new version; nothing SHALL reload by itself. If the toast is missed, the orb's `ember` dot and the Whim sheet's "New version ready · Reload" row SHALL stay until the person reloads or reopens the app. A change asked for on a copy of the open app SHALL leave the app running as it is: the orb SHALL follow it, the Whim sheet SHALL say "Making your copy…" with Stop, and when it lands the orb SHALL get its `ember` dot and the toast SHALL offer Open, never Reload. A failed change SHALL show a `danger` dot and a toast "The change didn't work" with See why.
+While a change to an open app is being made the app SHALL stay open on its current version and the orb's ember SHALL follow the stream. When the change lands a toast "<name> changed" SHALL offer Reload, which recreates the realm on the new version; nothing SHALL reload by itself. If the toast is missed, the orb's `ember` dot and the Whim sheet's "New version ready · Reload" row SHALL stay until the person reloads or reopens the app. A change asked for on a copy of the open app SHALL leave the app running as it is: the orb SHALL follow it, the Whim sheet SHALL say "Making your copy…" with Stop, and when it lands the orb SHALL get its `ember` dot and the toast SHALL offer Open, never Reload. While the orb shows its `ember` dot because another app finished, the Whim sheet SHALL say which app is ready, with Open. A failed change SHALL show a `danger` dot and a toast "The change didn't work" with See why.
 
 #### Scenario: Typing is never lost to a change
 
@@ -603,6 +603,10 @@ While a change to an open app is being made the app SHALL stay open on its curre
 #### Scenario: A copy is ready while its app is open
 - **WHEN** a change asked for on a copy of the open app lands
 - **THEN** the app keeps running, "Your copy of Pour Timer is ready" offers Open, and no "New version ready" row shows
+
+#### Scenario: The toast that a copy is ready was missed
+- **WHEN** that toast has gone and the person opens the Whim sheet
+- **THEN** a "Your copy of Pour Timer is ready · Open" row shows, and tapping it opens the copy
 
 ### Requirement: Opening an app grows out of its tile and waits for the realm's paint
 

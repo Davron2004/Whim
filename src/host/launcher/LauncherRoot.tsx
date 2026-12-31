@@ -363,14 +363,21 @@ interface ChangeOver {
   failed?: PendingBuildRecord;
   /** A change landed on the app while this launch ran. Reload opens it. */
   landed: boolean;
-  /** Another app finished while this launch ran. */
-  finished: boolean;
+  /** The app that finished last while this launch ran, another than the one running. */
+  finished?: FinishedApp;
 }
 
 /** Something that happened while one launch ran: `appId` and `at` (its `tappedAt`) name the launch. */
 interface LaunchMark {
   appId: string;
   at: number;
+}
+
+/** Another app that finished over a running one: which, and the words that say so ("Your copy of Pour
+ *  Timer is ready"), the toast's and the Whim sheet's row alike. */
+interface FinishedApp {
+  readonly app: InstalledApp;
+  readonly title: string;
 }
 
 const marksLaunch = (mark: LaunchMark | null, on: AppScreen): boolean => mark?.appId === on.app.id && mark.at === on.tappedAt;
@@ -380,15 +387,15 @@ function changeOver(
   records: readonly PendingBuildView[],
   discarded: (rec: PendingBuildRecord) => boolean,
   landed: LaunchMark | null,
-  finished: LaunchMark | null,
+  finished: (LaunchMark & FinishedApp) | null,
 ): ChangeOver {
-  if (on === null) return { landed: false, finished: false };
+  if (on === null) return { landed: false };
   const changes = records.map((view) => view.record).filter((rec) => askedOn(rec) === on.app.id);
   return {
     changing: changes.find((rec) => rec.state === 'building' && !discarded(rec)),
     failed: changes.find((rec) => rec.state === 'failed' && rec.updatedAt >= (on.changesSince ?? on.tappedAt) && !discarded(rec)),
     landed: marksLaunch(landed, on),
-    finished: marksLaunch(finished, on),
+    finished: finished !== null && marksLaunch(finished, on) ? finished : undefined,
   };
 }
 
@@ -402,7 +409,7 @@ function orbOver(change: ChangeOver, live: LiveView): MiniAppLaunch['orb'] {
   }
   if (change.failed !== undefined) return { state: 'failed', activity: 0 };
   if (change.landed) return { state: 'ready', activity: 0 };
-  return { state: change.finished ? 'finished' : 'rest', activity: 0 };
+  return { state: change.finished === undefined ? 'rest' : 'finished', activity: 0 };
 }
 
 /** How far above the bottom safe area a toast keeps clear: of the orb over a running app, of the
@@ -989,8 +996,9 @@ function LauncherShell({
   // A change that landed while this launch of its app ran: the orb's dot and the Whim sheet's Reload row
   // stay until the app opens again, by Reload or otherwise.
   const [landed, setLanded] = useState<LaunchMark | null>(null);
-  // Another app that finished while this launch ran: the orb's dot, until the app opens again.
-  const [finished, setFinished] = useState<LaunchMark | null>(null);
+  // Another app that finished while this launch ran: the orb's dot and the Whim sheet's Open row, until
+  // the app opens again.
+  const [finished, setFinished] = useState<(LaunchMark & FinishedApp) | null>(null);
   // The words in the Whim sheet's send area, for the app they were typed over. Held here, above the
   // sheet's content, which a text-size change builds again.
   const [whimWords, setWhimWords] = useState<{ appId: string; text: string } | null>(null);
@@ -3338,12 +3346,12 @@ function LauncherShell({
           changeLanded(open, installed);
           return;
         }
-        if (open !== null) setFinished({ appId: open.app.id, at: open.tappedAt });
-        // Delivered with the sheet closed: Home says so, and opens it from the toast.
         const copyOf = change !== undefined && change.app.id !== installed.id ? change.app : undefined;
+        const title = copyOf ? copyReadyTitle(copyOf.name) : readyTitle(installed.name);
+        if (open !== null) setFinished({ appId: open.app.id, at: open.tappedAt, app: installed, title });
+        // Delivered with the sheet closed: Home says so, and opens it from the toast.
         if (open === null ? screenKindRef.current === 'home' : copyOf?.id === open.app.id) {
-          const message = copyOf ? copyReadyTitle(copyOf.name) : readyTitle(installed.name);
-          toastRef.current?.show({ message, action: { label: COPY.actionOpen, onPress: () => onOpen(installed) } });
+          toastRef.current?.show({ message: title, action: { label: COPY.actionOpen, onPress: () => onOpen(installed) } });
         }
       });
     } catch (error) {
@@ -3805,6 +3813,10 @@ function LauncherShell({
           app={app}
           version={whimVersion?.at === on.tappedAt ? whimVersion.version : null}
           newVersion={runningBehind}
+          finished={runningChange.finished?.title}
+          onOpenFinished={() => {
+            if (runningChange.finished) onOpen(runningChange.finished.app);
+          }}
           changing={runningChange.changing !== undefined}
           copying={runningChange.changing?.copyOf !== undefined}
           onStopChange={() => {
