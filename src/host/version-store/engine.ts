@@ -262,9 +262,14 @@ export class VersionStore {
 
   // === product verbs =======================================================
 
-  /** snapshot(appId, artifacts, prompt) → commit + tracked prompt.md (task 3.1). */
-  async snapshot(appId: string, artifacts: Artifacts, prompt: string): Promise<Snapshot> {
+  /** snapshot(appId, artifacts, prompt) → commit + tracked prompt.md (task 3.1), made on the current
+   *  snapshot, or on `after`, one of the same line (`rollback` says which), when the app has moved off
+   *  it. The app moves last, in one write, so a save that fails leaves it on the snapshot it was on. */
+  async snapshot(appId: string, artifacts: Artifacts, prompt: string, opts?: { after?: string }): Promise<Snapshot> {
     const { dir, gitdir } = await this.ensureRepo(appId);
+    const lineage = (await git.currentBranch({ fs: this.client, gitdir, fullname: false })) || LEGACY_LINEAGE;
+    const tip = await this.tipOf(gitdir, lineage);
+    const parent = opts?.after === undefined ? tip : await this.onLine(gitdir, lineage, opts.after);
     const files: Artifacts = { ...artifacts, 'prompt.md': prompt };
 
     for (const [name, content] of Object.entries(files)) {
@@ -281,16 +286,25 @@ export class VersionStore {
     }
 
     const ts = Math.floor(this.config.now() / 1000);
-    const lineage = (await git.currentBranch({ fs: this.client, gitdir, fullname: false })) || LEGACY_LINEAGE;
     const oid = await git.commit({
       fs: this.client,
       dir,
       gitdir,
       message: `${prompt}${LINEAGE_SENTINEL}${lineage}`,
       author: { ...AUTHOR, timestamp: ts, timezoneOffset: 0 },
+      parent: parent === undefined ? [] : [parent],
+      noUpdateBranch: true,
     });
     const id = await this.nextSnapId(gitdir);
     await git.tag({ fs: this.client, gitdir, ref: SNAP_TAG(id), object: oid });
+    try {
+      await this.moveTo(gitdir, lineage, oid);
+    } catch (err) {
+      // A snapshot the app never reached is not one of its versions. When that cannot be written either,
+      // the app is still where it was, and the snapshot is listed after it.
+      await git.deleteRef({ fs: this.client, gitdir, ref: `refs/tags/${SNAP_TAG(id)}` }).catch(() => undefined);
+      throw err;
+    }
 
     if (this.config.autoCompact && this.backend.countLooseObjects(gitdir) > this.config.compactionThreshold) {
       try {
@@ -397,7 +411,7 @@ export class VersionStore {
    *   - `tip` and everything it was built on;
    *   - the snapshot it was forked from (`LINEAGE_START`) and everything that one was built on: its past,
    *     which its later rollbacks never take away. The original has none, nor has a fork made before
-   *     forks recorded it, until `rollback` writes one down;
+   *     forks recorded it, until it first moves (`moveTo`);
    *   - what was made on this lineage after `tip` (the roll-forward targets), told by the lineage stamped
    *     on each commit, with everything those were built on. A sibling fork's commit, or the original's
    *     made after this lineage forked away, can follow `tip` too without being a part of THIS line.
@@ -434,9 +448,13 @@ export class VersionStore {
   }
 
   /** The snapshot `lineage` was forked from; none for the original, or while none is recorded. */
-  private async lineageStart(gitdir: string, lineage: string): Promise<string | undefined> {
+  private lineageStart(gitdir: string, lineage: string): Promise<string | undefined> {
+    return this.readRef(gitdir, LINEAGE_START(lineage));
+  }
+
+  private async readRef(gitdir: string, ref: string): Promise<string | undefined> {
     try {
-      return await git.resolveRef({ fs: this.client, gitdir, ref: LINEAGE_START(lineage) });
+      return await git.resolveRef({ fs: this.client, gitdir, ref });
     } catch (err) {
       if (err instanceof git.Errors.NotFoundError) return undefined;
       throw err;
@@ -451,24 +469,42 @@ export class VersionStore {
    *  3.4). The ref moves last, so a version that cannot be read leaves the app where it was.
    *  Gated identically to timeline() (design D3, see lineOf): a DAG-reachable
    *  snapshot that was stamped as created on a different lineage is refused even though
-   *  pure ancestry would allow it. A fork made before forks recorded where they start gets the
-   *  snapshot it is on written down as that before it moves: its start or a later one of its own,
-   *  unless an earlier build had already taken it back, which nothing in the store can tell. */
+   *  pure ancestry would allow it. */
   async rollback(appId: string, snapshotId: string): Promise<{ activeId: string }> {
     const { dir, gitdir } = this.paths(appId);
+    const lineage = (await git.currentBranch({ fs: this.client, gitdir, fullname: false })) || LEGACY_LINEAGE;
+    const oid = await this.onLine(gitdir, lineage, snapshotId);
+    await this.materialize(dir, gitdir, oid);
+    await this.moveTo(gitdir, lineage, oid);
+    return { activeId: snapshotId };
+  }
+
+  /** The commit of `snapshotId`, refused when it is not on the line of `lineage`. */
+  private async onLine(gitdir: string, lineage: string, snapshotId: string): Promise<string> {
     const oid = await this.resolveSnap(gitdir, snapshotId);
-    const branch = (await git.currentBranch({ fs: this.client, gitdir, fullname: false })) || LEGACY_LINEAGE;
-    const tip = await git.resolveRef({ fs: this.client, gitdir, ref: `refs/heads/${branch}` });
-    const line = await this.lineOf(gitdir, branch, tip, (await this.oidToId(gitdir)).keys());
-    if (!line.has(oid)) {
+    const tip = await this.tipOf(gitdir, lineage);
+    if (tip === undefined || !(await this.lineOf(gitdir, lineage, tip, (await this.oidToId(gitdir)).keys())).has(oid)) {
       throw new Error(
         `snapshot ${snapshotId} is not in the active lineage — use fork or switchLineage to reach another lineage's history`,
       );
     }
-    await this.materialize(dir, gitdir, oid);
-    if (branch !== LEGACY_LINEAGE && (await this.lineageStart(gitdir, branch)) === undefined) await this.recordLineageStart(gitdir, branch, tip);
-    await git.writeRef({ fs: this.client, gitdir, ref: `refs/heads/${branch}`, value: oid, force: true });
-    return { activeId: snapshotId };
+    return oid;
+  }
+
+  /** The commit `lineage` is on; none before its first snapshot. */
+  private tipOf(gitdir: string, lineage: string): Promise<string | undefined> {
+    return this.readRef(gitdir, `refs/heads/${lineage}`);
+  }
+
+  /** Puts `lineage` on `oid`. A fork made before forks recorded where they start gets the snapshot it is
+   *  on written down as that first: its start or a later one of its own, unless an earlier build had
+   *  already taken it back, which nothing in the store can tell. */
+  private async moveTo(gitdir: string, lineage: string, oid: string): Promise<void> {
+    const tip = await this.tipOf(gitdir, lineage);
+    if (lineage !== LEGACY_LINEAGE && tip !== undefined && (await this.lineageStart(gitdir, lineage)) === undefined) {
+      await this.recordLineageStart(gitdir, lineage, tip);
+    }
+    await git.writeRef({ fs: this.client, gitdir, ref: `refs/heads/${lineage}`, value: oid, force: true });
   }
 
   /** pin(appId, snapshotId, label) → tag, retrievable by label (task 3.5). */

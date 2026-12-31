@@ -552,6 +552,50 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
     }
   });
 
+  await h.test('version record: a change that cannot be saved after the person went back leaves the app on the version they went back to, and landing it again works', async () => {
+    const state = newDeviceState();
+    try {
+      const { access, index } = accessOver(state);
+      const [v1, v2] = await waterCounterChanged(state, access, index, [pourOverDelivery()]);
+      const change = await changeFrom(access, index.get(WATER)!);
+      await access.rollback(index.get(WATER)!, v1);
+      const land = () => deliverResult({ access, appId: 'unused', change, text: 'a goal', wire: waterWithAmountDelivery() });
+      const snapshot = state.store.snapshot;
+      state.store.snapshot = async () => { throw new Error('no room'); };
+      const failed = await land().then(() => 'landed', (e: Error) => e.message);
+      state.store.snapshot = snapshot;
+      const ids = async () => (await access.timeline(index.get(WATER)!)).map((version) => version.id);
+      h.eq([failed, await access.activeId(index.get(WATER)!), await ids(), index.list().length], ['no room', v1, [v2, v1], 1], 'the change failed, and the app is on version 1');
+      await within(state, access, index.get(WATER)!, async (s) => {
+        h.eq([s.source, await saved(s)], [APP_BUNDLES[WATER], { total: { found: true, value: 2 }, glasses: 2 }], 'which runs with its data');
+      });
+      const landed = await land();
+      h.eq([landed.id, (await ids()).slice(1), (await access.history(landed)).length], [WATER, [v2, v1], 3], 'the same change then lands after version 2');
+    } finally {
+      disposeDeviceState(state);
+    }
+  });
+
+  await h.test('version record: a change whose app-list write fails has landed: it is not reported failed, and the next launch writes its record down', async () => {
+    const state = newDeviceState();
+    try {
+      const kv = new FailingKv(state.kv);
+      const { access, index } = accessOver(state, { kv });
+      await waterCounterChanged(state, access, index, []);
+      const change = await changeFrom(access, index.get(WATER)!);
+      kv.failing = true;
+      const landed = await deliverResult({ access, appId: 'unused', change, text: 'laps', wire: pourOverDelivery() });
+      kv.failing = false;
+      h.eq([landed.id, landed.record.manifest.capabilities, index.get(WATER)!.record.manifest.capabilities], [WATER, ['cues'], ['storage']], 'setup: the change landed, and the app list holds the record before it');
+      await within(state, access, index.get(WATER)!, async (s) => {
+        h.eq([s.source, await outcome(s, 'cues.haptic', { kind: 'tap' })], [APP_BUNDLES['pour-over-timer'], {}], 'the app runs the change, with what it declares');
+      });
+      h.eq(index.get(WATER)!.record.manifest.capabilities, ['cues'], 'and the record is written down');
+    } finally {
+      disposeDeviceState(state);
+    }
+  });
+
   await h.test('version record: Ask Whim to fix it on an app used at an older version, whose record write failed, describes that version with its own manifest and schema', async () => {
     const state = newDeviceState();
     try {

@@ -440,16 +440,15 @@ export class StoreAccess {
       await this.ensureLineage(app);
       const [newest] = await this.store.timeline(repo, { limit: 1 });
       if (newest?.id !== versionId) return this.addCopy(app, repo, { versionId, data: this.canCopyData ? 'copy' : 'fresh', change: spec });
-      const [active] = await this.store.history(repo, { limit: 1 });
-      if (active?.id !== versionId) await this.store.rollback(repo, versionId);
-      return this.addVersion(app, repo, spec);
+      return this.addVersion(app, repo, spec, versionId);
     });
   }
 
   /**
-   * The next version on `app`'s own line, which the caller has put at the version it follows: a
-   * snapshot (bundle + optional schema artifact) followed by an index
-   * record refresh. `id`/`lineageId`/`createdAt` are untouched; only `record` changes.
+   * The next version on `app`'s own line, after its version `after`: a snapshot (bundle + optional
+   * schema artifact) followed by an index record refresh. `id`/`lineageId`/`createdAt` are untouched;
+   * only `record` changes. A snapshot that cannot be saved leaves the app on the version it was on;
+   * once it is saved the change has landed, and the index record is a copy (`keepRecord`).
    *
    * The tile is host state, not the wire's: the assigned tint and glyph and any override are read
    * from the index entry as it is at write time (never the caller's possibly stale `entry`, which
@@ -459,8 +458,8 @@ export class StoreAccess {
    * So is every other field (name, line, storage group, provenance): `spec` is all the caller
    * supplies. Runs inside the caller's `serial(repo)`.
    */
-  private async addVersion(app: InstalledApp, repo: string, spec: UpdateSpec): Promise<InstalledApp> {
-    await this.store.snapshot(repo, versionFiles(spec), spec.prompt);
+  private async addVersion(app: InstalledApp, repo: string, spec: UpdateSpec, after: string): Promise<InstalledApp> {
+    await this.store.snapshot(repo, versionFiles(spec), spec.prompt, { after });
     // `name` is deliberately NOT refreshed from `spec.record.name` here (they can differ —
     // `mapWireRecord` sets `record.name = wire.name`): a rebuild leaves the name the app has on
     // the grid as it was. Pinned: store-access.suite.ts §34. Only an app an older build installed
@@ -471,7 +470,7 @@ export class StoreAccess {
     const { tint, icon } = assignedTile(current);
     const name = appNameFrom([current.name, spec.record.name]);
     const updated: InstalledApp = { ...current, name, record: named(spec.record, name), tint, icon };
-    this.index.put(updated);
+    this.keepRecord(updated);
     return updated;
   }
 
@@ -604,13 +603,19 @@ export class StoreAccess {
     });
   }
 
-  /** Write `entry` down running `record`, with the tile it shows (as `update` does), so a record from
-   *  before tints keeps showing the tile it showed. Only ever a copy of what the version declares, so
-   *  a failure is logged, not thrown: the next launch derives the record again and retries. */
+  /** Write `entry` down running `record`, with the tile it shows (as `addVersion` does), so a record from
+   *  before tints keeps showing the tile it showed. */
   private writeRecord(entry: InstalledApp, record: AppRecord): void {
     const { tint, icon } = assignedTile(entry);
+    this.keepRecord({ ...entry, record, tint, icon });
+  }
+
+  /** Write `entry` down once its app has moved to the version its record comes from. Only ever a copy of
+   *  what that version declares, so a failure is logged, not thrown: the next launch derives the record
+   *  again and retries. */
+  private keepRecord(entry: InstalledApp): void {
     try {
-      this.index.put({ ...entry, record, tint, icon });
+      this.index.put(entry);
     } catch (e) {
       log.warn(CHANNELS.app, 'an app record could not be written down', { appId: entry.id, detail: messageOf(e) });
     }

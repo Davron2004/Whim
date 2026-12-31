@@ -11,6 +11,12 @@ The structured prompt SHALL be a **versioned envelope**. Its current version car
 
 Every reader SHALL accept every envelope version it may encounter, and a raw non-envelope string, without a migration: an older envelope resolves to its prompt text with no summary, which is a legitimate state rather than an error. Envelope version numbers SHALL be monotonic, and a new field SHALL never be added without bumping the version. The per-snapshot lineage stamp SHALL remain a commit trailer outside the envelope and SHALL NOT be written into it.
 
+A snapshot SHALL follow the active one, or another snapshot of the active lineage's line that the caller names. The active version SHALL move to the new snapshot last, in one write, so a save that fails or is cut short at any point leaves the active version and its bundle as they were.
+
+#### Scenario: A snapshot that cannot be saved
+- **WHEN** storage refuses any one of the writes a snapshot makes, or the process ends there
+- **THEN** the app is on the version it was on, in this process and after a restart, and the same snapshot can be made again
+
 #### Scenario: Two generations produce two traceable snapshots
 
 - **WHEN** a mini-app is generated, then regenerated with a different prompt

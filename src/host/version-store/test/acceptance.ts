@@ -532,6 +532,80 @@ await test('§lineage-start: a fork made before forks recorded where they start 
   eq(await lineOf(kept.s, 'fork-1'), ['g3', 'g2', 'g1'], 'a snapshot of its own brings back everything it was built on');
 });
 
+/** A KV store that refuses every write from number `from` on: `full` still deletes, `dead` does nothing. */
+class RefusingKv extends MapKVBackend {
+  writes = 0;
+  constructor(map: Map<string, string>, public from: number, private readonly how: 'full' | 'dead') {
+    super(map);
+  }
+  private get refusing(): boolean {
+    this.writes += 1;
+    return this.writes >= this.from;
+  }
+  set(key: string, value: string): void {
+    if (this.refusing) throw new Error('no room');
+    super.set(key, value);
+  }
+  delete(key: string): void {
+    if (this.refusing && this.how === 'dead') throw new Error('dead');
+    super.delete(key);
+  }
+}
+
+await test('§3.1 a snapshot can follow a later one of the same line than the app is on; one the line does not hold is refused', async () => {
+  const s = freshStore();
+  for (const v of [1, 2, 3]) await s.snapshot('app', { 'bundle.js': BUNDLE(v) }, `p${v}`);
+  await s.fork('app', 'g2');
+  await s.rollback('app', 'g1');
+  ok((await refusal(s.snapshot('app', { 'bundle.js': BUNDLE(9) }, 'p9', { after: 'g3' }))).includes('not in the active lineage'), 'a snapshot of the original’s own is refused');
+  eq([(await s.active('app'))!.id, (await s.timeline('app')).map(t => t.id)], ['g1', ['g2', 'g1']], 'and nothing was made or moved');
+  await s.snapshot('app', { 'bundle.js': BUNDLE(4), 'extra.json': '{}' }, 'p4', { after: 'g2' });
+  eq((await s.history('app')).map(t => t.id), ['g4', 'g2', 'g1'], 'it follows g2 though the fork was on g1, and the fork is on it');
+  eq((await s.active('app'))!.artifacts, { 'bundle.js': BUNDLE(4), 'extra.json': '{}', 'prompt.md': 'p4' }, 'with its own files');
+});
+
+await test('§3.1 a snapshot that cannot be saved leaves the app on the one it was on, whichever write fails, in this process and after a restart', async () => {
+  const before = new Map<string, string>();
+  const setup = createPersistentStore(new MapKVBackend(before), { now: clock(), autoCompact: false });
+  for (const v of [1, 2]) await setup.snapshot('app', { 'bundle.js': BUNDLE(v) }, `p${v}`);
+  await setup.rollback('app', 'g1');
+  const state = async (s: VersionStore): Promise<unknown> => [(await s.active('app'))!.id, (await s.history('app')).map(t => t.id), (await s.timeline('app')).map(t => t.id)];
+  const AS_IT_WAS = ['g1', ['g1'], ['g2', 'g1']];
+  const SAVED_NOT_REACHED = ['g1', ['g1'], ['g3', 'g2', 'g1']];
+  const wrong: string[] = [];
+  const save = (s: VersionStore) => s.snapshot('app', { 'bundle.js': BUNDLE(3), 'schema.json': '{}' }, 'p3', { after: 'g2' });
+  let failedAt = 0;
+  for (let at = 1; ; at++) {
+    // The storage has no room from that write on.
+    const map = new Map(before);
+    const kv = new RefusingKv(map, at, 'full');
+    const s = createPersistentStore(kv, { now: clock(), autoCompact: false });
+    const failed = (await save(s).catch(() => null)) === null;
+    if (!failed && (await state(s) as string[])[0] !== 'g3') wrong.push(`write ${at}: reported saved and is not`);
+    const restarted = () => createPersistentStore(new MapKVBackend(map), { now: clock(), autoCompact: false });
+    if (failed) {
+      failedAt = at;
+      for (const [when, store] of [['at once', s], ['after a restart', restarted()]] as const) {
+        if (inspect(await state(store), { depth: 6 }) !== inspect(AS_IT_WAS, { depth: 6 })) wrong.push(`write ${at}, ${when}: ${inspect(await state(store), { depth: 6 })}`);
+        if ((await store.active('app'))!.artifacts['bundle.js'] !== BUNDLE(1)) wrong.push(`write ${at}, ${when}: other code`);
+      }
+      kv.from = Number.POSITIVE_INFINITY; // room again
+      await save(s);
+      if (inspect(await state(s), { depth: 6 }) !== inspect(['g3', ['g3', 'g2', 'g1'], ['g3', 'g2', 'g1']], { depth: 6 })) wrong.push(`write ${at}: not saved the second time`);
+    }
+    // The process dies there: nothing after it is written.
+    const died = new Map(before);
+    const dying = new RefusingKv(died, at, 'dead');
+    await save(createPersistentStore(dying, { now: clock(), autoCompact: false })).catch(() => null);
+    const after = inspect(await state(createPersistentStore(new MapKVBackend(died), { autoCompact: false })), { depth: 6 });
+    const reached = dying.writes < at;
+    if (!reached && ![AS_IT_WAS, SAVED_NOT_REACHED].some(allowed => inspect(allowed, { depth: 6 }) === after)) wrong.push(`death at write ${at}: ${after}`);
+    if (reached) break;
+  }
+  ok(failedAt > 10, `the save makes many writes, and each was made to fail (${failedAt})`);
+  eq(wrong, [], 'the app stays on g1 with its line as it was, and the same save works afterwards');
+});
+
 await test('§lineage-correctness: a pre-existing un-stamped commit is treated as lineage main', async () => {
   const backend = new MemoryFs();
   const s = new VersionStore({ backend, config: { now: clock(), autoCompact: false } });
