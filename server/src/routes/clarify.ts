@@ -130,6 +130,24 @@ function shapeLimit(raw: unknown, log: ServerLogger): ClarifyLimit | undefined {
   return undefined;
 }
 
+/** A field the model fills with a name, or `null` for none. */
+function isNamed(value: unknown): boolean {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+/** Whether the request keeps something once its impossible parts are out: an ask an app can do, and
+ *  that does not work on the result of one it can't ("summarise my messages" without the messages).
+ *  The model lists the asks reliably, but answered `limit` for nearly any impossible extra when the
+ *  verdict was its own (#125), so the verdict is made here. */
+function somethingCanBeDone(asks: unknown): boolean {
+  if (!Array.isArray(asks)) return false;
+  return asks.some((ask: unknown) => {
+    if (typeof ask !== 'object' || ask === null) return false;
+    const { can, feedsOn } = ask as Record<string, unknown>;
+    return can === true && !isNamed(feedsOn);
+  });
+}
+
 /**
  * Model output → a conforming `ClarifyResponse`, or `undefined` when it is unusable. Defensive
  * normalization only, never fabrication: a question past the third is dropped, as is one with no
@@ -137,19 +155,21 @@ function shapeLimit(raw: unknown, log: ServerLogger): ClarifyLimit | undefined {
  * question the model gives no answer mode is single-select with no typed answer (`select: 'one'`,
  * `other: false`), the mode every question had before the model could choose one.
  *
- * A usable `limit` wins: it is returned with no questions, and questions the model sent beside it
- * are dropped and logged, since the contract refuses the pair. `limit: null` is the model saying a
- * mini-app can build the request, so it is no limit, and the body carries no `limit` key: the
+ * The model writes a `limit` for any part an app can't do, so it counts only when nothing else is left
+ * (`somethingCanBeDone`). Then it wins: it is returned with no questions, and questions the model sent
+ * beside it are dropped and logged, since the contract refuses the pair. `limit: null` is the model
+ * saying a mini-app can build the whole request, so it is no limit, and the body carries no `limit` key: the
  * contract's `limit` is optional, never null (a device reads a `null` there as absent too). A
  * malformed `limit` is logged and ignored, so the reply is read as questions exactly as it would be
- * without one.
+ * without one. A question that `needs` something an app can't do (a reminder, sharing) is dropped, so
+ * nobody is asked to choose what they can't have.
  */
 function shapeClarify(text: string, log: ServerLogger): ClarifyResponse | undefined {
   const parsed = parseJsonBlock(text);
   if (typeof parsed !== 'object' || parsed === null) return undefined;
   const reply = parsed as Record<string, unknown>;
   const raw = reply.questions;
-  const limit = shapeLimit(reply.limit, log);
+  const limit = somethingCanBeDone(reply.asks) ? undefined : shapeLimit(reply.limit, log);
   if (limit !== undefined) {
     if (Array.isArray(raw) && raw.length > 0) log.info({ droppedQuestions: raw.length }, 'clarify limit kept, questions dropped');
     return { questions: [], limit };
@@ -158,6 +178,7 @@ function shapeClarify(text: string, log: ServerLogger): ClarifyResponse | undefi
 
   const questions = raw
     .filter((q): q is Record<string, unknown> => typeof q === 'object' && q !== null)
+    .filter((q) => !isNamed(q.needs))
     .map((q, index) => ({
       id: typeof q.id === 'string' && q.id.trim().length > 0 ? q.id.trim() : `q${index + 1}`,
       question: typeof q.question === 'string' ? q.question.trim() : '',

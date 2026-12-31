@@ -87,6 +87,15 @@ function stubRewriteResponse(request: RewriteRequest): RewriteResponse {
   return { rewrittenPrompt: lines.join('\n'), ...(request.app ? {} : { name: STUB_NAME }), plan: [...STUB_PLAN] };
 }
 
+/** A plan row as the model wrote it, or `undefined` unless both fields are non-empty strings. */
+function planRow(raw: unknown): PlanRow | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const { label, text } = raw as Record<string, unknown>;
+  if (typeof label !== 'string' || typeof text !== 'string') return undefined;
+  const row = { label: label.trim(), text: text.trim() };
+  return row.label.length > 0 && row.text.length > 0 ? row : undefined;
+}
+
 /**
  * The model is asked for `{ rewrittenPrompt, name, plan: [{label, text}] }` (design D10), without the
  * `name` for a change. A model that
@@ -95,6 +104,9 @@ function stubRewriteResponse(request: RewriteRequest): RewriteResponse {
  * non-empty strings; an empty row list is dropped entirely, since "no rows" and "zero rows" mean
  * the same thing to the device and the contract prefers the absent form. The same goes for a name that
  * can't be used (`proposedNameFrom`): no reply is asked for again over its name.
+ *
+ * What the app won't do comes back as its own field, `leftOut`, and is always the last row: left to the
+ * model's `plan`, that row was sometimes forgotten (#125). Alone it is no plan.
  */
 function shapeRewrite(text: string): RewriteResponse {
   const parsed = parseJsonBlock(text);
@@ -103,15 +115,9 @@ function shapeRewrite(text: string): RewriteResponse {
   const rewrittenPrompt = typeof v.rewrittenPrompt === 'string' ? v.rewrittenPrompt.trim() : '';
   if (rewrittenPrompt.length === 0) return { rewrittenPrompt: text.trim() };
 
-  const rows: PlanRow[] = Array.isArray(v.plan)
-    ? v.plan
-        .filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null)
-        .map((row) => ({
-          label: (typeof row.label === 'string' ? row.label : '').trim(),
-          text: (typeof row.text === 'string' ? row.text : '').trim(),
-        }))
-        .filter((row) => row.label.length > 0 && row.text.length > 0)
-    : [];
+  const rows = Array.isArray(v.plan) ? v.plan.map(planRow).filter((row) => row !== undefined) : [];
+  const leftOut = planRow(v.leftOut);
+  if (rows.length > 0 && leftOut !== undefined) rows.push(leftOut);
 
   const name = proposedNameFrom(v.name);
   return { rewrittenPrompt, ...(name === undefined ? {} : { name }), ...(rows.length > 0 ? { plan: rows } : {}) };

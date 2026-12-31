@@ -320,6 +320,29 @@ async function testClarifyLimit(): Promise<void> {
     eq(`"limit": null beside ${questions.length} question(s) is no limit, so nothing is logged as dropped`, read.droppedLimits, []);
   }
 
+  // The model names a limit for any part an app can't do; the route decides from the asks (#125).
+  const asked = { ...question, select: 'one', other: false };
+  const wheel = { ask: 'spin a wheel', can: true, feedsOn: null };
+  const ping = { ask: 'ping the roommates', can: false, feedsOn: 'spin a wheel' };
+  const readMine = { ask: 'read my messages', can: false, feedsOn: null };
+  const verdicts: ReadonlyArray<{ name: string; asks: unknown; wire: unknown }> = [
+    { name: 'one ask can be done, one cannot', asks: [wheel, ping], wire: { questions: [asked] } },
+    { name: 'the impossible ask is listed first', asks: [ping, wheel], wire: { questions: [asked] } },
+    { name: 'several impossible asks beside one that can be done', asks: [ping, readMine, wheel], wire: { questions: [asked] } },
+    { name: 'no ask can be done', asks: [ping, readMine], wire: { questions: [], limit } },
+    { name: 'what is left works on what cannot be got', asks: [readMine, { ask: 'summarise them', can: true, feedsOn: 'read my messages' }], wire: { questions: [], limit } },
+    { name: 'no asks', asks: [], wire: { questions: [], limit } },
+    { name: 'asks that are not a list', asks: 'spin a wheel', wire: { questions: [], limit } },
+    { name: 'an ask whose "can" is a word', asks: [{ ...wheel, can: 'yes' }, null], wire: { questions: [], limit } },
+  ];
+  for (const { name, asks, wire } of verdicts) {
+    eq(`${name}: the wire body`, (await clarifyWith({ asks, limit, questions: [question] })).wire, wire);
+  }
+
+  const reminder = { id: 'nudge', question: 'Do you want reminders?', options: ['Yes', 'No'], needs: 'reminders' };
+  const filtered = await clarifyWith({ asks: [wheel], limit: null, questions: [reminder, reminder, reminder, { ...question, needs: null }] });
+  eq('a question that needs what an app cannot do is dropped before the cap of three, one that needs nothing is kept', filtered.wire, { questions: [asked] });
+
   // A limit the model wrote but that is unusable is dropped, and logged by its field lengths after
   // trimming (null when not a string) with the request id, never its text.
   const malformed = [
@@ -384,6 +407,22 @@ async function testRewriteClarificationsAndPlan(): Promise<void> {
     eq('plan rows come back', body.plan?.length, 2);
     eq('plan row label', body.plan?.[0]?.label, 'What it is');
     check('a malformed plan row is dropped', !(body.plan ?? []).some((row) => row.label === ''));
+  }
+
+  // What the app won't do is a field of its own, so the plan always ends with it (#125).
+  const rows = [{ label: 'Spinning', text: 'Spin to pick a name.' }];
+  const leftOut = { label: 'Not included', text: "It can't ping your roommates." };
+  const endings: ReadonlyArray<{ name: string; reply: object; plan: unknown; calls: number }> = [
+    { name: 'a left-out row', reply: { leftOut, plan: rows }, plan: [...rows, leftOut], calls: 1 },
+    { name: 'nothing left out', reply: { leftOut: null, plan: rows }, plan: rows, calls: 1 },
+    { name: 'a left-out row with no text', reply: { leftOut: { label: 'Not included', text: ' ' }, plan: rows }, plan: rows, calls: 1 },
+    { name: 'a left-out row and no other', reply: { leftOut, plan: [] }, plan: undefined, calls: 2 },
+  ];
+  for (const { name, reply, plan, calls } of endings) {
+    const turn = { role: 'rewrite' as const, deltas: [JSON.stringify({ rewrittenPrompt: 'A dish wheel', ...reply })], usage: TURN_USAGE };
+    const { app, model } = appWithModel([turn, turn]);
+    const body = RewriteResponse.parse(await (await post(app, '/v1/rewrite', { prompt: 'a dish wheel that pings us' }, DEVICE_HEADER)).json());
+    eq(`${name}: the plan and the model calls`, [body.plan, model.requests.length], [plan, calls]);
   }
 
   // A model that answers in plain prose still conforms: no rows, the prose is the rewrite. A
