@@ -101,8 +101,8 @@ export interface UpdateSpec {
 
 /**
  * The app an operation was asked to act on is no longer in the index: it was deleted after the
- * caller read its entry (a build that lands after its app's delete completed). `update`, `fork`
- * and `continueSharingData` reject with it before any write (linked-apps "A launcher record is
+ * caller read its entry (a build that lands after its app's delete completed). `update`, `rollback`,
+ * `pin`, `fork` and `continueSharingData` reject with it before any write (linked-apps "A launcher record is
  * never written for an entry the index no longer holds").
  */
 export class AppGoneError extends Error {
@@ -498,18 +498,17 @@ export class StoreAccess {
    *  entry's record with it: the app runs that version with the manifest and schema it was saved
    *  with (`versionRecord`). What it declares is read before anything moves, and the store reads its
    *  code before it moves the app, so a version that cannot be read is refused with the app where it
-   *  was. The record is read from the index as it is now, so
-   *  nothing set on the entry since the caller read it is undone, and an entry removed meanwhile is
-   *  not written back. The index write is a copy: when it fails the switch still stands and is
+   *  was; so is an app the index no longer holds (`AppGoneError`), whose repo a copy may keep alive.
+   *  The record is read from the index as it is now, so nothing set on the entry since the caller
+   *  read it is undone. The index write is a copy: when it fails the switch still stands and is
    *  reported, and the next launch, which derives the record from the version (`activeLaunch`),
    *  writes it down. */
   async rollback(entry: InstalledApp, snapshotId: string): Promise<{ activeId: string }> {
-    const repo = storeIdOf(entry);
-    return this.serial(repo, async () => {
-      await this.ensureLineage(entry);
+    return this.onIndexed(entry, async (app, repo) => {
+      await this.ensureLineage(app);
       const declared = await this.declarationOf(repo, snapshotId);
       const moved = await this.store.rollback(repo, snapshotId);
-      const current = this.index.get(entry.id);
+      const current = this.index.get(app.id);
       if (current != null) this.writeRecord(current, versionRecord(current.record, declared));
       return moved;
     });
@@ -612,11 +611,12 @@ export class StoreAccess {
   }
 
   /** Label a snapshot (D6/D8): re-pinning an existing label MOVES it (last write wins) —
-   *  verified against the engine's tag-based pin storage (`force: true`, never throws). */
+   *  verified against the engine's tag-based pin storage (`force: true`, never throws). An app the
+   *  index no longer holds is refused with `AppGoneError`. */
   async pin(entry: InstalledApp, snapshotId: string, label: string): Promise<Pin> {
-    return this.serial(storeIdOf(entry), async () => {
-      await this.ensureLineage(entry);
-      return this.store.pin(storeIdOf(entry), snapshotId, label);
+    return this.onIndexed(entry, async (app, repo) => {
+      await this.ensureLineage(app);
+      return this.store.pin(repo, snapshotId, label);
     });
   }
 
