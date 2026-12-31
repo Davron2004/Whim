@@ -970,12 +970,12 @@ function answeringClient(answer: (provider: Provider, n: number, signal: AbortSi
   return { client: new OpenRouterClient(fetchFn, routing, async (ms) => { waits.push(ms); }), sent, waits };
 }
 
-async function outcomeOf(client: OpenRouterClient, options: Partial<Parameters<OpenRouterClient['stream']>[0]>): Promise<{ text: string; err: unknown; id: string | undefined }> {
-  const { deltas, usage, id } = client.stream({ model: MODEL_ID, messages: [{ role: 'user', content: 'hi' }], ...options });
+async function outcomeOf(client: OpenRouterClient, options: Partial<Parameters<OpenRouterClient['stream']>[0]>): Promise<{ text: string; err: unknown; id: string | undefined; abandoned: readonly string[] }> {
+  const { deltas, usage, id, abandonedIds } = client.stream({ model: MODEL_ID, messages: [{ role: 'user', content: 'hi' }], ...options });
   usage.catch(() => undefined);
   let text = '';
   const err = await caught(async () => { for await (const delta of deltas) text += delta.text; });
-  return { text, err, id: await id };
+  return { text, err, id: await id, abandoned: await abandonedIds };
 }
 
 const sseResponse = (...frames: string[]): Response => new Response(frames.join(''), { status: 200 });
@@ -987,19 +987,24 @@ const ERROR_FRAME = 'data: {"id":"gen-abc123","object":"chat.completion.chunk","
 async function testCapIsNeverWhyACallFails(): Promise<void> {
   section('OpenRouter wrapper — a price cap is never why a call fails (cost-guardrails D4)');
 
-  const underCap: [string, () => Response][] = [
+  const underCap: [string, () => Response, string[]?][] = [
     ['every provider under the cap answers 429', () => refusedResponse(REFUSED.providersBusy)],
     ['one answers 500', () => new Response(null, { status: 500 })],
     ['one answers 502', () => new Response(null, { status: 502 })],
     ['one times out (408)', () => new Response(null, { status: 408 })],
     ['one refuses the request (400)', () => new Response(null, { status: 400 })],
-    ['they fail after the 200, before any text', () => sseResponse(': OPENROUTER PROCESSING\n\n', ERROR_FRAME)],
+    ['they fail after the 200, before any text', () => sseResponse(': OPENROUTER PROCESSING\n\n', ERROR_FRAME), ['gen-abc123']],
   ];
-  for (const [label, refuse] of underCap) {
+  for (const [label, refuse, started = []] of underCap) {
     const { client, sent } = answeringClient((provider) => (provider.max_price ? refuse() : answerResponse('Hello', 'gen-second')));
-    const { text, err, id } = await outcomeOf(client, { priceClass: 'short' });
+    const { text, err, id, abandoned } = await outcomeOf(client, { priceClass: 'short' });
     eq(`${label}: the call succeeds without the cap, cheapest first, under the answering stream's id`, [text, err, id, sent.map((p) => [p.sort, p.max_price !== undefined])], ['Hello', undefined, 'gen-second', [['throughput', true], ['price', false]]]);
+    eq(`${label}: an attempt that had a generation id is reported, so its cost is looked up`, abandoned, started);
   }
+
+  const failsTwice = answeringClient((provider) => sseResponse(provider.max_price ? ERROR_FRAME : ERROR_FRAME.replace('gen-abc123', 'gen-last')));
+  const failed = await outcomeOf(failsTwice.client, { priceClass: 'short' });
+  eq('a call that fails without the cap too: its own id is the last attempt\'s, the first is reported as given up on', [failed.err !== undefined, failed.id, failed.abandoned], [true, 'gen-last', ['gen-abc123']]);
 
   const sameEitherWay: [string, () => Response][] = [
     ['a bad key', () => new Response(null, { status: 401 })],
@@ -1073,8 +1078,9 @@ async function testSilentProvider(): Promise<void> {
       await time.pass(999);
       eq(`${priceClass}: a silent provider under the cap has its full ${limit / 1000} s`, sent.length, 1);
       await time.pass(1);
-      const { text, err, id } = await ended();
+      const { text, err, id, abandoned } = await ended();
       eq(`${priceClass}: ... then, keep-alives or not, the call is answered without the cap`, [text, err, id], ['Hello', undefined, 'gen-second']);
+      eq(`${priceClass}: ... and the silent answer's id is reported beside it, for its cost`, abandoned, ['gen-silent']);
       eq(`${priceClass}: ... sent the way a call that replaces a failed one is`, sent.map((p) => [p.sort, p.max_price !== undefined]), [['throughput', true], [sort, false]]);
       eq(`${priceClass}: ... saying the silence is why the cap was dropped`, withMessage(capture, 'price cap dropped').map((r) => [r.priceClass, r.errorKind]), [[priceClass, 'timeout']]);
       eq(`${priceClass}: ... with one completed model call line`, withMessage(capture, 'model call').map((r) => r.outcome), ['completed']);

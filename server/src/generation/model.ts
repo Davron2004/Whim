@@ -119,6 +119,10 @@ export interface ModelStream {
   deltas: AsyncIterable<ModelDelta>;
   usage: Promise<Usage>;
   id: Promise<string | undefined>;
+  /** The provider's ids of earlier answers to this call that were given up on before the one `id`
+   *  names. They may still be billed, and `usage` never covers them. Never rejects, and settles no
+   *  later than `id`; absent for a client that never sends a call again by itself. */
+  abandonedIds?: Promise<readonly string[]>;
 }
 
 export interface ModelClient {

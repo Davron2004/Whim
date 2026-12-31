@@ -49,6 +49,7 @@ import { modelFailureOf } from '../model-failure';
 import { buildClarifyPolicyInput } from '../policy/input';
 import {
   resolveRequestUsage,
+  type CreditOwned,
   type ResolveBounds,
   type ResolveDeps,
   type UsageAndCostTransport,
@@ -214,7 +215,7 @@ export type UnaryAdmissionOutcome =
  * `creditOwned: true` call, so the classifier's tokens (already credited the moment `policy.check`
  * returned) are never folded into a token-crediting call; only a classifier call whose usage never
  * arrived is reconciled there. Tokens are reconciled, in a SEPARATE call with no classifier id, only
- * for the route's own ids whose usage was never credited in-stream (`!creditOwned`). With no
+ * for the route's own ids whose usage was never credited in-stream (`creditOwned` is not `true`). With no
  * classifier id at all, the caller's own ids/creditOwned pass straight through unsplit.
  */
 export function resolveUnaryUsage(
@@ -222,7 +223,7 @@ export function resolveUnaryUsage(
   deviceId: string,
   policy: PolicyMetering,
   generationIds: readonly string[],
-  creditOwned: boolean,
+  creditOwned: CreditOwned,
   resolveTracker: ResolveTracker,
   deps: ResolveDeps,
 ): void {
@@ -232,9 +233,9 @@ export function resolveUnaryUsage(
   }
   const notReconciledHere = new Set([...policy.creditedGenerationIds, ...generationIds]);
   resolveTracker.track(resolveRequestUsage(requestId, deviceId, [...policy.generationIds, ...generationIds], notReconciledHere, deps));
-  if (!creditOwned && generationIds.length > 0) {
+  if (creditOwned !== true && generationIds.length > 0) {
     // requestId '' is the resolver's no-ledger sentinel: tokens only, the cost is recorded above.
-    resolveTracker.track(resolveRequestUsage('', deviceId, generationIds, false, deps));
+    resolveTracker.track(resolveRequestUsage('', deviceId, generationIds, creditOwned, deps));
   }
 }
 
@@ -499,7 +500,7 @@ export function makeClarifyRoute(
         outcome: RequestOutcome,
         usage: Usage | undefined,
         generationIds: string[],
-        creditOwned: boolean,
+        creditOwned: CreditOwned,
         failureReason?: FailureReason,
       ): Promise<void> => {
         settlementUsage = usage;
@@ -532,7 +533,7 @@ type FinishFn = (
   outcome: RequestOutcome,
   usage: Usage | undefined,
   generationIds: string[],
-  creditOwned: boolean,
+  creditOwned: CreditOwned,
   failureReason?: FailureReason,
 ) => Promise<void>;
 
@@ -605,7 +606,7 @@ async function runClarifyWork(
     completedGenerationId = await stream.id;
   } catch (err) {
     const generationId = await stream.id.catch(() => undefined);
-    const ids = generationId ? [generationId] : [];
+    const ids = [...((await stream.abandonedIds) ?? []), ...(generationId ? [generationId] : [])];
     if (isCreditExhaustedError(err)) invalidateCreditCache();
     const refusal = refusalForFailedCall(err, combined);
     await finish('error', undefined, ids, false, refusal?.body.error ?? 'model_failure');
@@ -614,12 +615,15 @@ async function runClarifyWork(
 
   // Store failures must reach the app's 500 handler, not be retried as model failures.
   await usageStore.credit(deviceId, usage);
-  const ids = completedGenerationId ? [completedGenerationId] : [];
+  const credited = completedGenerationId ? [completedGenerationId] : [];
+  const abandoned = (await stream.abandonedIds) ?? [];
+  const ids = [...abandoned, ...credited];
+  const creditOwned = abandoned.length === 0 || new Set(credited);
   const shaped = shapeClarify(raw, requestLog);
   if (!shaped) {
-    await finish('error', usage, ids, true, 'model_failure');
+    await finish('error', usage, ids, creditOwned, 'model_failure');
     return { body: MODEL_FAILURE, status: 502 };
   }
-  await finish('ok', usage, ids, true);
+  await finish('ok', usage, ids, creditOwned);
   return { body: shaped satisfies ClarifyResponse, status: 200 };
 }

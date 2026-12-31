@@ -39,6 +39,8 @@ export interface ScriptedTurn {
   deltas: Array<string | { reasoning: string }>;
   usage?: Usage;
   id?: string;
+  /** `ModelStream.abandonedIds`: earlier answers the client gave up on inside this one call. */
+  abandonedIds?: readonly string[];
   /** Thrown from the deltas iterator after replaying `deltas`, and used to reject `usage` — mirrors
    *  `OpenRouterClient.stream`'s own contract (a throw path always rejects the usage promise). */
   error?: unknown;
@@ -79,6 +81,7 @@ function scriptedStream(turn: ScriptedTurn): ModelStream {
     resolveUsage = res;
     rejectUsage = rej;
   });
+  const abandonedIds = Promise.resolve(turn.abandonedIds ?? []);
   const id = Promise.resolve(turn.id);
 
   async function* makeDeltas(): AsyncIterable<ModelDelta> {
@@ -92,7 +95,7 @@ function scriptedStream(turn: ScriptedTurn): ModelStream {
     resolveUsage(turn.usage ?? ZERO_USAGE);
   }
 
-  return { deltas: makeDeltas(), usage, id };
+  return { deltas: makeDeltas(), usage, id, abandonedIds };
 }
 
 /**
