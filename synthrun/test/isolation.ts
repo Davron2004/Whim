@@ -55,10 +55,18 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Polls until `predicate` holds or `budgetMs` passes; the caller asserts. */
-async function waitUntil(predicate: () => boolean, budgetMs: number): Promise<void> {
-  const deadline = Date.now() + budgetMs;
-  while (Date.now() < deadline && !predicate()) await wait(20);
+/** The budget for something a control expects to happen. A wait returns as soon as it has, so a
+ *  busy machine costs time rather than a red. "Nothing arrived" tests keep their own fixed
+ *  windows: absence has nothing to return on. */
+const EXPECTED_WAIT_MS = 20_000;
+
+/** Polls until `predicate` holds, and throws naming `what` when it never does. */
+async function waitFor(what: string, predicate: () => boolean): Promise<void> {
+  const deadline = Date.now() + EXPECTED_WAIT_MS;
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error(`timed out after ${EXPECTED_WAIT_MS} ms waiting for ${what}`);
+    await wait(20);
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -145,7 +153,7 @@ function layerLaunchOptions(): Record<'bare' | 'proxyOnly' | 'resolverOnly' | 'u
 async function navigates(context: BrowserContext, url: string): Promise<boolean> {
   const page = await context.newPage();
   try {
-    return await page.goto(url, { timeout: 5000 }).then(
+    return await page.goto(url, { timeout: EXPECTED_WAIT_MS }).then(
       () => true,
       () => false,
     );
@@ -181,8 +189,9 @@ function webSocketAttempt(page: Page, host: string): Promise<string> {
   );
 }
 
-/** From the page's main world: a WebRTC peer connection with `host` as its STUN server, held
- *  until ICE gathering completes or 3 s pass. */
+/** From the page's main world: a WebRTC peer connection with `host` as its STUN server, waited on
+ *  until ICE gathering completes or 3 s pass. It is left open, so a STUN request a busy browser has
+ *  not sent by then still goes out until the caller closes the context. */
 function stunAttempt(page: Page, host: string): Promise<void> {
   return page.evaluate(async (target: string) => {
     type Pc = {
@@ -203,7 +212,6 @@ function stunAttempt(page: Page, host: string): Promise<void> {
       };
       setTimeout(resolve, 3000);
     });
-    pc.close();
   }, host);
 }
 
@@ -555,7 +563,7 @@ async function testLayers(canaries: Canaries): Promise<void> {
       canaries.reset();
       ok(await navigates(plain, canaryUrl), 'without interception the navigation commits');
       await webSocketAttempt(await plainSecurePage(plain), canaries.wsHost);
-      await waitUntil(() => canaries.counts().http > 0 && canaries.counts().ws > 0, 2000);
+      await waitFor('the HTTP and WebSocket canaries without interception', () => canaries.counts().http > 0 && canaries.counts().ws > 0);
       ok(canaries.counts().http > 0 && canaries.counts().ws > 0, `without interception the HTTP and WebSocket canaries both record a connection (got ${JSON.stringify(canaries.counts())})`);
       await plain.close();
     } finally {
@@ -586,7 +594,10 @@ async function testLayers(canaries: Canaries): Promise<void> {
       const page = await plainSecurePage(context);
       await webSocketAttempt(page, canaries.wsHost);
       await stunAttempt(page, canaries.udpHost);
-      await waitUntil(() => canaries.counts().udp > 0, 2000);
+      await waitFor('the HTTP, WebSocket and UDP canaries of the bare browser', () => {
+        const seen = canaries.counts();
+        return seen.http > 0 && seen.ws > 0 && seen.udp > 0;
+      });
       const counts = canaries.counts();
       ok(counts.http > 0 && counts.ws > 0 && counts.udp > 0, `every canary records the bare browser (got ${JSON.stringify(counts)})`);
       await context.close();
@@ -714,7 +725,7 @@ async function testHostileCandidate(canaries: Canaries): Promise<void> {
       canaries.reset();
       const page = await context.newPage();
       await page.goto(url);
-      await waitUntil(() => canaries.total() > 0, 3000);
+      await waitFor('any canary from the unguarded hostile candidate', () => canaries.total() > 0);
       ok(canaries.total() > 0, `without the guards the hostile candidate reaches at least one canary (got ${JSON.stringify(canaries.counts())})`);
       await context.close();
     } finally {
@@ -761,15 +772,15 @@ async function testHostileCandidate(canaries: Canaries): Promise<void> {
 }
 
 /** In-page (serialized by `page.evaluate`): registers `/sw.js` and reports `active`, `registered`
- *  (no activation within 3 s) or `refused:<error name>`. */
-async function registerServiceWorkerInPage(): Promise<string> {
+ *  (no activation within `budgetMs`) or `refused:<error name>`. */
+async function registerServiceWorkerInPage(budgetMs: number): Promise<string> {
   const g = globalThis as unknown as {
     navigator: { serviceWorker: { register(url: string): Promise<unknown>; ready: Promise<{ active: unknown }> } };
     setTimeout(callback: () => void, ms: number): unknown;
   };
   try {
     await g.navigator.serviceWorker.register('/sw.js');
-    const timeout = new Promise<null>((resolve) => g.setTimeout(() => resolve(null), 3000));
+    const timeout = new Promise<null>((resolve) => g.setTimeout(() => resolve(null), budgetMs));
     const ready = await Promise.race([g.navigator.serviceWorker.ready, timeout]);
     return ready?.active ? 'active' : 'registered';
   } catch (err) {
@@ -788,7 +799,7 @@ function readServiceWorkerApiInPage(): string {
 }
 
 async function testServiceWorkers(): Promise<void> {
-  const register = (page: Page): Promise<string> => page.evaluate(registerServiceWorkerInPage);
+  const register = (page: Page): Promise<string> => page.evaluate(registerServiceWorkerInPage, EXPECTED_WAIT_MS);
 
   await test('service workers: neither the outer page nor the candidate realm can reach the API, both refused as opaque origins', async () => {
     const session = await SynthRunSession.launch({ concurrency: 1 });
