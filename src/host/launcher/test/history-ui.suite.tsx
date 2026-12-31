@@ -828,6 +828,42 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
     }, { canCopyData: true, onFork });
   });
 
+  await h.test('history screen: a copy that fails is said once the question has gone, and one whose History was left while the question was still going is said all the same (#256)', async () => {
+    const { access, app } = await threeVersions();
+    let ended = 0;
+    const ending = (work: HistoryScreenProps['onFork']): HistoryScreenProps['onFork'] => async (...args) => {
+      try { return await work(...args); } finally { ended += 1; }
+    };
+    const cases: { how: string; fork: HistoryScreenProps['onFork']; leave: boolean; says: string }[] = [
+      { how: 'failed', fork: async () => { throw new Error('no room left'); }, leave: false, says: COPY.copyFailedToast },
+      { how: 'failed, History left', fork: async () => { throw new Error('no room left'); }, leave: true, says: COPY.copyFailedToast },
+      { how: 'made, History left', fork: (entry, id, opts) => access.fork(entry, id, opts), leave: true, says: COPY.copyMadeToast },
+    ];
+    for (const { how, fork, leave, says } of cases) {
+      ended = 0;
+      await withHistory(access, app, async (tree) => {
+        await waitFor(() => hasRow(tree, 'add a chime'), 'the versions to load');
+        await openAndPress(tree, 'add a chime', COPY.historyMakeCopyHere);
+        await waitFor(() => sheetsOpen(tree) === 1, 'the copy question to come up');
+        const release = holdAnimations();
+        try {
+          await TestRenderer.act(async () => { questionRow(tree, COPY.copyQuestionFresh)!.props.onPress(); });
+          await waitFor(() => ended === 1, 'the copy to end');
+          await settle();
+          h.eq(toastOf(tree), null, `${how}: nothing is said under the question as it slides away`);
+          if (leave) {
+            await TestRenderer.act(async () => { tree.update(<ToastHost>{null}</ToastHost>); });
+            await settle();
+            h.eq(toastOf(tree)?.message, says, `${how}: the question went with its screen, and what came of the copy is said`);
+          }
+        } finally {
+          await TestRenderer.act(async () => release());
+        }
+        await waitFor(() => toastOf(tree)?.message === says, `${how}: the toast once it has gone`);
+      }, { canCopyData: true, onFork: ending(fork) });
+    }
+  });
+
   await h.test('history screen: without the data copy, Make a copy from here makes a fresh copy at once, with no question; a failed copy says so and makes nothing', async () => {
     const { access, app, middle } = await threeVersions();
     const forks: unknown[][] = [];
