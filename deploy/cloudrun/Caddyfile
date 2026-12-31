@@ -116,6 +116,7 @@
 		}
 	}
 	handle /assets/* {
+		header Cache-Control "public, max-age=86400"
 		file_server {
 			disable_canonical_uris
 		}
