@@ -307,11 +307,19 @@ export class StoreAccess {
 
   /** The index's current record for `entry` — the authority an operation that writes a launcher
    *  record acts on, never the caller's possibly stale object. Rejects with `AppGoneError` when the
-   *  index no longer holds it. Called first inside the caller's `serial(repo)`, before any write. */
+   *  index no longer holds it. */
   private indexed(entry: InstalledApp): InstalledApp {
     const current = this.index.get(entry.id);
     if (current == null) throw new AppGoneError(entry.id);
     return current;
+  }
+
+  /** Run `op` on the index's current record for `entry`, alone on that record's repo. Every operation
+   *  that changes an existing app goes through here: the caller's object only names the app, and one
+   *  the index no longer holds is refused with `AppGoneError` before `op` writes anything. */
+  private onIndexed<T>(entry: InstalledApp, op: (app: InstalledApp, repo: string) => Promise<T>): Promise<T> {
+    const repo = storeIdOf(this.index.get(entry.id) ?? entry);
+    return this.serial(repo, async () => op(this.indexed(entry), repo));
   }
 
   /** Switch the repo to the entry's lineage only if it is not already there (D2 "checks first"). */
@@ -361,27 +369,23 @@ export class StoreAccess {
    * would undo an override set while this ran), so a rebuild never moves the tile. A record from
    * before tints gets the tile it was showing written down here.
    *
-   * The storage group is the index's too, so a stale or altered `entry` cannot move the app to
-   * another store; and an app the index no longer holds is refused with `AppGoneError` before
-   * anything is written, so a build that lands after its app's delete never brings it back.
+   * So is every other field (name, line, storage group, provenance): the caller's `entry` only names
+   * the app, and `spec` is all it supplies. An app the index no longer holds is refused with
+   * `AppGoneError` before anything is written, so a build that lands after its app's delete never
+   * brings it back.
    */
   async update(entry: InstalledApp, spec: UpdateSpec): Promise<InstalledApp> {
-    return this.serial(storeIdOf(entry), async () => {
-      this.indexed(entry);
-      await this.ensureLineage(entry);
-      await this.store.snapshot(storeIdOf(entry), versionFiles(spec), spec.prompt);
-      // `entry.name` is deliberately NOT refreshed from `spec.record.name` here (they can differ —
+    return this.onIndexed(entry, async (app, repo) => {
+      await this.ensureLineage(app);
+      await this.store.snapshot(repo, versionFiles(spec), spec.prompt);
+      // `name` is deliberately NOT refreshed from `spec.record.name` here (they can differ —
       // `mapWireRecord` sets `record.name = wire.name`): a rebuild leaves the name the app has on
       // the grid as it was. Pinned: store-access.suite.ts §34.
       // Read again after the snapshot, so a tile chosen while it ran is kept. `remove` shares this
       // `serial` section, so the record cannot have gone in between.
-      const current = this.indexed(entry);
+      const current = this.indexed(app);
       const { tint, icon } = assignedTile(current);
-      const updated: InstalledApp = { ...entry, record: spec.record, tint, icon };
-      if (current.storageGroupId != null) updated.storageGroupId = current.storageGroupId;
-      else delete updated.storageGroupId;
-      if (current.tileOverride) updated.tileOverride = current.tileOverride;
-      else delete updated.tileOverride;
+      const updated: InstalledApp = { ...current, record: spec.record, tint, icon };
       this.index.put(updated);
       return updated;
     });
@@ -721,9 +725,7 @@ export class StoreAccess {
     if (data !== 'fresh' && data !== 'copy') throw new Error(`cannot fork "${entry.id}": unknown data option "${String(data)}"`);
     const seam = this.copyStorage && this.copyJournal ? { copy: this.copyStorage, journal: this.copyJournal } : undefined;
     if (data === 'copy' && !seam) throw new Error(`cannot copy the data of "${entry.id}": this build has no data copy`);
-    const repo = storeIdOf(entry);
-    return this.serial(repo, async () => {
-      const source = this.indexed(entry);
+    return this.onIndexed(entry, async (source, repo) => {
       const forked = await this.forkLineage(source, repo, versionId);
       const copyAppId = `${repo}__${forked.lineageId}`;
       if (this.index.has(copyAppId) || this.index.storageRefCount(copyAppId) > 0) {
@@ -798,9 +800,7 @@ export class StoreAccess {
    * and an app the index no longer holds is refused with `AppGoneError` before anything is written.
    */
   async continueSharingData(entry: InstalledApp): Promise<InstalledApp> {
-    const repo = storeIdOf(entry);
-    return this.serial(repo, async () => {
-      const source = this.indexed(entry);
+    return this.onIndexed(entry, async (source, repo) => {
       const forked = await this.forkLineage(source, repo, undefined);
       const continuation = this.lineageEntry(source, repo, forked, this.engineAppId(source));
       this.index.put(continuation);
