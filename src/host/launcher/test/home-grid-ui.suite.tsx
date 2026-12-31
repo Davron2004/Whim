@@ -29,7 +29,7 @@ import { EMBER_PATH } from '../../../design/icons/ember';
 import { squirclePath } from '../../../design/icons/squircle';
 import { mixHex } from '../../../design/tints';
 import { Share, StyleSheet, accessibilitySettings, setColorScheme, windowMetrics } from './native-host';
-import { animations, isStep } from './native-reanimated';
+import { animations, frameStyles, isStep } from './native-reanimated';
 import { captureTimeouts, press, renderScreen, screenReaderElement, textOf, unmountScreen, hostType } from './react-screen';
 import {
   CELL_RECT, STATUS_BAR_OFFSET, chooseRow, longPress, menuCard, menuLabels, menuRows, pressToastAction, renderHome, settle, sheetRows, sheetTitled,
@@ -638,6 +638,33 @@ export async function runHomeGridUiTests(h: Harness): Promise<void> {
       h.eq(menuCard(tree), undefined, 'no menu, so no second copy can start');
       await longPress(tree, 'Dice');
       h.ok(menuCard(tree) !== undefined, 'a tile that is not busy opens one');
+    } finally { await unmountScreen(tree); }
+  });
+
+  await h.test('a busy tile is dimmed to 0.7 as drawn, a press on it or not, and is itself again once the work ends (#259)', async () => {
+    await resetPhone();
+    const tree = await renderHome({ apps: [TIMER, app('Dice', 2)], appBusy: { Timer: 'fork' } });
+    /** The opacity a tile's plate is drawn at: every layer's down from the cell, an animated style's
+     *  value over a plain one in the same view, as Reanimated writes it on a device. */
+    const drawnOpacity = (name: string) => {
+      const cell = frameOf(tile(tree, name));
+      let opacity = 1;
+      for (let n: TestRenderer.ReactTestInstance | null = svgs(cell)[0]; n; n = n.parent) {
+        if (hostType(n)) opacity *= Number({ ...flat(n), ...frameStyles(n.props.style) }.opacity ?? 1);
+        if (n === cell) break;
+      }
+      return opacity;
+    };
+    const touch = (name: string) => TestRenderer.act(async () => {
+      tile(tree, name).props.onPressIn();
+      tile(tree, name).props.onPressOut();
+    });
+    try {
+      h.eq([drawnOpacity('Timer'), drawnOpacity('Dice')], [0.7, 1], 'dimmed at once, its neighbour not');
+      await touch('Timer');
+      h.eq(drawnOpacity('Timer'), 0.7, 'and still dimmed after a press');
+      await updateHome(tree, { apps: [TIMER, app('Dice', 2)], appBusy: {} });
+      h.eq(drawnOpacity('Timer'), 1, 'back at full strength when the work ends');
     } finally { await unmountScreen(tree); }
   });
 
