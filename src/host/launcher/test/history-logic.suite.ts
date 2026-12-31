@@ -7,17 +7,19 @@
  */
 
 import { Harness } from './harness';
+import { changeFrom, rebuild } from './change-rig';
 import { createMemoryStore, MapKVBackend } from '../../version-store';
-import { AppIndex } from '../app-index';
+import { AppIndex, type InstalledApp } from '../app-index';
 import { StoreAccess, storeIdOf } from '../store-access';
 import {
   addedFieldsBetween,
   annotationBetween,
   buildHistoryRows,
   fieldsLeavingViewOnRestore,
-  isAtTip,
+  onOlderVersion,
   listVersions,
   storedSummary,
+  versionStanding,
 } from '../history-logic';
 import { historyQuotedPrompt } from '../copy';
 import { deliverResult } from '../build-lifecycle';
@@ -149,7 +151,7 @@ export async function runHistoryLogicTests(h: Harness): Promise<void> {
   });
 
   // ── Nothing is lost by changing an older version (prompt-flow D5 routing) ──
-  await h.test('history: using an older version and then changing it never drops the newer versions: the change lands on a new app that shares the data, and the original still lists and can use every version', async () => {
+  await h.test('history: going back and then changing a copy of that version never drops the newer versions: the change lands on a new app, and the original still lists and can use every version', async () => {
     const { store, index, access } = harnessAccess();
     const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: envelope('install') });
     await store.snapshot('wc', { 'bundle.js': 'V2' }, envelope('p2'));
@@ -158,9 +160,9 @@ export async function runHistoryLogicTests(h: Harness): Promise<void> {
     const [v4, v3] = await listVersions(access, orig);
     await access.rollback(orig, v3.id);
     const wire: WireAppRecord = { name: 'WC', source: 'export default () => null;', bundle: 'var __WHIM_APP_MODULE__ = (() => ({}))();', manifest: {}, schema: {} };
-    const landed = await deliverResult({ access, appId: 'unused', editing: index.get('wc')!, text: 'p5', wire });
+    const landed = await deliverResult({ access, appId: 'app-copy', change: await changeFrom(access, index.get('wc')!, 'fresh'), text: 'p5', wire });
     h.ok(landed.id !== orig.id, 'the change made on version 3 landed on a new app, not on the original’s line');
-    h.eq(access.engineAppId(landed), access.engineAppId(orig), 'which keeps the original’s data (a rewind continuation, never a copy)');
+    h.eq([landed.id, access.engineAppId(landed)], ['app-copy', 'app-copy'], 'under the id its attempt held, on data of its own');
     const listed = await listVersions(access, orig);
     h.eq(listed.map(s => s.id), [v4.id, v3.id, listed[2].id, listed[3].id], 'the original still lists version 4 above version 3');
     h.eq(await access.activeId(orig), v3.id, 'and is still on version 3');
@@ -276,7 +278,7 @@ export async function runHistoryLogicTests(h: Harness): Promise<void> {
   await h.test('history: two versions saved in one second — the later is listed first and Start is on the true first version', async () => {
     const { access } = harnessAccess(ONE_SECOND);
     const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: envelope('a tip splitter') });
-    const edited = await access.update(orig, { record: orig.record, bundleSource: 'V2', prompt: envelope('round up the tip') });
+    const edited = await rebuild(access, orig, { record: orig.record, bundleSource: 'V2', prompt: envelope('round up the tip') });
     const list = await listVersions(access, edited);
     h.eq(new Set(list.map(s => s.createdAt)).size, 1, 'both versions carry the same timestamp');
     const rows = buildHistoryRows(list, await access.activeId(edited));
@@ -322,7 +324,8 @@ export async function runHistoryLogicTests(h: Harness): Promise<void> {
     await store.snapshot('wc', { 'bundle.js': 'V3' }, envelope('p3'));
     const first = (await listVersions(access, orig))[2];
     await access.rollback(orig, first.id);
-    const edited = await access.update(orig, { record: orig.record, bundleSource: 'V4', prompt: envelope('from p1') });
+    await store.snapshot('wc', { 'bundle.js': 'V4' }, envelope('from p1'));
+    const edited = orig;
     let rows = buildHistoryRows(await listVersions(access, edited), await access.activeId(edited));
     h.eq(rows.map(r => r.promptText), ['from p1', 'p1'], 'the version made from p1 sits above it, though it is stamped a minute earlier');
     h.eq(rows.map(r => r.isCurrent), [true, false], 'and is the current one');
@@ -337,12 +340,12 @@ export async function runHistoryLogicTests(h: Harness): Promise<void> {
   await h.test('history: a copy and its original each keep their own chain, ordered within one second', async () => {
     const { access } = harnessAccess(ONE_SECOND);
     const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: envelope('p1') });
-    const v2 = await access.update(orig, { record: orig.record, bundleSource: 'V2', prompt: envelope('p2') });
+    const v2 = await rebuild(access, orig, { record: orig.record, bundleSource: 'V2', prompt: envelope('p2') });
     const [, firstVersion] = await listVersions(access, v2);
     const copy = await access.fork(v2, firstVersion.id);
-    const copyEdited = await access.update(copy, { record: copy.record, bundleSource: 'C1', prompt: envelope('copy a') });
-    await access.update(copyEdited, { record: copy.record, bundleSource: 'C2', prompt: envelope('copy b') });
-    await access.update(v2, { record: orig.record, bundleSource: 'V3', prompt: envelope('p3') });
+    const copyEdited = await rebuild(access, copy, { record: copy.record, bundleSource: 'C1', prompt: envelope('copy a') });
+    await rebuild(access, copyEdited, { record: copy.record, bundleSource: 'C2', prompt: envelope('copy b') });
+    await rebuild(access, v2, { record: orig.record, bundleSource: 'V3', prompt: envelope('p3') });
 
     const copyRows = buildHistoryRows(await listVersions(access, copy), await access.activeId(copy));
     h.eq(copyRows.map(r => r.promptText), ['copy b', 'copy a', 'p1'], "the copy lists its own versions newest first, then the version it was made from");
@@ -352,23 +355,28 @@ export async function runHistoryLogicTests(h: Harness): Promise<void> {
     h.eq(startRows(origRows), { start: ['p1'], first: ['p1'] }, "the original's Start is unchanged");
   });
 
-  // ── isAtTip (design D6, unchanged — LauncherRoot's delivery path depends on it) ──
-  await h.test('history: isAtTip is true immediately after install and after every fresh update', async () => {
+  // ── versionStanding (what the making sheet asks an app being changed) ──
+  const standingOf = async (access: StoreAccess, app: InstalledApp) => versionStanding(await listVersions(access, app), await access.activeId(app));
+  await h.test('history: an app is on its newest version right after install and after every change, numbered as its History numbers it', async () => {
     const { access } = harnessAccess();
     const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
-    h.eq(await isAtTip(access, orig), true, 'at tip right after install');
-    const updated = await access.update(orig, { record: orig.record, bundleSource: 'V2', prompt: 'p2' });
-    h.eq(await isAtTip(access, updated), true, 'at tip right after a fresh update');
+    const installed = await standingOf(access, orig);
+    h.eq([installed?.current, installed && onOlderVersion(installed)], [installed?.newest, false], 'on the newest right after install');
+    const updated = await rebuild(access, orig, { record: orig.record, bundleSource: 'V2', prompt: 'p2' });
+    const changed = await standingOf(access, updated);
+    h.eq([changed?.current.number, changed && onOlderVersion(changed)], [2, false], 'on the newest, version 2, right after a change');
   });
 
-  await h.test('history: isAtTip is false after a rollback to a non-tip snapshot', async () => {
+  await h.test('history: after going back an app is on an older version, and the newest is still known', async () => {
     const { store, access } = harnessAccess();
     const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
     await store.snapshot('wc', { 'bundle.js': 'V2' }, 'p2');
     const list = await listVersions(access, orig);
     const oldest = list[list.length - 1];
     await access.rollback(orig, oldest.id);
-    h.eq(await isAtTip(access, orig), false, 'not at tip after rolling back to an older snapshot');
+    const back = await standingOf(access, orig);
+    h.eq([back, back && onOlderVersion(back)], [{ current: { id: oldest.id, number: 1 }, newest: { id: list[0].id, number: 2 } }, true], 'on version 1 of 2');
+    h.eq(versionStanding([], null), null, 'an app with no version stands nowhere');
   });
 
   // ── the meta line ─────────────────────────────────────────────────────────

@@ -3,16 +3,17 @@
  * linked-apps "A group member becomes independent by copying, never by leaving its group", "No
  * operation on an existing entry changes its storage group", "A launcher record is never written
  * for an entry the index no longer holds"), on the file-backed rig: a real version store, the
- * launcher KV, and real store files. Every group is made the one way the product makes it
- * (`continueSharingData`), every row is written through a real engine, and every read goes through
+ * launcher KV, and real store files. No Whim makes a group any more, so every one here is what an
+ * older Whim left on the phone (`sharerOf`); every row is written through a real engine, and every read goes through
  * `engineAppId` after the operation, so a test fails if an app lands on another store.
  */
 
 import fs from 'node:fs';
 
 import { Harness } from './harness';
+import { changeFrom, rebuild, sharerOf } from './change-rig';
 import { AppIndex, type InstalledApp } from '../app-index';
-import { AppGoneError, type StoreAccess } from '../store-access';
+import { AppGoneError } from '../store-access';
 import { deliverResult } from '../build-lifecycle';
 import { DataCopyJournal } from '../data-copy-journal';
 import { PendingPurgeStore, completeInterruptedPurges, completePurge, type PurgeDeps } from '../pending-purge';
@@ -69,13 +70,13 @@ function write(state: DeviceState, appId: string, title: string): void {
 const GROUP_DATA: Contents = { notes: ['from A', 'from B'], theme: 'dark' };
 
 /** Founder A with saved rows and a kv value, and B sharing A's group, which B has written to. */
-async function group(state: DeviceState, access: StoreAccess): Promise<{ a: InstalledApp; b: InstalledApp }> {
+async function group(state: DeviceState, { access, index }: Rig): Promise<{ a: InstalledApp; b: InstalledApp }> {
   const a = await installApp(access, 'a', NOTES);
   withEngine(state, 'a', NOTES, (engine) => {
     engine.records.append('Notes', { title: 'from A' });
     engine.kv.set('theme', 'dark');
   });
-  const b = await access.continueSharingData(a);
+  const b = await sharerOf(access, index, a);
   write(state, access.engineAppId(b), 'from B');
   return { a, b };
 }
@@ -196,8 +197,8 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
     const state = newDeviceState();
     try {
       const rig = accessOver(state);
-      const { b } = await group(state, rig.access);
-      const delivered = await deliverResult({ access: rig.access, appId: b.id, editing: b, text: 'add a dark mode', wire: wire('B') });
+      const { b } = await group(state, rig);
+      const delivered = await deliverResult({ access: rig.access, appId: b.id, change: await changeFrom(rig.access, b), text: 'add a dark mode', wire: wire('B') });
       h.eq(delivered.id, b.id, 'precondition: at its tip, the change updated B itself');
       h.eq(rig.index.get(b.id)?.storageGroupId, 'a', 'B\'s record still names A\'s group');
       h.eq(readsOf(rig, state, b.id), GROUP_DATA, 'and B\'s next launch reads what A (and B) saved');
@@ -207,7 +208,7 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
     }
   });
 
-  await h.test('index authority: a continuation\'s first build lands in the original\'s group', async () => {
+  await h.test('landing: a change made from a version that is no longer the newest lands on an app of its own with the app\'s data, never in its group', async () => {
     const state = newDeviceState();
     try {
       const rig = accessOver(state);
@@ -216,14 +217,16 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
         engine.records.append('Notes', { title: 'from A' });
         engine.kv.set('theme', 'dark');
       });
-      const first = await rig.access.activeId(a);
-      await deliverResult({ access: rig.access, appId: a.id, editing: a, text: 'v2', wire: wire('A') });
-      await rig.access.rollback(a, first!);
-      const continued = await deliverResult({ access: rig.access, appId: a.id, editing: rig.index.get(a.id)!, text: 'v3', wire: wire('A') });
-      h.ok(continued.id !== a.id, 'precondition: behind its tip, the change continued as a new entry');
-      h.eq(rig.index.get(continued.id)?.storageGroupId, 'a', 'the new entry\'s record names A\'s group after the build\'s record is written');
-      h.eq(readsOf(rig, state, continued.id), { notes: ['from A'], theme: 'dark' }, 'and its first launch reads A\'s saved data');
-      h.eq(rig.index.get(a.id)?.storageGroupId, undefined, 'A still has its own store');
+      const older = await changeFrom(rig.access, a);
+      await deliverResult({ access: rig.access, appId: a.id, change: older, text: 'v2', wire: wire('A') });
+      const newest = await rig.access.activeBundle(a);
+      const apart = await deliverResult({ access: rig.access, appId: a.id, change: older, text: 'v3', wire: wire('A') });
+      h.ok(apart.id !== a.id, 'two changes were made from one version: the second is an app of its own');
+      h.eq([apart.storageGroupId, rig.access.engineAppId(apart)], [undefined, apart.id], 'in no group, on its own store');
+      h.eq(readsOf(rig, state, apart.id), { notes: ['from A'], theme: 'dark' }, 'which began with A\'s saved data');
+      write(state, apart.id, 'its own');
+      h.eq(readsOf(rig, state, a.id), { notes: ['from A'], theme: 'dark' }, 'and what it saves never reaches A');
+      h.eq([(await rig.access.timeline(a)).length, await rig.access.activeBundle(a)], [2, newest], 'the change that landed first is still A\'s newest version');
     } finally {
       disposeDeviceState(state);
     }
@@ -233,22 +236,22 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
     const state = newDeviceState();
     try {
       const rig = accessOver(state);
-      const { b } = await group(state, rig.access);
+      const { b } = await group(state, rig);
       const x = await installApp(rig.access, 'x', NOTES);
       write(state, 'x', 'from X');
       const spec = (app: InstalledApp) => ({ record: app.record, bundleSource: 'var __WHIM_APP_MODULE__ = 1;', prompt: 'a change' });
 
       const ungrouped: InstalledApp = { ...b };
       delete ungrouped.storageGroupId;
-      const written1 = await rig.access.update(ungrouped, spec(b));
+      const written1 = await rebuild(rig.access, ungrouped, spec(b));
       h.eq([written1.storageGroupId, rig.index.get(b.id)?.storageGroupId], ['a', 'a'], 'a sharer\'s object with its group removed: the record keeps A\'s group');
       h.eq(readsOf(rig, state, b.id), GROUP_DATA, 'and B still reads the group\'s store');
 
-      const written2 = await rig.access.update({ ...b, storageGroupId: 'x' }, spec(b));
+      const written2 = await rebuild(rig.access, { ...b, storageGroupId: 'x' }, spec(b));
       h.eq([written2.storageGroupId, rig.index.get(b.id)?.storageGroupId], ['a', 'a'], 'a sharer\'s object naming another app: the record keeps A\'s group');
       h.eq(readsOf(rig, state, b.id), GROUP_DATA, 'and B does not read X\'s store');
 
-      const written3 = await rig.access.update({ ...x, storageGroupId: 'a' }, spec(x));
+      const written3 = await rebuild(rig.access, { ...x, storageGroupId: 'a' }, spec(x));
       h.eq([written3.storageGroupId, rig.index.get('x')?.storageGroupId], [undefined, undefined], 'an ungrouped app\'s object given a group: the record stays ungrouped');
       h.eq(readsOf(rig, state, 'x'), { notes: ['from X'], theme: undefined }, 'and X still reads its own store');
       h.eq(contentsOf(state, 'a'), GROUP_DATA, 'the group\'s store is untouched');
@@ -261,16 +264,17 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
     const state = newDeviceState();
     try {
       const rig = accessOver(state);
-      const { b } = await group(state, rig.access);
+      const { b } = await group(state, rig);
       await installApp(rig.access, 'x', NOTES);
       const held = rig.index.get(b.id)!;
+      const change = await changeFrom(rig.access, held);
       const wrong: Required<InstalledApp> = {
         id: b.id, name: 'Another name', example: true, createdAt: 1, record: { ...b.record, name: 'Another name' },
         storeId: 'x', lineageId: 'main', forkedFrom: { id: 'x', name: 'x' }, storageGroupId: 'x', dataCopied: true,
         tint: held.tint === 'violet' ? 'ocean' : 'violet', icon: 'music', tileOverride: { tint: 'violet', icon: 'music' },
       };
       const record = { ...b.record, manifest: { capabilities: ['storage', 'cues'] } };
-      const written = await rig.access.update(wrong, { record, bundleSource: 'B2', prompt: 'a change' });
+      const written = await rig.access.landChange({ ...change, app: wrong }, { record, bundleSource: 'B2', prompt: 'a change' });
 
       h.eq(written, { ...held, record }, 'the record written is the one the index held, with the new build\'s record');
       h.eq(rig.index.get(b.id), { ...held, record }, 'and that is what the index holds');
@@ -286,9 +290,9 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
     const state = newDeviceState();
     try {
       const rig = accessOver(state);
-      const { b } = await group(state, rig.access);
+      const { b } = await group(state, rig);
       const first = await rig.access.activeId(b);
-      await deliverResult({ access: rig.access, appId: b.id, editing: b, text: 'v2', wire: wire('B') });
+      await deliverResult({ access: rig.access, appId: b.id, change: await changeFrom(rig.access, b), text: 'v2', wire: wire('B') });
       const unchanged = (step: string): void => {
         h.eq(rig.index.get(b.id)?.storageGroupId, 'a', `${step}: B's record still names A's group`);
         h.eq(readsOf(rig, state, b.id), GROUP_DATA, `${step}: B reads the same data`);
@@ -311,18 +315,14 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
   });
 
   for (const founder of ['gone', 'present'] as const) {
-    for (const where of ['at its tip', 'behind its tip'] as const) {
+    for (const where of ['made from its newest version', 'asked for on a copy'] as const) {
       await h.test(`index authority: a build that lands after its app was deleted writes nothing (${where}, founder ${founder})`, async () => {
         const state = newDeviceState();
         try {
           const rig = accessOver(state);
-          const { a, b } = await group(state, rig.access);
-          if (where === 'behind its tip') {
-            const first = await rig.access.activeId(b);
-            await deliverResult({ access: rig.access, appId: b.id, editing: b, text: 'v2', wire: wire('B') });
-            await rig.access.rollback(b, first!);
-          }
+          const { a, b } = await group(state, rig);
           const stale = rig.index.get(b.id)!;
+          const change = await changeFrom(rig.access, b, where === 'asked for on a copy' ? 'copy' : undefined);
           const c = await rig.access.fork(stale, undefined, { data: 'copy' });
           if (founder === 'gone') await deleteApp(state, rig, a);
           const groupSha = sha256(fileOf(state, 'a'));
@@ -332,12 +332,12 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
           const before = await versionsOf(state, 'a');
 
           const relaunched = accessOver(state);
-          const err = await rejection(deliverResult({ access: relaunched.access, appId: b.id, editing: stale, text: 'v3', wire: wire('B') }));
+          const err = await rejection(deliverResult({ access: relaunched.access, appId: change.base.copy ? 'app-copy' : b.id, change, text: 'v3', wire: wire('B') }));
           h.ok(err instanceof AppGoneError, `the delivery is refused with AppGoneError (got ${String(err)})`);
           h.eq(relaunched.index.get(b.id), null, 'the index holds no entry for B');
           h.eq(relaunched.index.list().map((e) => e.id), ids, 'and no new entry was created');
           h.eq(await versionsOf(state, 'a'), before, 'the version store has no new version and no new lineage');
-          h.eq(filesOf(state, b.id), [], 'no file exists under B\'s id');
+          h.eq([filesOf(state, b.id), filesOf(state, 'app-copy')], [[], []], 'no file exists under B\'s id, nor under the copy\'s');
           if (founder === 'gone') h.eq(filesOf(state, 'a'), [], 'nor under its former group\'s id, its last member gone');
           else h.eq(sha256(fileOf(state, 'a')), groupSha, 'the founder\'s group file is unchanged');
           h.eq(contentsOf(state, c.id), GROUP_DATA, 'the copy keeps its data');
@@ -353,7 +353,7 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
       const state = newDeviceState();
       try {
         const rig = accessOver(state);
-        const { b } = await group(state, rig.access);
+        const { b } = await group(state, rig);
         await deleteApp(state, rig, b);
         const dir = fs.readdirSync(state.dir).sort((x, y) => x.localeCompare(y));
         const journal = new DataCopyJournal(state.kv).list();
@@ -375,9 +375,9 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
     const state = newDeviceState();
     try {
       const rig = accessOver(state);
-      const { b } = await group(state, rig.access);
+      const { b } = await group(state, rig);
       const first = (await rig.access.activeId(b))!;
-      await rig.access.update(b, { record: b.record, bundleSource: 'B2', prompt: 'b2' });
+      await rebuild(rig.access, b, { record: b.record, bundleSource: 'B2', prompt: 'b2' });
       const newest = (await rig.access.activeId(b))!;
       await rig.access.fork(b);
       const stale = rig.index.get(b.id)!;
@@ -402,7 +402,7 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
     const state = newDeviceState();
     try {
       const setup = accessOver(state);
-      const { b } = await group(state, setup.access);
+      const { b } = await group(state, setup);
       const dying = dyingKv(state.kv);
       const realDelete = fileDelete(state);
       const doomed = accessOver(state, {
@@ -450,7 +450,7 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
     const state = newDeviceState();
     try {
       const rig = accessOver(state);
-      const { a, b } = await group(state, rig.access);
+      const { a, b } = await group(state, rig);
       const groupSha = sha256(fileOf(state, 'a'));
       const c = await rig.access.fork(b, undefined, { data: 'copy' });
       h.eq(sha256(fileOf(state, 'a')), groupSha, 'the copy leaves the group\'s file byte-identical');
@@ -475,7 +475,7 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
     const state = newDeviceState();
     try {
       const rig = accessOver(state);
-      const { a, b } = await group(state, rig.access);
+      const { a, b } = await group(state, rig);
       const groupSha = sha256(fileOf(state, 'a'));
       const c = await rig.access.fork(a, undefined, { data: 'copy' });
       h.eq(sha256(fileOf(state, 'a')), groupSha, 'the copy leaves the group\'s file byte-identical');
@@ -500,7 +500,7 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
     const state = newDeviceState();
     try {
       const rig = accessOver(state);
-      const { a, b } = await group(state, rig.access);
+      const { a, b } = await group(state, rig);
       await deleteApp(state, rig, a);
       h.eq(rig.index.list().map((e) => e.id), [b.id], 'precondition: B is the only member left');
       const groupSha = sha256(fileOf(state, 'a'));
@@ -521,7 +521,7 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
     const state = newDeviceState();
     try {
       const rig = accessOver(state);
-      const { a, b } = await group(state, rig.access);
+      const { a, b } = await group(state, rig);
       const groupSha = sha256(fileOf(state, 'a'));
       const c = await rig.access.fork(b, undefined, { data: 'copy' });
       const records = rig.index.list();
@@ -544,7 +544,7 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
         const state = newDeviceState();
         try {
           const rig = accessOver(state);
-          const { a, b } = await group(state, rig.access);
+          const { a, b } = await group(state, rig);
           const groupSha = sha256(fileOf(state, 'a'));
           const c = await rig.access.fork(b, undefined, { data: 'copy' });
           h.eq(sha256(fileOf(state, 'a')), groupSha, 'the copy leaves the group\'s file byte-identical');
@@ -576,7 +576,7 @@ export async function runSharedGroupTests(h: Harness): Promise<void> {
     const state = newDeviceState();
     try {
       const rig = accessOver(state);
-      const { b } = await group(state, rig.access);
+      const { b } = await group(state, rig);
       h.eq(filesOf(state, b.id), [], 'precondition: no file exists under B\'s own id');
       h.eq(contentsOf(state, 'a'), GROUP_DATA, 'precondition: the group\'s store holds a kv value and rows');
       h.eq(await rig.access.hasSavedData(rig.index.get(b.id)!), true, 'B is asked "Copy the data, or start fresh?"');

@@ -11,7 +11,7 @@
  */
 
 import type { InstalledApp } from './app-index';
-import type { DescribeScreen, PlanScreen } from './prompt-flow';
+import { describeStep, type DescribeScreen, type PlanScreen } from './prompt-flow';
 
 /** The page a draft restores. */
 export type FlowDraftScreen = DescribeScreen | PlanScreen;
@@ -30,6 +30,12 @@ export function draftKey(page: { readonly editing?: { readonly id: string } }): 
 export function withEditing(page: FlowDraftScreen, editing: InstalledApp): FlowDraftScreen {
   if (page.kind === 'plan') return { ...page, editing };
   return { ...page, editing, ...(page.kept ? { kept: { ...page.kept, editing } } : {}) };
+}
+
+/** `page` once its app is on another version than the one it was written for: the words alone. The
+ *  plan, its answers and where the change was to go were about that version. */
+function wordsOf(page: FlowDraftScreen): FlowDraftScreen {
+  return describeStep(page.editing, page.text);
 }
 
 /** The longest start of the words the composer shows, in characters. */
@@ -66,6 +72,12 @@ export class FlowDrafts {
 
   clear(key: string): void {
     this.byKey.delete(key);
+  }
+
+  /** The app went to another version (a switch, its Undo, a change landing): its draft keeps the words. */
+  versionMoved(appId: string): void {
+    const draft = this.byKey.get(appId);
+    if (draft) this.byKey.set(appId, wordsOf(draft));
   }
 
   /** The draft to reopen for `requested`, for the app as it is now (`live`; undefined once it is

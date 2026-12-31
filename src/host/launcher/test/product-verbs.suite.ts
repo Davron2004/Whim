@@ -76,6 +76,12 @@ const DAY = 24 * 60 * 60 * 1000;
 function composedLines(): Readonly<Record<string, readonly string[]>> {
   return {
     copyQuestionDataSubtitle: [copyQuestionDataSubtitle('Water Counter')],
+    olderVersionLine: [copyModule.olderVersionLine('Water Counter', 2, 5)],
+    olderVersionNewestSubtitle: [copyModule.olderVersionNewestSubtitle('Water Counter', 2, 5)],
+    olderVersionCopySubtitle: [copyModule.olderVersionCopySubtitle('Water Counter', 2)],
+    copyOfName: [editingEyebrow(copyModule.copyOfName('Water Counter')), makingTitle(copyModule.copyOfName('Water Counter'), true)],
+    copyReadyTitle: [copyModule.copyReadyTitle('Pour Timer')],
+    sharesDataLine: [copyModule.sharesDataLine('Water', ['Water']), copyModule.sharesDataLine('Water', ['Tea', 'Water', 'Water']), copyModule.sharesDataLine('Water', ['Tea'])],
     deletedToast: [deletedToast('Tip Splitter')],
     discardedManyToast: [discardedManyToast(2)],
     tileOlderLine: [tileOlderLine(2)],

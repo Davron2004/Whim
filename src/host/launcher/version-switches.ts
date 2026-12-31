@@ -59,6 +59,12 @@ export class VersionSwitches {
     });
   };
 
+  /** The app goes to `versionId` with nothing to undo: it was asked for on the way to a change, by a page
+   *  that says so. An older switch's Undo is dropped with it, as by any newer switch. */
+  readonly go = async (app: InstalledApp, versionId: string): Promise<void> => {
+    await this.rollback(app, versionId);
+  };
+
   /** Moves the app to `versionId` under the next number: the app's newest once it lands, given up if
    *  it fails, so an older toast's Undo speaks for the app again. Resolves the number. */
   private async rollback(app: InstalledApp, versionId: string): Promise<number> {

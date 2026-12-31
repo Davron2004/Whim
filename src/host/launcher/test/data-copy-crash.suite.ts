@@ -16,6 +16,8 @@ import path from 'node:path';
 import { build } from 'esbuild';
 
 import { Harness } from './harness';
+import { changeFrom } from './change-rig';
+import type { StoreAccess } from '../store-access';
 import type { KVBackend } from '../../version-store';
 import { AppIndex, type InstalledApp } from '../app-index';
 import { DataCopyJournal, sweepDataCopies } from '../data-copy-journal';
@@ -209,14 +211,19 @@ export async function runDataCopyCrashTests(h: Harness): Promise<void> {
 
   // ── 2.4 a death at every step boundary ─────────────────────────────────────────────────────────
 
-  for (const point of CRASH_POINTS) {
-    await h.test(`data-copy crash: dying at "${point}" leaves no copy or a complete one, and a retry succeeds`, async () => {
+  // "Make a copy", and a change asked for on a copy (#184), which must land with its copy or not at all.
+  for (const [what, point] of [...CRASH_POINTS.map((p) => ['copy', p] as const), ...CRASH_POINTS.map((p) => ['changed copy', p] as const)]) {
+    await h.test(`data-copy crash: dying at "${point}" leaves no ${what} or a complete one, and a retry succeeds`, async () => {
       const state = newDeviceState();
       try {
         const setup = accessOver(state);
         const original = await installApp(setup.access, 'wc', NOTES);
         seedOriginal(state, 'wc');
         const originalSha = sha256(fileOf(state, 'wc'));
+        const copyId = what === 'copy' ? 'wc__fork-1' : 'app-attempt';
+        const change = await changeFrom(setup.access, original, 'copy');
+        const spec = { record: original.record, bundleSource: 'CHANGED', prompt: 'the change' };
+        const make = (access: StoreAccess) => (what === 'copy' ? access.fork(original, undefined, { data: 'copy' }) : access.landChange(change, spec, copyId));
 
         const mortal = new Mortal();
         const evidence: string[] = [];
@@ -277,7 +284,7 @@ export async function runDataCopyCrashTests(h: Harness): Promise<void> {
         const dying = accessOver(state, { kv, deleteStorage, copyStorage });
         let settled: string;
         try {
-          await withTimeout(dying.access.fork(original, undefined, { data: 'copy' }), 10_000, 'the dying copy');
+          await withTimeout(make(dying.access), 10_000, 'the dying copy');
           settled = 'resolved';
         } catch (e) {
           settled = e instanceof ProcessDied || (e instanceof DataCopyError && e.cause instanceof ProcessDied) ? 'died' : `threw ${String(e)}`;
@@ -286,7 +293,6 @@ export async function runDataCopyCrashTests(h: Harness): Promise<void> {
         h.ok(settled === 'died' || (point === 'entry written' && settled === 'resolved'), `${point}: the copy did not fail any other way (${settled})`);
         h.eq(evidence.length, 1, `${point}: the death landed at the boundary it names (${evidence.join('; ')})`);
 
-        const copyId = `wc__fork-1`;
         const leftBehind = { file: filesOf(state, copyId).length > 0, entry: new AppIndex(state.kv).has(copyId), journal: new DataCopyJournal(state.kv).list().length };
         h.eq(leftBehind.journal, 1, `${point}: the death left the journal record`);
 
@@ -298,13 +304,17 @@ export async function runDataCopyCrashTests(h: Harness): Promise<void> {
           h.ok(leftBehind.entry && leftBehind.file, 'entry written: the death left the entry and its file');
           h.ok(relaunch.index.has(copyId), 'entry written: the copy is still there after the sweep');
           h.eq(contentsOf(state, copyId), ORIGINAL_CONTENTS, 'entry written: with all of its data');
+          h.eq(await relaunch.access.activeBundle(relaunch.index.get(copyId)!), what === 'copy' ? 'V1' : 'CHANGED', 'entry written: running the code it was made with');
+          if (what === 'changed copy') return; // its attempt is settled as delivered at launch, so nothing makes it again
         } else {
           h.eq(relaunch.index.list().map((a) => a.id), ['wc'], `${point}: no copy appears`);
           h.eq(filesOf(state, copyId), [], `${point}: and no file of it remains`);
         }
         h.eq(sha256(fileOf(state, 'wc')), originalSha, `${point}: the original's file is byte-identical`);
 
-        const retried = await relaunch.access.fork(original, undefined, { data: 'copy' });
+        const retried = await make(relaunch.access);
+        h.eq(await relaunch.access.activeBundle(retried), what === 'copy' ? 'V1' : 'CHANGED', `${point}: a retry runs the code it was made with`);
+        h.eq(await relaunch.access.activeBundle(original), 'V1', `${point}: and the original its own`);
         h.eq(contentsOf(state, retried.id), ORIGINAL_CONTENTS, `${point}: making a copy again succeeds, with the original's data`);
         h.eq(relaunch.journal.list(), [], `${point}: and settles its own record`);
         h.eq(sha256(fileOf(state, 'wc')), originalSha, `${point}: the original's file is still byte-identical`);

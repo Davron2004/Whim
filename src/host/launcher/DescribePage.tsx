@@ -15,7 +15,6 @@ import React, { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { KeyboardEvents } from 'react-native-keyboard-controller';
 import { LAYOUT, SPACE } from '../../design/tokens';
-import { TilePlate } from '../ui/AppTile';
 import { Button } from '../ui/Button';
 import { Chip } from '../ui/Chip';
 import { Notice } from '../ui/Notice';
@@ -24,12 +23,12 @@ import { TextArea } from '../ui/TextField';
 import { useTokens } from '../ui/tokens';
 import { makeStyles } from '../ui/tokens-pure';
 import type { InstalledApp } from './app-index';
-import { COPY, composeHeadline, composePlaceholder, editingEyebrow } from './copy';
+import { ChangingLine } from './ChangingLine';
+import { COPY, composeHeadline, composePlaceholder } from './copy';
 import { FlowNoticeBlock } from './FlowNoticeBlock';
 import KeyboardShell from './KeyboardShell';
 import type { FlowNotice } from './prompt-flow';
 import { useRetryGate } from './refusal-window';
-import { tileOf } from './tile-identity';
 
 /** The three idea chips, verbatim from the copy table. */
 const IDEAS: readonly string[] = [COPY.homeIdeaTimer, COPY.homeIdeaTracker, COPY.homeIdeaDice];
@@ -38,6 +37,8 @@ export interface DescribePageProps {
   text: string;
   /** The app being changed (change mode): its tile and name head the page. */
   editing?: InstalledApp;
+  /** The change these words ask for goes onto a copy of the app: the person has said so already. */
+  copy?: boolean;
   /** The effective server's last probe/retry failed. Advisory only — never gates the field or
    *  Continue (`prompt-flow` "The compose entry point shows a server-unreachable notice without
    *  blocking generation"). */
@@ -52,7 +53,6 @@ export interface DescribePageProps {
 
 const styles = makeStyles(() => ({
   content: { paddingHorizontal: LAYOUT.gutter, paddingBottom: SPACE[4], gap: SPACE[4] },
-  changing: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: SPACE[2] },
   chips: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: SPACE[2] },
   footer: { paddingHorizontal: LAYOUT.gutter, paddingTop: LAYOUT.actionAreaTop, paddingBottom: LAYOUT.actionAreaBottom, gap: SPACE[3] },
 }));
@@ -72,14 +72,13 @@ function useKeyboardShown(): boolean {
   return shown;
 }
 
-export function DescribePage({ text, editing, serverUnreachable, notice, onChangeText, onContinue }: Readonly<DescribePageProps>) {
+export function DescribePage({ text, editing, copy = false, serverUnreachable, notice, onChangeText, onContinue }: Readonly<DescribePageProps>) {
   const t = useTokens();
   const s = styles(t);
   const gated = useRetryGate(notice?.retryAt);
   const keyboardShown = useKeyboardShown();
   const changing = editing !== undefined;
   const headline = composeHeadline(changing);
-  const tile = editing ? tileOf(editing) : null;
   return (
     <KeyboardShell
       host="sheet"
@@ -91,14 +90,7 @@ export function DescribePage({ text, editing, serverUnreachable, notice, onChang
         </View>
       }
     >
-      {editing && tile ? (
-        <View style={s.changing}>
-          <TilePlate size="inline" state="ready" tint={tile.tint} glyph={tile.icon} />
-          <Text type="callout" color="text-2">
-            {editingEyebrow(editing.name)}
-          </Text>
-        </View>
-      ) : null}
+      {editing ? <ChangingLine app={editing} copy={copy} /> : null}
       <Text type="title1">{headline}</Text>
       {serverUnreachable ? <Notice message={COPY.promptServerUnreachable} /> : null}
       <TextArea

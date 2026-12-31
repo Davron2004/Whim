@@ -44,14 +44,38 @@ export async function listVersions(access: StoreAccess, app: InstalledApp): Prom
   return access.timeline(app, { limit: Number.POSITIVE_INFINITY });
 }
 
-/**
- * D6: whether `app`'s active snapshot is the newest row `listVersions` would show — "at tip" is
- * defined operationally as "matches what the History screen's own top row would show as current".
- */
-export async function isAtTip(access: StoreAccess, app: InstalledApp): Promise<boolean> {
-  const list = await listVersions(access, app);
-  const active = await access.activeId(app);
-  return list[0]?.id === active;
+/** A version and its number in the app's History, oldest = 1. */
+export interface NumberedVersion {
+  readonly id: string;
+  readonly number: number;
+}
+
+/** Where an app stands among its own versions: the one it is on, and the newest. */
+export interface VersionStanding {
+  readonly current: NumberedVersion;
+  readonly newest: NumberedVersion;
+}
+
+/** `activeId`'s place in `timeline`, the app's whole version chain newest first as `listVersions`
+ *  reads it: numbered as the History screen numbers its rows, and newest being its top row. `null`
+ *  when the app is on none of them (it has no version, or its history can't be read whole). */
+export function versionStanding(timeline: readonly Snapshot[], activeId: string | null): VersionStanding | null {
+  const index = timeline.findIndex((version) => version.id === activeId);
+  if (index < 0) return null;
+  const total = timeline.length;
+  return { current: { id: timeline[index].id, number: total - index }, newest: { id: timeline[0].id, number: total } };
+}
+
+/** Whether `app` went back: it is on a version that is not its newest. */
+export const onOlderVersion = (standing: VersionStanding): boolean => standing.current.id !== standing.newest.id;
+
+/** The apps whose saved data `app` reads and writes too, the one whose data it began as first. An app
+ *  has none unless an older Whim made it by changing an earlier version (or as a shared copy); no
+ *  app made since shares anything (linked-apps). */
+export function sharesDataWith(app: InstalledApp, apps: readonly InstalledApp[]): InstalledApp[] {
+  const store = (entry: InstalledApp) => entry.storageGroupId ?? entry.id;
+  const others = apps.filter((other) => other.id !== app.id && store(other) === store(app));
+  return [...others.filter((other) => other.id === store(app)), ...others.filter((other) => other.id !== store(app))];
 }
 
 function emptyArtifact(): SchemaArtifact {

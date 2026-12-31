@@ -1,46 +1,33 @@
 # linked-apps Specification
 
 ## Purpose
-Two launcher entries may deliberately share one user-data database — so a fork, or an app
-continued from a restored version, can keep using the data its original accumulated instead of
-starting empty. Sharing is host-mediated and decided once, at creation; it is never something a
-bundle can see, choose, or address. Created by archiving change linked-apps-data-model.
-
+Two launcher entries may share one user-data database, because an older build made one of them that
+way: a copy, or an app a change to an older version made. Nothing makes such an entry any more; the
+ones on people's phones keep working and say that they share. Sharing is host-mediated and was
+decided once, at creation; it is never something a bundle can see, choose, or address. Created by archiving change linked-apps-data-model.
 ## Requirements
-
 ### Requirement: Storage groups are host-mediated and decided at creation
-Launcher entries MAY belong to a storage group whose members share one storage-engine database, and only a rewind continuation SHALL be able to create a new group membership; "Make a copy" SHALL never place a copy into its original's group, whichever answer the person gives (see `app-data-copy`). Group membership SHALL be recorded on the installed-app record at creation time and SHALL be immutable thereafter (no join/leave/unlink in v1). Copies that joined an original's group before this rule (#52's shared copies) SHALL keep their membership and keep working unchanged; nothing SHALL detach them or move their data automatically. The engine appId a realm is bound to SHALL resolve host-side through the storage group (founding entry's id when grouped, own id otherwise); the bundle SHALL never see, choose, or address a storage group, and no syscall SHALL gain any app- or store-addressing parameter.
+Launcher entries MAY belong to a storage group whose members share one storage-engine database, and no operation SHALL create a new membership: not "Make a copy", whichever answer the person gives (see `app-data-copy`), and not a change, wherever it lands (see `prompt-flow`). Group membership SHALL be recorded on the installed-app record at creation time and SHALL be immutable thereafter (no join/leave/unlink in v1). Entries an older build put in a group (#52's shared copies, and the apps a change to an older version used to make) SHALL keep their membership and keep working unchanged; nothing SHALL detach them or move their data automatically. The engine appId a realm is bound to SHALL resolve host-side through the storage group (founding entry's id when grouped, own id otherwise); the bundle SHALL never see, choose, or address a storage group, and no syscall SHALL gain any app- or store-addressing parameter.
 
 #### Scenario: Shared group reads the same data
-- **WHEN** app B is created into app A's storage group as a rewind continuation, A writes records, and B is then launched
+- **WHEN** app B is in app A's storage group, A writes records, and B is then launched
 - **THEN** B's engine reads the records A wrote, from the same database file
 
 #### Scenario: Ungrouped default is today's behavior
 - **WHEN** an app is installed or copied
 - **THEN** it is bound to its own database file
 
-#### Scenario: A copy never joins its original's group
-- **WHEN** the person makes a copy of app A (grouped or not) and chooses either "Copy the data" or "Start fresh"
-- **THEN** the copy's record carries no storage group and its engine appId is its own launcher id
+#### Scenario: Nothing joins a group
+- **WHEN** the person makes a copy of app A (grouped or not) with either answer, or asks for a change on a copy of it, or changes A itself after going back
+- **THEN** no new entry carries a storage group, and each new entry's engine appId is its own launcher id
 
-#### Scenario: A legacy shared copy keeps sharing
-- **WHEN** copy B joined founder A's group before this change, and the launcher starts after this change ships
+#### Scenario: An entry already in a group keeps sharing
+- **WHEN** entry B joined founder A's group before this change, and the launcher starts after this change ships
 - **THEN** B's record still names A's group, A and B still read and write one store, and deleting either keeps the other's data intact
 
 #### Scenario: No sandbox-visible surface
 - **WHEN** the syscall surface and the bundle-visible environment of a grouped app are inspected
 - **THEN** no group id, appId choice, or store-addressing parameter is expressible from inside the sandbox
-
-### Requirement: Rewind continuations share by default
-An app created by continuing from a restored version (rewind + new prompt, wired by prompt-flow) SHALL join the original's storage group by default, with no question asked. The creation seam SHALL expose sharing only through a dedicated continuation entry point (`StoreAccess.continueSharingData`), and the copy entry point (`StoreAccess.fork`) SHALL have no parameter that can express sharing, so no "Make a copy" caller can request it.
-
-#### Scenario: Continuation keeps the user's data
-- **WHEN** a continuation entry is created from app A through the continuation entry point
-- **THEN** the new entry joins A's storage group and its first launch reads A's existing user data
-
-#### Scenario: The copy entry point cannot share
-- **WHEN** the options accepted by `StoreAccess.fork` are inspected and every combination is exercised
-- **THEN** no combination produces an entry whose storage group is set
 
 ### Requirement: Storage deletion is refcount-gated
 Deleting a launcher entry SHALL always remove its index entry, and SHALL delete the group's database file only when no remaining installed entry resolves to that group. Deleting the founding member while sharers remain SHALL keep the file and the survivors' access intact.
@@ -169,15 +156,11 @@ The launcher SHALL NOT take an existing entry out of its storage group or move a
 - **THEN** every entry's storage group is what it was before the launch, and the only database files removed are those of a delete the person had already started and of copies that never got an entry
 
 ### Requirement: No operation on an existing entry changes its storage group
-An existing entry's storage group SHALL stay what the app index recorded when the entry was created, through every launcher operation short of deleting the entry: a rebuild, a rewind continuation's first build, going back to a version, a tile change, and a delete followed by Undo. An operation that rewrites the entry's record, or that reads its group to place a copy or a continuation, SHALL take the group, and every other field the operation does not itself change, from the index's current record for that entry, not from the entry object its caller holds. An entry that shares a group before such an operation MUST read the same database file after it, and an entry with its own store MUST still have its own.
+An existing entry's storage group SHALL stay what the app index recorded when the entry was created, through every launcher operation short of deleting the entry: a change landing on it, going back to a version, a tile change, and a delete followed by Undo. An operation that rewrites the entry's record, or that reads its group to copy its data, SHALL take the group, and every other field the operation does not itself change, from the index's current record for that entry, not from the entry object its caller holds. An entry that shares a group before such an operation MUST read the same database file after it, and an entry with its own store MUST still have its own.
 
 #### Scenario: A rebuild keeps a sharer in its group
 - **WHEN** B shares founder A's group, A has saved records, and a change to B is delivered
 - **THEN** B's record still names A's group and B's next launch reads the records A saved
-
-#### Scenario: A continuation's first build reads the original's data
-- **WHEN** the person goes back to an older version of A, asks for a change, and the build is delivered as a new entry
-- **THEN** the new entry's record names A's group after the build's record is written, and its first launch reads A's saved data
 
 #### Scenario: The caller's object cannot move an app between stores
 - **WHEN** a rebuild is delivered with an entry object whose storage group differs from the index's record for that entry (a sharer's object with the group removed or replaced, or an ungrouped app's object with a group added)
@@ -192,15 +175,15 @@ An existing entry's storage group SHALL stay what the app index recorded when th
 - **THEN** after each of these B's record still names A's group and B reads the same data as before
 
 ### Requirement: A launcher record is never written for an entry the index no longer holds
-A rebuild, a rewind continuation, a copy, going back to a version and pinning one SHALL be refused when the app index no longer holds the entry they were asked to act on. The check SHALL run inside the same serialized section as the operation's writes and before any of them, and a refused operation MUST write no launcher record, no version and no database file. An install or a continuation whose id an installed app already uses, as its own id or as the version history or storage group it resolves to, SHALL be refused, and the app that uses it MUST keep its record, versions and data. A new entry's record SHALL become visible through one write: a process death while an entry is being added MUST leave either the whole entry or none.
+A change, whether it lands on the entry or on a copy of it, a copy, going back to a version and pinning one SHALL be refused when the app index no longer holds the entry they were asked to act on. The check SHALL run inside the same serialized section as the operation's writes and before any of them, and a refused operation MUST write no launcher record, no version and no database file. A new entry whose id an installed app already uses, as its own id or as the version history or storage group it resolves to, SHALL be refused, and the app that uses it MUST keep its record, versions and data. A new entry's record SHALL become visible through one write: a process death while an entry is being added MUST leave either the whole entry or none.
 
 #### Scenario: A build lands after its app was deleted
 - **WHEN** a change to B is being made, another entry keeps B's version history alive, B is deleted and its delete completes, and the build is then delivered
 - **THEN** the delivery is refused, the index holds no entry for B, no new entry was created, and no database file exists under B's id or its former group's id unless another entry resolves to it
 
-#### Scenario: A continuation is not made from a deleted app
-- **WHEN** the person went back to an older version of B, a change is being made, B is deleted and its delete completes, and the build is then delivered
-- **THEN** the delivery is refused and no new entry joins B's former group
+#### Scenario: A change on a copy is not made from a deleted app
+- **WHEN** a change asked for on a copy of B is being made, B is deleted and its delete completes, and the build is then delivered
+- **THEN** the delivery is refused, no app, version or database file is created, and the attempt's tile says the app it was to be a copy of was deleted
 
 #### Scenario: A copy is not made from a deleted app
 - **WHEN** a copy is requested with an entry object for an app the index no longer holds
@@ -211,9 +194,21 @@ A rebuild, a rewind continuation, a copy, going back to a version and pinning on
 - **THEN** the request is refused, the deleted app's line stays at the version it was on, and no pin is written
 
 #### Scenario: A new entry never overwrites one
-- **WHEN** an install, or a rewind continuation, would create an entry under an id an installed app already uses
+- **WHEN** an install, or a change landing on a copy, would create an entry under an id an installed app already uses
 - **THEN** it is refused, that app's record, active version and data are unchanged, and no entry is added
 
 #### Scenario: Killed while a new entry is being added
 - **WHEN** the process is killed between the writes that add a new entry to the index
 - **THEN** after relaunch the index either lists the entry with its record or reports no entry for that id, and adding an entry under that id later lists it once
+
+### Requirement: An app that shares saved data says so
+An installed app that resolves to the same user-data store as another installed app SHALL say it shares its data: its ready tile SHALL read "Shares data", before "Example" or "Copy", and its History and the Ready page after a change to it SHALL name the apps it shares with. An app of the same name SHALL be called the other one ("your other Water Counter"). Whether an app shares SHALL be read from the stores the installed apps resolve to, so every member of a group says it and the last one left does not.
+
+#### Scenario: Both tiles say it
+- **WHEN** an older build made B by changing an earlier version of A, both named Water Counter, and Home shows
+- **THEN** both tiles read "Shares data", and each one's History reads "Shares its saved data with your other Water Counter"
+
+#### Scenario: The last member shares with nothing
+- **WHEN** A is deleted and its Undo window ends
+- **THEN** B's tile reads "Copy", its History names no other app, and B still opens with its data
+

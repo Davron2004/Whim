@@ -13,6 +13,7 @@ export type ScreenKind =
   | 'terms'
   | 'consent'
   | 'describe'
+  | 'older-version'
   | 'plan'
   | 'making'
   | 'ready'
@@ -32,6 +33,7 @@ export const SCREEN_EXITS: Readonly<Record<ScreenKind, { back: 'root' | 'mini-ap
   'terms': { back: 'screen' },
   'consent': { back: 'screen' },
   'describe': { back: 'screen' },
+  'older-version': { back: 'screen' },
   'plan': { back: 'screen' },
   'making': { back: 'screen' },
   'ready': { back: 'screen' },

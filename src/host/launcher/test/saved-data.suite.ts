@@ -8,6 +8,7 @@
 
 import * as git from 'isomorphic-git';
 import { Harness } from './harness';
+import { rebuild, sharerOf } from './change-rig';
 import { MemoryFs, VersionStore } from '../../version-store';
 import type { HasSavedData } from '../store-access';
 import type { InstalledApp } from '../app-index';
@@ -101,7 +102,7 @@ export async function runSavedDataTests(h: Harness): Promise<void> {
       const spy = spiedRead(state);
       const { access } = accessOver(state, { hasSavedData: spy.read });
       const v1 = await access.install({ id: 'p', name: 'p', record: plainRecord('p'), bundleSource: 'V1', prompt: 'p V1' });
-      const v2 = await access.update(v1, { record: plainRecord('p'), bundleSource: 'V2', prompt: 'p V2' });
+      const v2 = await rebuild(access, v1, { record: plainRecord('p'), bundleSource: 'V2', prompt: 'p V2' });
       h.eq((await access.timeline(v2)).length, 2, 'precondition: two saved versions, neither declaring storage');
 
       h.eq(await access.hasSavedData(v2), false, 'nothing that runs it could ever have saved anything');
@@ -121,7 +122,7 @@ export async function runSavedDataTests(h: Harness): Promise<void> {
       const { access } = accessOver(state);
       const bundles = ['V1', 'V2', 'V3'];
       let p = await access.install({ id: 'p', name: 'p', record: plainRecord('p'), bundleSource: bundles[0], prompt: 'p V1' });
-      for (const bundle of bundles.slice(1)) p = await access.update(p, { record: plainRecord('p'), bundleSource: bundle, prompt: `p ${bundle}` });
+      for (const bundle of bundles.slice(1)) p = await rebuild(access, p, { record: plainRecord('p'), bundleSource: bundle, prompt: `p ${bundle}` });
       const reads = recordReads(backend);
       const asked = countDeclarationReads(state.store);
       const timesRead = async (content: string) => {
@@ -152,7 +153,7 @@ export async function runSavedDataTests(h: Harness): Promise<void> {
     try {
       const { access, index } = accessOver(state);
       const v1 = await installApp(access, 'a', NOTES, 'CODE 1');
-      const v2 = await access.update(v1, { record: plainRecord('a'), bundleSource: 'CODE 2', prompt: 'a CODE 2' });
+      const v2 = await rebuild(access, v1, { record: plainRecord('a'), bundleSource: 'CODE 2', prompt: 'a CODE 2' });
       const reads = recordReads(backend);
       const codeReads = async (code: string, op: () => Promise<unknown>) => {
         const at = await storedAt('a', code);
@@ -176,7 +177,7 @@ export async function runSavedDataTests(h: Harness): Promise<void> {
       const { access } = accessOver(state);
       const v1 = await installApp(access, 'o', NOTES);
       withEngine(state, 'o', NOTES, (engine) => engine.records.append('Notes', { title: 'kept' }));
-      const v2 = await access.update(v1, { record: plainRecord('o'), bundleSource: 'V2', prompt: 'o V2' });
+      const v2 = await rebuild(access, v1, { record: plainRecord('o'), bundleSource: 'V2', prompt: 'o V2' });
       h.eq(v2.record.manifest.capabilities, [], 'precondition: the version it runs now declares no storage');
 
       h.eq(await access.hasSavedData(v2), true, 'the older version declared storage, so the store is read and its row found');
@@ -187,13 +188,13 @@ export async function runSavedDataTests(h: Harness): Promise<void> {
     }
   });
 
-  await h.test('saved-data: a copy of a version from before the app saved anything, made with its data, is known to hold it — through a rebuild, a switch, a continuation and a relaunch', async () => {
+  await h.test('saved-data: a copy of a version from before the app saved anything, made with its data, is known to hold it — through a rebuild, a switch, an app that shares it and a relaunch', async () => {
     const state = newDeviceState();
     try {
       const { access, index } = accessOver(state);
       const v1 = await access.install({ id: 'o', name: 'o', record: plainRecord('o'), bundleSource: 'V1', prompt: 'o V1' });
       const first = (await access.activeId(v1))!;
-      const v2 = await access.update(v1, { record: { ...plainRecord('o'), manifest: { capabilities: ['storage'] }, schemaArtifact: NOTES }, bundleSource: 'V2', prompt: 'o V2' });
+      const v2 = await rebuild(access, v1, { record: { ...plainRecord('o'), manifest: { capabilities: ['storage'] }, schemaArtifact: NOTES }, bundleSource: 'V2', prompt: 'o V2' });
       withEngine(state, 'o', NOTES, (engine) => engine.records.append('Notes', { title: 'kept' }));
 
       const copy = await access.fork(v2, first, { data: 'copy' });
@@ -202,15 +203,15 @@ export async function runSavedDataTests(h: Harness): Promise<void> {
       const fresh = await access.fork(v2, first, { data: 'fresh' });
       h.eq([await access.hasSavedData(fresh), filesOf(state, fresh.id)], [false, []], 'a fresh copy of the same version holds nothing, and its store is not touched');
 
-      const rebuilt = await access.update(copy, { record: plainRecord('o'), bundleSource: 'C2', prompt: 'copy V2' });
+      const rebuilt = await rebuild(access, copy, { record: plainRecord('o'), bundleSource: 'C2', prompt: 'copy V2' });
       h.eq(await access.hasSavedData(rebuilt), true, 'a rebuild of the copy keeps the answer');
       await access.rollback(rebuilt, first);
-      const continuation = await access.continueSharingData(copy);
+      const sharer = await sharerOf(access, index, copy);
       await access.remove(index.get(copy.id)!);
       const relaunched = accessOver(state);
-      const member = relaunched.index.get(continuation.id)!;
-      h.eq(relaunched.access.engineAppId(member), copy.id, 'precondition: the continuation shares the copy’s store, the copy itself deleted');
-      h.eq(await relaunched.access.hasSavedData(member), true, 'a relaunched launcher still finds the data through the continuation');
+      const member = relaunched.index.get(sharer.id)!;
+      h.eq(relaunched.access.engineAppId(member), copy.id, 'precondition: the sharer shares the copy’s store, the copy itself deleted');
+      h.eq(await relaunched.access.hasSavedData(member), true, 'a relaunched launcher still finds the data through the sharer');
       const second = await relaunched.access.fork(member, undefined, { data: 'copy' });
       h.eq(withEngine(state, second.id, NOTES, (engine) => engine.records.list('Notes').map((r) => r.title)), ['kept'], 'and a copy of it carries the row on');
       h.eq(await relaunched.access.hasSavedData(second), true, 'which that copy is known to hold');
@@ -241,10 +242,10 @@ export async function runSavedDataTests(h: Harness): Promise<void> {
     try {
       const spy = spiedRead(state);
       const real = createNodeHasSavedData(state.dir);
-      const { access } = accessOver(state, { hasSavedData: spy.read });
+      const { index, access } = accessOver(state, { hasSavedData: spy.read });
       const a = await installApp(access, 'a', NOTES);
       withEngine(state, 'a', NOTES, (engine) => engine.records.append('Notes', { title: 'kept' }));
-      const member = await access.continueSharingData(a);
+      const member = await sharerOf(access, index, a);
       h.eq([member.storageGroupId, access.engineAppId(member)], ['a', 'a'], 'precondition: the member resolves to the group store');
       h.eq(filesOf(state, member.id), [], 'precondition: the member has no store file of its own');
 
@@ -261,15 +262,15 @@ export async function runSavedDataTests(h: Harness): Promise<void> {
     const state = newDeviceState();
     try {
       const spy = spiedRead(state);
-      const { access } = accessOver(state, { hasSavedData: spy.read });
+      const { index, access } = accessOver(state, { hasSavedData: spy.read });
       const f1 = await access.install({ id: 'f', name: 'f', record: plainRecord('f'), bundleSource: 'V1', prompt: 'f V1' });
-      const member = await access.continueSharingData(f1);
+      const member = await sharerOf(access, index, f1);
       h.eq(
         [access.engineAppId(member), member.record.manifest.capabilities, (await access.timeline(member)).length],
         ['f', [], 1],
         'precondition: the member shares the founder store and branched at the one version, which declares no storage',
       );
-      const f2 = await access.update(f1, {
+      const f2 = await rebuild(access, f1, {
         record: { appId: 'f', name: 'f', manifest: { capabilities: ['storage'] }, schemaArtifact: NOTES },
         bundleSource: 'V2',
         prompt: 'f V2',
@@ -279,7 +280,7 @@ export async function runSavedDataTests(h: Harness): Promise<void> {
       h.eq(await access.hasSavedData(member), true, "the founder's record declares storage, so the member's answer finds the group's row");
       h.eq(spy.asked, ['f'], 'read from the group store');
 
-      await access.update(f2, { record: plainRecord('f'), bundleSource: 'V3', prompt: 'f V3' });
+      await rebuild(access, f2, { record: plainRecord('f'), bundleSource: 'V3', prompt: 'f V3' });
       const relaunched = accessOver(state, { hasSavedData: spy.read }).access;
       h.eq(await relaunched.hasSavedData(member), true, "with no record declaring storage now, the founder's V2 (newer than the member's branch point) still counts");
       h.eq(spy.asked, ['f', 'f'], 'so the group store was read again');

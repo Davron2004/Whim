@@ -36,7 +36,7 @@ import { useTokens } from '../ui/tokens';
 import { useTravelTarget } from '../ui/TravelLayer';
 import { makeStyles, READY_RISE_FROM, READY_STAGGER_MS, springConfig, springReachMs } from '../ui/tokens-pure';
 import type { InstalledApp } from './app-index';
-import { COPY, quotedWords } from './copy';
+import { COPY, quotedWords, sharesDataLine } from './copy';
 import KeyboardShell from './KeyboardShell';
 import { tileOf } from './tile-identity';
 
@@ -47,6 +47,8 @@ export interface ReadyPageProps {
   words: string;
   /** The run changed an app already on the home screen, rather than making one. */
   changed: boolean;
+  /** The names of the apps it shares its saved data with (`sharesDataWith`); none for most. */
+  sharesWith?: readonly string[];
   /** Opens the app from its tile. */
   onOpen: () => void;
   /** Back to Home; nothing is launched. */
@@ -124,7 +126,7 @@ function useReadyMotion(reduceMotion: boolean, landed: boolean): ReadyMotion {
 const lightOf = (light: EmberLight | null): Pick<EmberProps, 'state' | 'activity' | 'flicker' | 'from'> =>
   light === null ? { state: 'working', activity: RESTING_ACTIVITY } : emberFrom(light);
 
-export default function ReadyPage({ app, words, changed, onOpen, onDone }: Readonly<ReadyPageProps>) {
+export default function ReadyPage({ app, words, changed, sharesWith = [], onOpen, onDone }: Readonly<ReadyPageProps>) {
   const t = useTokens();
   const s = styles(t);
   const tile = tileOf(app);
@@ -198,6 +200,11 @@ export default function ReadyPage({ app, words, changed, onOpen, onDone }: Reado
         <Text type="callout" color="text-2" style={s.centered}>
           {changed ? COPY.readyChanged : COPY.readyOnHome}
         </Text>
+        {sharesWith.length > 0 ? (
+          <Text type="footnote" color="text-2" style={s.centered}>
+            {sharesDataLine(app.name, sharesWith)}
+          </Text>
+        ) : null}
       </Animated.View>
     </KeyboardShell>
   );

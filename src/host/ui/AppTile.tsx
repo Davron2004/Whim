@@ -370,6 +370,8 @@ export interface AppTileProps {
   /** "Example" on a seeded app, "Copy" on a copy, "2 didn't work" on the collapsed cell. */
   example?: boolean;
   copy?: boolean;
+  /** "Shares data": the app reads and writes the same saved data as another. */
+  sharesData?: boolean;
   count?: number;
   activity?: number;
   flicker?: FlickerPulse;
@@ -515,6 +517,7 @@ export function AppTile({
   glyph,
   example,
   copy,
+  sharesData,
   count,
   activity,
   flicker,
@@ -536,7 +539,7 @@ export function AppTile({
   const s = cellStyles(t);
   const press = usePressFeedback('chip', t);
   const ref = useRef<PressableInstance>(null);
-  const line: StateLine | null = stateLine(state, { example, copy, count, stuck });
+  const line: StateLine | null = stateLine(state, { example, copy, sharesData, count, stuck });
 
   const lift = useSharedValue(1);
   useEffect(() => {

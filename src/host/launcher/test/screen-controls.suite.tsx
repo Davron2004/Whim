@@ -25,6 +25,7 @@ import { FirstRunSheet } from '../FirstRunSheet';
 import AgeScreen from '../AgeScreen';
 import { DescribePage } from '../DescribePage';
 import { PlanPage } from '../PlanPage';
+import { OlderVersionPage } from '../OlderVersionPage';
 import { MakingSheet } from '../MakingSheet';
 import { describeStep, planStep } from '../prompt-flow';
 import MakingPage from '../MakingPage';
@@ -73,6 +74,7 @@ const cases: Record<Exclude<ScreenKind, 'home' | 'app' | 'dev'>, { label: Exit; 
   terms: { label: COPY.consentDecline, render: leave => <FirstRunSheet visible language="en" onLanguageChange={noop} termsDue consentDue onAgree={noop} onClose={leave} />, sheet: true },
   consent: { label: COPY.consentDecline, render: leave => <FirstRunSheet visible language="en" onLanguageChange={noop} termsDue={false} consentDue onAgree={noop} onClose={leave} />, sheet: true },
   describe: { label: COPY.sheetClose, render: leave => sheeted(leave, <DescribePage text="" onChangeText={noop} onContinue={noop} />), sheet: true },
+  'older-version': { label: COPY.backLabel, render: leave => sheeted(noop, <OlderVersionPage screen={{ kind: 'older-version', editing: SCREEN_APP, text: 'Bigger numbers', ask: 'where', standing: { current: { id: 'v1', number: 1 }, newest: { id: 'v2', number: 2 } } }} onBack={leave} onNewest={noop} onCopy={noop} onAnswer={noop} />), sheet: true },
   plan: { label: COPY.backLabel, render: leave => sheeted(noop, <PlanPage screen={planStep(describeStep(undefined, 'Timer'))} onBack={leave} onAnswer={noop} onChangeRow={noop} onMake={noop} onTryAgain={noop} onMakeInstead={noop} />), sheet: true },
   making: { label: COPY.sheetClose, render: leave => sheeted(leave, <MakingPage name="Timer" changing={false} words="A timer" stage={null} delivering={false} signals={null} now={0} activity={0} onStop={noop} />), sheet: true },
   ready: { label: COPY.readyDone, render: leave => sheeted(leave, <ReadyPage app={SCREEN_APP} words="A timer" changed={false} onOpen={noop} onDone={leave} />), sheet: true },

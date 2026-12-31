@@ -39,13 +39,15 @@ import { useTravelSource } from '../ui/TravelLayer';
 import { buttonMetrics, CHIP, iconBesideText, makeStyles, PRESS_RETENTION, springConfig, staggerDelay, timingOf } from '../ui/tokens-pure';
 import { timing } from '../ui/motion';
 import WhimProse from '../ui/whim-prose/WhimProse';
-import { REFLOW, REFLOW_REDUCED, TilePlate } from '../ui/AppTile';
+import { REFLOW, REFLOW_REDUCED } from '../ui/AppTile';
 import type { InstalledApp } from './app-index';
-import { COPY, editingEyebrow, planHeadline, planMakeHeader, quotedWords, workingPlanPhrase } from './copy';
+import { ChangingLine } from './ChangingLine';
+import { COPY, planHeadline, planMakeHeader, quotedWords, workingPlanPhrase } from './copy';
 import { FlowNoticeBlock } from './FlowNoticeBlock';
 import KeyboardShell from './KeyboardShell';
 import { answerSummary, foldedAt, isAnswered, type BlockExtent } from './plan-questions';
 import {
+  onCopy,
   OTHER_ANSWER_MAX_CHARS,
   planBackAction,
   showsChips,
@@ -57,7 +59,6 @@ import {
   type PlanScreen,
 } from './prompt-flow';
 import { useRetryGate } from './refusal-window';
-import { tileOf } from './tile-identity';
 
 /** The radio or checkbox drawn at the start of an option row. */
 const MARK = 24;
@@ -96,7 +97,6 @@ export interface PlanPageProps {
 
 const styles = makeStyles((t) => ({
   content: { paddingHorizontal: LAYOUT.gutter, paddingBottom: SPACE[4], gap: SPACE[4] },
-  changing: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: SPACE[2] },
   footer: { paddingHorizontal: LAYOUT.gutter, paddingTop: LAYOUT.actionAreaTop, paddingBottom: LAYOUT.actionAreaBottom, gap: SPACE[3] },
   section: { gap: SPACE[3] },
   question: { gap: SPACE[2] },
@@ -144,20 +144,6 @@ const styles = makeStyles((t) => ({
   card: { gap: SPACE[2], padding: LAYOUT.cardPadding, backgroundColor: t.colors['sheet-group'], borderRadius: RADII.lg.radius, borderCurve: 'continuous' as const },
   skeletonChips: { flexDirection: 'row' as const, gap: SPACE[2], marginTop: SPACE[2] },
 }));
-
-/** The app being changed: its 24 pt tile and "Changing <name>". */
-function ChangingLine({ app }: Readonly<{ app: InstalledApp }>) {
-  const s = styles(useTokens());
-  const tile = tileOf(app);
-  return (
-    <View style={s.changing}>
-      <TilePlate size="inline" state="ready" tint={tile.tint} glyph={tile.icon} />
-      <Text type="callout" color="text-2">
-        {editingEyebrow(app.name)}
-      </Text>
-    </View>
-  );
-}
 
 /** A request the page needed and did not get: a connection problem is said plainly, never as an
  *  error (system.md §8); anything else is. */
@@ -579,7 +565,7 @@ export function PlanPage({ screen, editing, onBack, onAnswer, onChangeRow, onMak
           </View>
         }
       >
-        {editing ? <ChangingLine app={editing} /> : null}
+        {editing ? <ChangingLine app={editing} copy={onCopy(screen)} /> : null}
         <Text type="title1">{COPY.planLimitHeadline}</Text>
         {quoted}
         <Text>{screen.limit.reason}</Text>
@@ -622,7 +608,7 @@ export function PlanPage({ screen, editing, onBack, onAnswer, onChangeRow, onMak
         </View>
       }
     >
-      {editing ? <ChangingLine app={editing} /> : null}
+      {editing ? <ChangingLine app={editing} copy={onCopy(screen)} /> : null}
       <Text type="title1">{planHeadline(changing)}</Text>
       {quoted}
       {showChoices ? (

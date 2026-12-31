@@ -9,6 +9,7 @@ import type React from 'react';
 import TestRenderer from 'react-test-renderer';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { Harness } from './harness';
+import { rebuild } from './change-rig';
 import { COLORS, TYPE_SCALE } from '../../../design/tokens';
 import { COPY } from '../copy';
 import { Icon } from '../../ui/Icon';
@@ -261,7 +262,7 @@ export async function runWhimSheetUiTests(h: Harness): Promise<void> {
       await waitFor(() => showing(tree, HistoryScreen), 'History, for the store it reads');
       const access: StoreAccess = tree.root.findByType(HistoryScreen).props.access;
       await TestRenderer.act(async () => {
-        for (let i = 2; i <= 102; i++) await access.update(app, { record: app.record, bundleSource: `V${i}`, prompt: `change ${i}` });
+        for (let i = 2; i <= 102; i++) await rebuild(access, app, { record: app.record, bundleSource: `V${i}`, prompt: `change ${i}` });
       });
       const chain = await listVersions(access, app);
       h.eq(chain.length, 102, 'setup: 102 versions, more than the store lists by default');

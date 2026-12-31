@@ -144,15 +144,13 @@ entry's own launcher `id`. Absent = own group (today's per-app behavior, unchang
 27. `engineAppId(entry)` resolves `entry.storageGroupId ?? entry.id` — a grouped entry's engine
     appId is the founder's id (so its realm reads/writes the founder's database); an ungrouped
     entry's engine appId is still its own id, exactly as before this change.
-28. `continueSharingData(entry)` (a rewind continuation, the only sharing path) copies the
-    parent's storage group onto the new entry: `newEntry.storageGroupId === (entry.storageGroupId
-    ?? entry.id)` — the founder's own id when the parent itself is ungrouped, or the parent's
-    existing group id when the parent is already a member.
+28. Nothing sets `storageGroupId` any more: a change asked for on an older version lands on the
+    newest version or on a copy (`landChange`). Entries an older build wrote with one keep it;
+    suites write them as it did (`change-rig.ts#sharerOf`).
 29. `fork(entry, versionId, opts?)` — "Make a copy", with any options — never sets
     `storageGroupId`: the copy is its own group (`data-copy.suite.ts` exercises every option).
-30. Group membership is immutable after creation: no API mutates `storageGroupId` post-creation;
-    a continuation of a continuation still resolves to the ORIGINAL founder's id (grouping is
-    transitive through the founder, never re-rooted at an intermediate member).
+30. Group membership is immutable after creation: no API mutates `storageGroupId`, and every
+    member resolves to the ORIGINAL founder's id, never to another member's.
 31. `AppIndex.storageRefCount(groupId)` counts installed entries whose
     `(a.storageGroupId ?? a.id) === groupId` — mirrors `refCount`'s idiom for the version-store
     repo, keyed on the storage field instead.

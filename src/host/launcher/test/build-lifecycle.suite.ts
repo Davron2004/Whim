@@ -12,10 +12,11 @@
  */
 
 import { Harness } from './harness';
+import { changeFrom, rebuild } from './change-rig';
 import { MapKVBackend } from '../../version-store';
 import { AttemptInFlight, PendingBuildStore } from '../pending-builds';
 import type { InstalledApp } from '../app-index';
-import { StoreAccess, type InstallSpec, type UpdateSpec } from '../store-access';
+import { StoreAccess, type Change, type InstallSpec, type UpdateSpec } from '../store-access';
 import {
   deliverAndSettle,
   deliverResult,
@@ -32,7 +33,8 @@ import {
   startPendingBuild,
 } from '../build-lifecycle';
 import { RunJournalStore } from '../run-journal';
-import { EMPTY_RUN_AGGREGATES, STALL_MS, livenessOf, withStreamEvent } from '../prompt-flow';
+import { EMPTY_RUN_AGGREGATES, STALL_MS, changeOf, livenessOf, withStreamEvent } from '../prompt-flow';
+import { attemptName } from '../grid-composition';
 import { sampleLive } from '../home-live';
 import type { MakingScreen, RunSignals } from '../prompt-flow';
 import { makingProgress } from '../making-progress';
@@ -66,7 +68,7 @@ function fakeAccess(opts: {
   onInstall?: (spec: InstallSpec) => void;
   installThrows?: boolean;
   installs?: InstallSpec[];
-  updates?: { entry: InstalledApp; spec: UpdateSpec }[];
+  landings?: { change: Change; spec: UpdateSpec }[];
 }): StoreAccess {
   return {
     install: async (spec: InstallSpec) => {
@@ -75,9 +77,9 @@ function fakeAccess(opts: {
       if (opts.installThrows) throw new Error('device storage went away mid-install');
       return installedFrom(spec);
     },
-    update: async (entry: InstalledApp, spec: UpdateSpec) => {
-      opts.updates?.push({ entry, spec });
-      return { ...entry, record: spec.record };
+    landChange: async (change: Change, spec: UpdateSpec) => {
+      opts.landings?.push({ change, spec });
+      return { ...change.app, record: spec.record };
     },
   } as unknown as StoreAccess;
 }
@@ -112,6 +114,8 @@ const APP: InstalledApp = {
   lineageId: 'main',
 };
 
+const CHANGE: Change = { app: APP, base: { versionId: 'snap-1' } };
+
 export async function runBuildLifecycleTests(h: Harness): Promise<void> {
   // ── the id is decided before the request goes out, and delivery reuses it ────────────────────
 
@@ -129,9 +133,18 @@ export async function runBuildLifecycleTests(h: Harness): Promise<void> {
 
   await h.test('start: a rebuild reuses the app’s OWN id — minting a fresh one would fork it', async () => {
     const store = new PendingBuildStore(new MapKVBackend());
-    const id = startPendingBuild(store, { editing: APP, text: 'add a dark mode' });
+    const id = startPendingBuild(store, { change: CHANGE, text: 'add a dark mode' });
     h.eq(id, APP.id, 'the attempt writes to the app it rebuilds, not to a new app');
-    h.eq(store.get(id)!.editingAppId, APP.id, 'and the record is marked as a rebuild');
+    h.eq([store.get(id)!.editingAppId, store.get(id)!.baseVersionId, store.get(id)!.copyOf], [APP.id, 'snap-1', undefined], 'and the record is marked as a rebuild, naming the version it is made from');
+  });
+
+  await h.test('start: a change asked for on a copy is a tile of its own, under a new id and the app’s name, its record saying what it copies', async () => {
+    const store = new PendingBuildStore(new MapKVBackend());
+    const id = startPendingBuild(store, { change: { app: APP, base: { versionId: 'snap-1', copy: 'copy' } }, text: 'add a dark mode' });
+    h.ok(id !== APP.id, 'the attempt writes to an app that is not there yet');
+    const rec = store.get(id)!;
+    h.eq([rec.editingAppId, rec.baseVersionId, rec.copyOf, rec.workingTitle], [undefined, 'snap-1', { id: APP.id, data: 'copy' }, APP.name], 'and its record says which app, version and data the copy begins as');
+    h.eq(attemptName(rec), APP.name, 'the tile is named as the copy will be, not from the words of the change');
   });
 
   await h.test('start: two new-install attempts never share an id', async () => {
@@ -145,12 +158,12 @@ export async function runBuildLifecycleTests(h: Harness): Promise<void> {
   await h.test('start: a second change of an app whose change is still running is refused and writes nothing; once that run settles, the app takes the next one', async () => {
     const kv = new MapKVBackend();
     const store = new PendingBuildStore(kv);
-    const id = startPendingBuild(store, { editing: APP, text: 'add a dark mode' });
+    const id = startPendingBuild(store, { change: CHANGE, text: 'add a dark mode' });
     const lease = store.activateAttempt(id);
     const before = [kv.getString(`pending:${id}`), kv.getString('pending:order')];
     let refused: unknown;
     try {
-      startPendingBuild(store, { editing: APP, text: 'make it purple' });
+      startPendingBuild(store, { change: CHANGE, text: 'make it purple' });
     } catch (error) {
       refused = error;
     }
@@ -159,7 +172,7 @@ export async function runBuildLifecycleTests(h: Harness): Promise<void> {
     h.ok(store.isCurrentAttempt(lease), 'the first change still owns the id');
     let retry: unknown;
     try {
-      startPendingBuild(store, { editing: APP, text: 'add a dark mode', reuseId: id });
+      startPendingBuild(store, { change: CHANGE, text: 'add a dark mode', reuseId: id });
     } catch (error) {
       retry = error;
     }
@@ -168,7 +181,7 @@ export async function runBuildLifecycleTests(h: Harness): Promise<void> {
 
     store.setFailed(id, { reason: 'The change did not build.' });
     store.releaseAttempt(lease);
-    h.eq(store.get(startPendingBuild(store, { editing: APP, text: 'make it purple' }))?.prompt, 'make it purple', 'a settled change leaves the app free for the next one');
+    h.eq(store.get(startPendingBuild(store, { change: CHANGE, text: 'make it purple' }))?.prompt, 'make it purple', 'a settled change leaves the app free for the next one');
   });
 
   await h.test('delivery: the installed app keeps the id allocated at generation start', async () => {
@@ -188,20 +201,11 @@ export async function runBuildLifecycleTests(h: Harness): Promise<void> {
 
   await h.test('delivery: an edit is an in-place update, not an install under the attempt id', async () => {
     const store = new PendingBuildStore(new MapKVBackend());
-    const updates: { entry: InstalledApp; spec: UpdateSpec }[] = [];
-    const id = startPendingBuild(store, { editing: APP, text: 'add a dark mode' });
-    const access = fakeAccess({ updates });
-    // `isAtTip` reads the entry's own history; a rebuild that is at its tip updates in place.
-    const atTip = {
-      ...access,
-      timeline: async () => [{ id: 'snap-1' }],
-      history: async () => [{ id: 'snap-1' }],
-      activeId: async () => 'snap-1',
-    } as unknown as StoreAccess;
-    const delivered = await deliverResult({ access: atTip, appId: id, editing: APP, text: 'add a dark mode', wire: WIRE });
+    const landings: { change: Change; spec: UpdateSpec }[] = [];
+    const id = startPendingBuild(store, { change: CHANGE, text: 'add a dark mode' });
+    const delivered = await deliverResult({ access: fakeAccess({ landings }), appId: id, change: CHANGE, text: 'add a dark mode', wire: WIRE });
     h.eq(delivered.id, APP.id, 'the rebuilt app keeps its own identity');
-    h.eq(updates.length, 1, 'and the delivery was an update');
-    h.eq(updates[0].entry.id, APP.id, 'onto the entry being rebuilt');
+    h.eq(landings.map(({ change }) => change), [CHANGE], 'and the delivery landed the change the attempt carried, from the version it was made from');
   });
 
   // ── the tile: assigned at delivery from the wire's declaration, kept by every rebuild ─────────
@@ -220,23 +224,22 @@ export async function runBuildLifecycleTests(h: Harness): Promise<void> {
     const { index, access } = realAccess();
     const store = new PendingBuildStore(new MapKVBackend());
     const installed = await deliverNew(store, access, { tint: 'violet', icon: 'music' });
-    const rebuildId = startPendingBuild(store, { editing: installed, text: 'make it louder' });
-    await deliverAndSettle(store, { access, appId: rebuildId, editing: installed, text: 'make it louder', wire: wireDeclaring({ tint: ['berry'], icon: 'coffee' }) });
+    const rebuildId = startPendingBuild(store, { change: await changeFrom(access, installed), text: 'make it louder' });
+    await deliverAndSettle(store, { access, appId: rebuildId, change: await changeFrom(access, installed), text: 'make it louder', wire: wireDeclaring({ tint: ['berry'], icon: 'coffee' }) });
     h.eq((await access.history(installed)).length, 2, 'precondition: the rebuild landed on the same app');
     h.eq(tileOf(index.get(installed.id)!), { tint: 'violet', icon: 'music' }, 'the tile did not move');
   });
 
-  await h.test('tile: a behind-tip rebuild continues as a new entry with a copy’s tile, and the original keeps its own', async () => {
+  await h.test('tile: a change landing on a copy gives it a copy’s tile, and the original keeps its own', async () => {
     const { index, access } = realAccess();
     const store = new PendingBuildStore(new MapKVBackend());
     const installed = await deliverNew(store, access, { tint: 'violet', icon: 'music' });
-    const first = await access.activeId(installed);
-    await deliverAndSettle(store, { access, appId: installed.id, editing: installed, text: 'v2', wire: wireDeclaring({ tint: 'violet', icon: 'music' }) });
-    await access.rollback(installed, first!);
-    const continued = await deliverAndSettle(store, { access, appId: installed.id, editing: index.get(installed.id)!, text: 'v3', wire: wireDeclaring({ tint: 'violet', icon: 'music' }) });
-    h.ok(continued.id !== installed.id, 'precondition: behind its tip, the change continued as a new entry');
-    h.eq(tileOf(index.get(continued.id)!).icon, 'music', 'the continuation draws the same glyph');
-    h.ok(tileOf(index.get(continued.id)!).tint !== 'violet', 'in another tint, so the two tiles are told apart');
+    const change = await changeFrom(access, installed, 'fresh');
+    const id = startPendingBuild(store, { change, text: 'v2' });
+    const copied = await deliverAndSettle(store, { access, appId: id, change, text: 'v2', wire: wireDeclaring({ tint: 'violet', icon: 'music' }) });
+    h.eq(copied.id, id, 'the copy takes the id its attempt held');
+    h.eq(tileOf(index.get(copied.id)!).icon, 'music', 'the copy draws the same glyph');
+    h.ok(tileOf(index.get(copied.id)!).tint !== 'violet', 'in another tint, so the two tiles are told apart');
     h.eq(tileOf(index.get(installed.id)!), { tint: 'violet', icon: 'music' }, 'the original is unchanged');
   });
 
@@ -259,26 +262,40 @@ export async function runBuildLifecycleTests(h: Harness): Promise<void> {
     h.eq(tileOf(index.get(id)!).tint, fallbackTint(id), `the fallback, not ${other}, whose own light value the colour is`);
   });
 
-  await h.test('rebuild: at tip it updates the app in place; behind its tip it continues through the sharing seam (#52 D2)', async () => {
-    const store = new PendingBuildStore(new MapKVBackend());
-    const updates: { entry: InstalledApp; spec: UpdateSpec }[] = [];
-    const forked: InstalledApp = { ...APP, id: 'app-fork' };
-    const continueCalls: unknown[][] = [];
-    const atTip = { ...fakeAccess({ updates }), timeline: async () => [{ id: 'snap-1' }], activeId: async () => 'snap-1' } as unknown as StoreAccess;
-    const behindTip = {
-      ...fakeAccess({ updates }),
-      timeline: async () => [{ id: 'snap-2' }, { id: 'snap-1' }],
-      activeId: async () => 'snap-1',
-      continueSharingData: async (...args: unknown[]) => { continueCalls.push(args); return forked; },
-    } as unknown as StoreAccess;
-    const id = startPendingBuild(store, { editing: APP, text: 'add a dark mode' });
-    await deliverResult({ access: atTip, appId: id, editing: APP, text: 'add a dark mode', wire: WIRE });
-    await deliverResult({ access: behindTip, appId: id, editing: APP, text: 'add a dark mode', wire: WIRE });
-    h.eq(updates[0]?.entry.id, APP.id, 'the at-tip rebuild updated the app itself');
-    // Decision #52 D2: the continuation keeps the user's data, through the one seam that shares it.
-    h.eq(continueCalls.length, 1, 'the behind-tip rebuild continued once, through the sharing seam');
-    h.eq((continueCalls[0]?.[0] as InstalledApp | undefined)?.id, APP.id, 'it continued the app being edited');
-    h.eq(updates[1]?.entry.id, forked.id, 'and the update went onto the fork');
+  // ── where a change lands is decided by the version it was made from (#211) ───────────────────
+
+  /** An app with two versions, on its newest. */
+  async function twoVersions() {
+    const { index, access } = realAccess();
+    const app = await access.install({ id: 'app-1', name: 'Brew Timer', record: { appId: 'app-1', name: 'Brew Timer', manifest: { capabilities: [] } }, bundleSource: 'V1', prompt: 'p1' });
+    const v1 = (await access.activeId(app))!;
+    await rebuild(access, app, { record: app.record, bundleSource: 'V2', prompt: 'p2' });
+    return { index, access, app, v1, v2: (await access.activeId(app))! };
+  }
+  const versionIds = async (access: StoreAccess, app: InstalledApp) => (await access.timeline(app)).map((version) => version.id);
+
+  await h.test('landing: a change made from the newest version lands after it, though the person went back while it was made', async () => {
+    const { index, access, app, v1, v2 } = await twoVersions();
+    const change = await changeFrom(access, app);
+    await access.rollback(app, v1);
+    const landed = await deliverResult({ access, appId: app.id, change, text: 'add a chime', wire: WIRE });
+    h.eq([landed.id, index.list().length], [app.id, 1], 'it is the app’s own next version, and no second app appears');
+    const [v3, ...rest] = await versionIds(access, app);
+    h.eq(rest, [v2, v1], 'after the version it was made from; the one the person went back to is still listed');
+    h.eq([await access.activeId(app), (await access.history(app)).map((version) => version.id)], [v3, [v3, v2, v1]], 'the app is on it, and it follows version 2, not version 1');
+  });
+
+  await h.test('landing: a change asked for on a copy of an older version is made from that version, though the app went to its newest meanwhile', async () => {
+    const { index, access, app, v1, v2 } = await twoVersions();
+    await access.rollback(app, v1);
+    const change = await changeFrom(access, app, 'fresh');
+    await access.rollback(app, v2);
+    const landed = await deliverResult({ access, appId: 'app-copy', change, text: 'add a chime', wire: WIRE });
+    const [own, ...from] = (await access.history(landed)).map((version) => version.id);
+    h.eq([landed.id, from], ['app-copy', [v1]], 'the copy’s line is version 1, then the change');
+    h.eq([await access.activeId(landed), landed.forkedFrom?.id], [own, app.id], 'it is on the change, made from the app');
+    h.eq([await versionIds(access, app), await access.activeId(app)], [[v2, v1], v2], 'the app gained no version and lost none');
+    h.eq(index.list().map((entry) => entry.storageGroupId), [undefined, undefined], 'and neither shares saved data');
   });
 
   await h.test('pre-tint record: a rebuild keeps the tile it showed (its fallback, a stray colour ignored), though the wire ranks another tint', async () => {
@@ -295,7 +312,7 @@ export async function runBuildLifecycleTests(h: Harness): Promise<void> {
     index.put(legacy);
     const before = tileOf(index.get(installed.id)!);
     h.eq(before.tint, fallbackTint(installed.id), 'precondition: it reads the fallback tint, not the colour');
-    await deliverAndSettle(store, { access, appId: installed.id, editing: legacy, text: 'add a dark mode', wire: wireDeclaring({ tint: other, icon: 'music' }) });
+    await deliverAndSettle(store, { access, appId: installed.id, change: await changeFrom(access, legacy), text: 'add a dark mode', wire: wireDeclaring({ tint: other, icon: 'music' }) });
     h.eq(tileOf(index.get(installed.id)!), before, 'the tile it showed is kept');
     h.eq(index.get(installed.id)?.tint, before.tint, 'and is now written down on the entry');
   });
@@ -320,22 +337,17 @@ export async function runBuildLifecycleTests(h: Harness): Promise<void> {
 
   await h.test('guard: a delivered stub bundle never reaches update on a rebuild, either', async () => {
     const store = new PendingBuildStore(new MapKVBackend());
-    const updates: { entry: InstalledApp; spec: UpdateSpec }[] = [];
-    const id = startPendingBuild(store, { editing: APP, text: 'add a dark mode' });
-    const atTip = {
-      ...fakeAccess({ updates }),
-      timeline: async () => [{ id: 'snap-1' }],
-      activeId: async () => 'snap-1',
-    } as unknown as StoreAccess;
+    const landings: { change: Change; spec: UpdateSpec }[] = [];
+    const id = startPendingBuild(store, { change: CHANGE, text: 'add a dark mode' });
     const stub = { ...WIRE, bundle: '(()=>{ /* stub bundle */ })();' };
     let threw: unknown;
     try {
-      await deliverResult({ access: atTip, appId: id, editing: APP, text: 'add a dark mode', wire: stub });
+      await deliverResult({ access: fakeAccess({ landings }), appId: id, change: CHANGE, text: 'add a dark mode', wire: stub });
     } catch (e) {
       threw = e;
     }
     h.ok(threw instanceof EmptyBundleError, 'refused before update, same as the new-install path');
-    h.eq(updates, [], 'access.update is never called — the app being rebuilt keeps its working version');
+    h.eq(landings, [], 'access.landChange is never called — the app being rebuilt keeps its working version');
   });
 
   await h.test('guard: a valid bundle still installs exactly as before', async () => {
@@ -410,10 +422,10 @@ export async function runBuildLifecycleTests(h: Harness): Promise<void> {
     await h.throws(() => deliverAndSettle(dying, { access, appId: id, text: 'a new app', wire: WIRE }), 'the process died', 'the death');
     h.eq([index.get(id)?.name, store.get(id)?.state], ['Tip Splitter', 'building'], 'precondition: the app and its building record coexist');
     const waiting = startPendingBuild(store, { text: 'another app' });
-    const change = startPendingBuild(store, { editing: index.get(id)!, text: 'a change', reuseId: `${id}-other` });
+    const change = startPendingBuild(store, { change: await changeFrom(access, index.get(id)!), text: 'a change', reuseId: `${id}-other` });
 
     const relaunched = new PendingBuildStore(kv);
-    settleDeliveredAttempts(relaunched, journal, index);
+    await settleDeliveredAttempts(relaunched, journal, index, access);
     relaunched.demoteBuildingToInterrupted();
     h.eq(relaunched.get(id), null, 'the delivered attempt is gone, not shown as stopped');
     h.eq(index.get(id)?.name, 'Tip Splitter', 'and the app it made stands');
@@ -421,14 +433,41 @@ export async function runBuildLifecycleTests(h: Harness): Promise<void> {
     h.eq([waiting, change].map((other) => relaunched.get(other)?.state), ['interrupted', 'interrupted'], 'an attempt with no app, and a change of an app, are interrupted as before');
   });
 
-  await h.test('launch: a change interrupted under its app’s own id is never taken for a delivery', async () => {
-    const kv = new MapKVBackend();
-    const index = new AppIndex(kv);
-    index.put(APP);
-    const store = new PendingBuildStore(kv);
-    h.eq(startPendingBuild(store, { editing: APP, text: 'bigger numbers' }), APP.id, 'precondition: the change’s record has the app’s id');
-    settleDeliveredAttempts(store, new RunJournalStore(kv), index);
-    h.eq(store.get(APP.id)?.prompt, 'bigger numbers', 'the change keeps its record, to try again');
+  for (const copy of [undefined, 'fresh'] as const) {
+    const what = copy ? 'change asked for on a copy' : 'change';
+    await h.test(`launch: a ${what} that landed just before Whim closed stands, and one still being made is interrupted`, async () => {
+      const { index, access, app, v1, v2 } = await twoVersions();
+      const kv = new MapKVBackend();
+      const store = new PendingBuildStore(kv);
+      const journal = new RunJournalStore(kv);
+      const change = await changeFrom(access, app, copy);
+      const id = startPendingBuild(store, { change, text: 'add a chime' });
+      journal.create(id);
+      journal.appendStage(id, 'plan');
+      await access.rollback(app, v1); // the person went back while it was made: no delivery either
+      const relaunch = async () => {
+        const relaunched = new PendingBuildStore(kv);
+        await settleDeliveredAttempts(relaunched, journal, index, access);
+        relaunched.demoteBuildingToInterrupted();
+        return relaunched.get(id)?.state;
+      };
+      h.eq([await relaunch(), await versionIds(access, app), index.list().length], ['interrupted', [v2, v1], 1], 'killed before it landed: its record says so, to try again, and nothing of it is there');
+
+      startPendingBuild(store, { change, text: 'add a chime', reuseId: id });
+      await deliverResult({ access, appId: id, change, text: 'add a chime', wire: WIRE }); // the process dies before the record goes
+      const versions = await versionIds(access, index.get(id)!);
+      h.eq(await relaunch(), undefined, 'killed after it landed: no record is left to read as interrupted, or to make it a second time');
+      h.eq([journal.get(id), journal.getLastRun(id)?.length], [null, 1], 'its journal is its app’s last-run report');
+      h.eq([await versionIds(access, index.get(id)!), index.list().length], [versions, copy ? 2 : 1], 'and what landed stands');
+    });
+  }
+
+  await h.test('launch: a change recorded by an older Whim, naming no version, is never taken for a delivery', async () => {
+    const { index, access, app } = await twoVersions();
+    const store = new PendingBuildStore(new MapKVBackend());
+    store.create({ id: app.id, prompt: 'bigger numbers', workingTitle: 'bigger numbers', editingAppId: app.id });
+    await settleDeliveredAttempts(store, new RunJournalStore(new MapKVBackend()), index, access);
+    h.eq(store.get(app.id)?.prompt, 'bigger numbers', 'the change keeps its record, to try again');
   });
 
   await h.test('failure: the record is persisted as failed with its payload, never deleted', async () => {
@@ -622,7 +661,7 @@ export async function runBuildLifecycleTests(h: Harness): Promise<void> {
     h.eq(screen.answers, {}, 'and no answers are put in the user’s mouth');
     h.eq(screen.stage, null, 'the run starts from nothing observed');
     h.ok(screen.editing === undefined, 'a new-install retry edits no app');
-    h.eq(retryBuildScreen(store.get(id)!, APP).editing, APP, 'a rebuild retry stays scoped to its app');
+    h.eq(changeOf(retryBuildScreen(store.get(id)!, CHANGE)), CHANGE, 'a rebuild retry stays scoped to its app and the version it is made from');
   });
 
   // ── the stream loop's journal writes and derived signals (generation-run-journal; build-liveness B1/B4) ──

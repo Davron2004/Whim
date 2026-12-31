@@ -41,7 +41,7 @@ import { AppIndex, InstalledApp } from './app-index';
 import { AppBusy, runAppOp } from './app-busy';
 import { runFork } from './fork-op';
 import type { AppBusyMap } from './app-busy';
-import { AppGoneError, StoreAccess, type ActiveEdit, type ForkOptions } from './store-access';
+import { AppGoneError, StoreAccess, type ChangeBase, type ForkOptions, type VersionEdit } from './store-access';
 import { DataCopyJournal } from './data-copy-journal';
 import { AttemptInFlight, PendingBuildStore } from './pending-builds';
 import type { PendingAttemptLease, PendingBuildFailure, PendingBuildRecord, PendingBuildView, PendingFailureCause, PendingFailureRemedy } from './pending-builds';
@@ -60,7 +60,7 @@ import {
 } from './build-lifecycle';
 import { APP_CONTEXT_DESCRIPTION_MAX_CHARS, buildGenerateRequest, buildRewriteAppContext } from './generation-request';
 import { seedFirstRun, SeedSpec } from './seed';
-import { COPY, LEGAL_COPY, changedTitle, crashFixWords, readyTitle } from './copy';
+import { COPY, LEGAL_COPY, changedTitle, copyOfName, copyReadyTitle, crashFixWords, readyTitle } from './copy';
 import { ORB_DISC, ORB_TARGET, ORB_TARGET_EDGE, chromeInsetBottom } from './orb-geometry';
 import HomeScreen from './HomeScreen';
 import { MiniAppStage, type MiniAppLaunch } from './MiniAppView';
@@ -70,11 +70,12 @@ import AdvancedScreen from './AdvancedScreen';
 import NativeStack, { type StackEntry } from './NativeStack';
 import HistoryScreen from './HistoryScreen';
 import { DescribePage } from './DescribePage';
+import { OlderVersionPage } from './OlderVersionPage';
 import { PlanPage } from './PlanPage';
 import { FirstRunSheet } from './FirstRunSheet';
 import { MakingSheet, type SheetContent } from './MakingSheet';
 import { runningVersion, WhimReportPage, WhimSheet, type RunningVersion } from './WhimSheet';
-import { listVersions } from './history-logic';
+import { listVersions, onOlderVersion, sharesDataWith, versionStanding, type VersionStanding } from './history-logic';
 import { VersionSwitches } from './version-switches';
 import MakingPage from './MakingPage';
 import ReadyPage from './ReadyPage';
@@ -109,6 +110,7 @@ import {
   RUN_SIGNAL_TICK_MS,
   acceptClarifyQuestions,
   backToDescribe,
+  changeOf,
   clarificationsFrom,
   clarifyLimitOf,
   delegatedAnswers,
@@ -117,6 +119,7 @@ import {
   isClarifySkip,
   makingStep,
   missingRequest,
+  onCopy,
   pageKeyOf,
   planStep,
   readyStep,
@@ -130,7 +133,7 @@ import {
   withQuestions,
   withStreamEvent,
 } from './prompt-flow';
-import type { DescribeScreen, FlowLimit, FlowNotice, FlowQuestion, FlowScreen, MakingScreen, PlanProblem, PlanScreen, RunSignals } from './prompt-flow';
+import type { DescribeScreen, FlowLimit, FlowNotice, FlowQuestion, FlowScreen, MakingScreen, OlderVersionScreen, PlanProblem, PlanScreen, RunSignals } from './prompt-flow';
 import { fallbackNotice, terminalFallbackOf } from './wire-fallback';
 import { PROTOCOL_LEVEL } from './wire-headers';
 import { FlowRequests, onlyOnStep } from './flow-request';
@@ -298,12 +301,26 @@ type Screen =
 
 type AppScreen = Extract<Screen, { kind: 'app' }>;
 
-/** The making sheet's pages a change can show over its running app: its Describe and Plan, and the
+/** The making sheet's pages that hold a description not made yet, whose words a close keeps. */
+type DraftPage = Extract<Screen, { kind: 'describe' | 'older-version' | 'plan' }>;
+
+function isDraftPage(screen: Screen): screen is DraftPage {
+  return screen.kind === 'describe' || screen.kind === 'older-version' || screen.kind === 'plan';
+}
+
+/** The making sheet's pages a change can show over its running app: those before it is made, and the
  *  Failure page of a change that failed while the app ran. Making never does: a change made from the
  *  running app collapses into the orb. */
-function overApp(screen: Screen): screen is Extract<Screen, { kind: 'describe' | 'plan' | 'failure' }> {
-  return screen.kind === 'describe' || screen.kind === 'plan' || screen.kind === 'failure';
+function overApp(screen: Screen): screen is DraftPage | Extract<Screen, { kind: 'failure' }> {
+  return isDraftPage(screen) || screen.kind === 'failure';
 }
+
+/** What a run makes, as its pages carry it: a change of an app (`editing`) from a version of it, onto
+ *  the app or onto a copy (`base`), or, with neither, a new app. */
+type RunTarget = Pick<MakingScreen, 'editing' | 'base'>;
+
+/** The app a change was asked for on: the one it changes, or the one it makes a copy of. */
+const askedOn = (rec: PendingBuildRecord): string | undefined => rec.editingAppId ?? rec.copyOf?.id;
 
 /** A step of the legal flow: the store age check, the terms, or the consent ask. */
 type LegalScreen = Extract<Screen, LegalFlow<Screen>>;
@@ -343,9 +360,8 @@ interface ChangeOver {
   changing?: PendingBuildRecord;
   /** The change that failed while this launch ran, unless discarded. */
   failed?: PendingBuildRecord;
-  /** The entry a change landed on while this launch ran: the app itself, or the continuation a change
-   *  sent from behind its tip forks onto. Reload opens it. */
-  landed?: InstalledApp;
+  /** A change landed on the app while this launch ran. Reload opens it. */
+  landed: boolean;
   /** Another app finished while this launch ran. */
   finished: boolean;
 }
@@ -362,15 +378,15 @@ function changeOver(
   on: AppScreen | null,
   records: readonly PendingBuildView[],
   discarded: (rec: PendingBuildRecord) => boolean,
-  landed: (LaunchMark & { entry: InstalledApp }) | null,
+  landed: LaunchMark | null,
   finished: LaunchMark | null,
 ): ChangeOver {
-  if (on === null) return { finished: false };
-  const changes = records.map((view) => view.record).filter((rec) => rec.editingAppId === on.app.id);
+  if (on === null) return { landed: false, finished: false };
+  const changes = records.map((view) => view.record).filter((rec) => askedOn(rec) === on.app.id);
   return {
     changing: changes.find((rec) => rec.state === 'building' && !discarded(rec)),
     failed: changes.find((rec) => rec.state === 'failed' && rec.updatedAt >= (on.changesSince ?? on.tappedAt) && !discarded(rec)),
-    ...(landed !== null && marksLaunch(landed, on) ? { landed: landed.entry } : {}),
+    landed: marksLaunch(landed, on),
     finished: marksLaunch(finished, on),
   };
 }
@@ -384,7 +400,7 @@ function orbOver(change: ChangeOver, live: LiveView): MiniAppLaunch['orb'] {
     return { state: 'changing', activity: live.activity[id] ?? 0, flicker: live.flicker[id], stuck: live.stalled.has(id) && !live.queued.has(id) };
   }
   if (change.failed !== undefined) return { state: 'failed', activity: 0 };
-  if (change.landed !== undefined) return { state: 'ready', activity: 0 };
+  if (change.landed) return { state: 'ready', activity: 0 };
   return { state: change.finished ? 'finished' : 'rest', activity: 0 };
 }
 
@@ -407,6 +423,7 @@ type StackScreen =
 function isSheetScreen(screen: Screen): boolean {
   switch (screen.kind) {
     case 'describe':
+    case 'older-version':
     case 'plan':
     case 'making':
     case 'ready':
@@ -507,7 +524,7 @@ function shellFrame(screen: Screen, live: ShellTokens, appFrame: ShellTokens | n
  *  `setScreen` updater. */
 function updateScreenFrom(from: Screen, notice?: string): Screen {
   const shown = notice === undefined ? {} : { updateNotice: notice };
-  if ((from.kind === 'describe' || from.kind === 'plan') && from.text !== '') {
+  if (isDraftPage(from) && from.text !== '') {
     return { kind: 'update-required', heldPrompt: { editing: from.editing, text: from.text }, ...shown };
   }
   return { kind: 'update-required', ...shown };
@@ -940,6 +957,8 @@ function LauncherShell({
 
   const [screen, setScreen] = useState<Screen>({ kind: 'home' });
   // What is on screen now, for a run that settles later: its closure holds the screen it started on.
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
   const screenKindRef = useRef(screen.kind);
   useEffect(() => {
     screenKindRef.current = screen.kind;
@@ -966,9 +985,9 @@ function LauncherShell({
   // The same, for a run or a toast that acts later than the render it was started from.
   const runningRef = useRef(running);
   runningRef.current = running;
-  // A change that landed while this launch of its app ran, and the entry it landed on: the orb's dot and
-  // the Whim sheet's Reload row stay until the app opens again, by Reload or otherwise.
-  const [landed, setLanded] = useState<(LaunchMark & { entry: InstalledApp }) | null>(null);
+  // A change that landed while this launch of its app ran: the orb's dot and the Whim sheet's Reload row
+  // stay until the app opens again, by Reload or otherwise.
+  const [landed, setLanded] = useState<LaunchMark | null>(null);
   // Another app that finished while this launch ran: the orb's dot, until the app opens again.
   const [finished, setFinished] = useState<LaunchMark | null>(null);
   // The words in the Whim sheet's send area, for the app they were typed over. Held here, above the
@@ -1185,6 +1204,10 @@ function LauncherShell({
   const editedFor = (editing?: InstalledApp): InstalledApp | undefined =>
     editing != null && aboutRef.current?.id === editing.id ? aboutRef.current.app : editing;
 
+  // Where the app being changed stands among its versions, read as its change is begun so that
+  // Continue doesn't wait for it (`placeChange`). Dropped whenever a version of an app moves or lands.
+  const standingRead = useRef<{ id: string; read: Promise<VersionStanding | null> } | null>(null);
+
   // The prompt the update screen's `Not now` carried Home (`heldPrompt`), waiting for the next
   // compose opened for the same app — taken once, then gone.
   const heldPromptRef = useRef<HeldPrompt | null>(null);
@@ -1295,14 +1318,14 @@ function LauncherShell({
   }, [serverUrl]);
 
   useEffect(() => {
-    // Before the first grid render, and exactly once per process (`pending-builds` "A live
-    // building record is demoted to interrupted at launch"): the process that owned any surviving
-    // `building` stream is gone, so that state can no longer be truthful. The grid is gated on
-    // `ready`, which this effect sets at its end — so nothing has rendered a record yet. An attempt
-    // whose app was already installed is no interruption: it delivered, and only its record is left.
-    settleDeliveredAttempts(pending, journal, index);
-    pending.demoteBuildingToInterrupted();
     (async () => {
+      // Before the first grid render, and exactly once per process (`pending-builds` "A live
+      // building record is demoted to interrupted at launch"): the process that owned any surviving
+      // `building` stream is gone, so that state can no longer be truthful. The grid is gated on
+      // `ready`, which this effect sets at its end — so nothing has rendered a record yet. An attempt
+      // whose app or change is already in place is no interruption: only its record is left.
+      await settleDeliveredAttempts(pending, journal, index, access);
+      pending.demoteBuildingToInterrupted();
       // Before any app can open: a data copy a closed process left unfinished becomes no copy, or
       // the complete one it committed (copy-app-data D2). A copy that cannot be settled now keeps
       // its record for the next launch.
@@ -1473,15 +1496,13 @@ function LauncherShell({
 
   /** Reload (the toast's, or the Whim sheet's row): the running app opens again on the version that is
    *  now current, in place — a new launch, so a fresh WebView and realm (`MiniAppStage`), with nothing
-   *  in between: no Home, no closed frame. A change that landed on a continuation opens that entry
-   *  instead, and so does `landedOn`, the entry a toast named (the app opened again since, it runs
-   *  behind that entry). A launch the person has left meanwhile is not reopened, nor one going back
-   *  into its tile (M3) as the bundle is read; one whose bundle cannot be read keeps running as it was. */
-  const reloadRunning = async (landedOn?: InstalledApp): Promise<void> => {
+   *  in between: no Home, no closed frame. A launch the person has left meanwhile is not reopened, nor
+   *  one going back into its tile (M3) as the bundle is read; one whose bundle cannot be read keeps
+   *  running as it was. */
+  const reloadRunning = async (): Promise<void> => {
     if (running === null) return;
     const from = running;
-    const target = landedOn ?? runningChange.landed ?? from.app;
-    const app = index.get(target.id) ?? target;
+    const app = index.get(from.app.id) ?? from.app;
     const tappedAt = Date.now();
     // The Whim sheet Reload was pressed in starts closing at the press, not once the bundle is read.
     setScreen((s) => (s.kind === 'app' && s.tappedAt === from.tappedAt && s.sheet !== undefined ? { ...s, sheet: undefined } : s));
@@ -1549,6 +1570,7 @@ function LauncherShell({
   movedRef.current = (app, activeId) => {
     const on = runningRef.current;
     if (on?.app.id === app.id) setActiveRead({ appId: app.id, at: on.tappedAt, behind: activeId !== on.versionId });
+    versionsChanged(app.id);
     refresh();
     setVersionsMoved((n) => n + 1);
   };
@@ -1576,7 +1598,7 @@ function LauncherShell({
   }, [access, runningAppId, runningAt, runningVersionId, landed]);
   const runningBehind =
     running !== null &&
-    (runningChange.landed !== undefined || (activeRead?.appId === running.app.id && activeRead.at === running.tappedAt && activeRead.behind));
+    (runningChange.landed || (activeRead?.appId === running.app.id && activeRead.at === running.tappedAt && activeRead.behind));
 
   /** A native pop of History (a swipe): Home, and from there back into the app it was opened over,
    *  reopened at whatever version is now current (a restore there may have moved it). Home at once:
@@ -1660,6 +1682,19 @@ function LauncherShell({
     }
   };
 
+  /** What a draft page keeps when it is left: itself, as a page of its own once its forward action was
+   *  taken. The older-version page keeps the words, and is asked again if it still applies. */
+  const draftOf = (from: DraftPage): DescribeScreen | PlanScreen => {
+    if (from.kind === 'older-version') return describeStep(from.editing, from.text);
+    return spent(from) ? { ...from } : from;
+  };
+
+  /** A version of `appId` moved or landed: what was read or written about the one before no longer holds. */
+  const versionsChanged = (appId: string) => {
+    standingRead.current = null;
+    drafts.versionMoved(appId);
+  };
+
   /** Leaving a draft page by any route (close, scrim, drag, back, a link, a screen that replaces
    *  it) aborts what it has in flight and keeps what the person had, to come back to from the composer.
    *  A page left after its forward action was taken (`spent`: the close landed before the next page was
@@ -1670,8 +1705,8 @@ function LauncherShell({
     const left = from.kind === 'describe' && spent(from) ? 'plan' : from.kind;
     leaveFlowStep(left);
     if (from.kind === 'plan' && spent(from)) return;
-    if (from.kind === 'describe' || from.kind === 'plan') {
-      drafts.keep(spent(from) ? { ...from } : from);
+    if (isDraftPage(from)) {
+      drafts.keep(draftOf(from));
       syncComposerDraft();
     }
   };
@@ -1684,7 +1719,7 @@ function LauncherShell({
    *  returns only when `takeHeldPrompt` runs on the next compose opened for the same app. */
   const holdDraftOf = (from: Screen) => {
     leaveFlowStep(from.kind);
-    if ((from.kind === 'describe' || from.kind === 'plan') && from.text !== '') {
+    if (isDraftPage(from) && from.text !== '') {
       heldPromptRef.current = { editing: from.editing, text: from.text };
     }
   };
@@ -1692,6 +1727,7 @@ function LauncherShell({
   const goHome = () => {
     keepDraft(screen);
     aboutRef.current = null;
+    standingRead.current = null;
     refresh();
     setScreen({ kind: 'home' });
   };
@@ -1990,7 +2026,7 @@ function LauncherShell({
    *  `observed` defaults to 0: the clarify and rewrite steps fail before any generation stream
    *  exists, and a count is never invented for a run that never reached repair. */
   const failure = (
-    editing: InstalledApp | undefined,
+    target: RunTarget,
     prompt: string,
     err: unknown,
     stage: string,
@@ -2002,7 +2038,7 @@ function LauncherShell({
     logGenFailureShown({ stage, reasonCode: errorReasonCode(err), reason: reasoned.reason, observedRepairAttempts: observed, err, streamRequestId });
     return {
       kind: 'failure',
-      editing,
+      editing: target.editing,
       prompt,
       ...reasoned,
       // Absent for the clarify and rewrite steps: they fail before any attempt — and so before any
@@ -2011,19 +2047,21 @@ function LauncherShell({
       // journal key and its record id, so the one argument answers both.
       ...(settledAttemptId != null ? { journalId: settledAttemptId, recordId: settledAttemptId } : {}),
       observedRepairAttempts: observed,
-      // The app being edited already has a working version installed; a brand-new app has none.
-      hasWorkingVersion: editing != null,
+      hasWorkingVersion: hasWorkingVersion(target),
       rephraseHelps: attemptRephraseHelps(err),
       ...attemptCause(err),
       announce: announceFailure(),
     };
   };
 
+  /** The app being changed already has a working version installed; a new app, or a copy, has none. */
+  const hasWorkingVersion = (target: RunTarget): boolean => target.editing != null && !onCopy(target);
+
   /** A storage-degraded terminal outcome is generic on screen. The record and journal identities
    * are carried independently: the failure is discardable when its record read-back verified, but
    * a timeline is named only after a terminal journal read-back verified too. */
   const genericAttemptFailure = (
-    editing: InstalledApp | undefined,
+    target: RunTarget,
     prompt: string,
     stage: string,
     observed: number,
@@ -2031,7 +2069,7 @@ function LauncherShell({
     journalId?: string,
     pendingId?: string,
   ): Screen => ({
-    ...failure(editing, prompt, new Error(GENERIC_STREAM_ERROR), stage, observed),
+    ...failure(target, prompt, new Error(GENERIC_STREAM_ERROR), stage, observed),
     ...(recordId != null ? { recordId } : {}),
     ...(journalId != null ? { journalId } : {}),
     ...(pendingId != null ? { pendingId } : {}),
@@ -2066,23 +2104,111 @@ function LauncherShell({
     const opened = kept ?? describeStep(editing, text ?? takeHeldPrompt(editing) ?? '');
     setScreen(opened);
     if (opened.kind === 'plan') resumePlan(opened);
-    if (editing) readAbout(editing, 'openCompose');
+    if (editing) {
+      readAbout(editing, 'openCompose').catch(() => undefined);
+      readStanding(editing);
+    }
   };
 
   /** Reads what `editing` currently is (its active version's record and description) into `aboutRef`,
-   *  in the background. */
-  const readAbout = (editing: InstalledApp, operation: string) => {
-    (async () => {
-      let read: ActiveEdit;
-      try {
-        read = await access.activeEdit(editing);
-      } catch (e) {
-        log.debug(CHANNELS.app, 'edit description unavailable', { operation, ...errorFields(e) });
-        return;
-      }
-      const about = read.description?.trim().slice(0, APP_CONTEXT_DESCRIPTION_MAX_CHARS);
-      aboutRef.current = { id: editing.id, app: read.app, ...(about != null ? { about } : {}) };
-    })();
+   *  in the background. Never rejects. */
+  const readAbout = async (editing: InstalledApp, operation: string): Promise<void> => {
+    let read: VersionEdit;
+    try {
+      read = await access.activeEdit(editing);
+    } catch (e) {
+      log.debug(CHANNELS.app, 'edit description unavailable', { operation, ...errorFields(e) });
+      return;
+    }
+    const about = read.description?.trim().slice(0, APP_CONTEXT_DESCRIPTION_MAX_CHARS);
+    aboutRef.current = { id: editing.id, app: read.app, ...(about != null ? { about } : {}) };
+  };
+
+  /** Reads where `editing` stands among its versions, kept for the change being asked for. `null` when
+   *  it cannot be read. */
+  const readStanding = (
+    editing: InstalledApp,
+    versions = Promise.all([listVersions(access, editing), access.activeId(editing)]),
+  ): Promise<VersionStanding | null> => {
+    const read = versions.then(
+      ([timeline, activeId]) => versionStanding(timeline, activeId),
+      (e: unknown) => {
+        log.warn(CHANNELS.app, 'the versions of an app being changed could not be read', { appId: editing.id, ...errorFields(e) });
+        return null;
+      },
+    );
+    standingRead.current = { id: editing.id, read };
+    return read;
+  };
+
+  /**
+   * Settles where a change of `editing` goes, before anything about it is sent (decision #82's owner
+   * direction; `prompt-flow` "A change asked for on an older version says so before anything is
+   * sent"). On the app's newest version the change is made from it, and `go` runs. On an older one the
+   * older-version page opens with the words, and its answer goes on from there. `asked` is the screen
+   * the change was asked for on: once the person has left it, nothing opens.
+   */
+  const placeChange = async (asked: Screen, editing: InstalledApp, text: string, go: (base: ChangeBase) => Promise<void>): Promise<void> => {
+    const known = standingRead.current;
+    const standing = await (known?.id === editing.id ? known.read : readStanding(editing));
+    if (screenRef.current !== asked) return;
+    // Words sent from the Whim sheet are on their way: its field starts empty next time.
+    setWhimWords((words) => (words?.appId === editing.id && words.text === text ? null : words));
+    if (standing === null) {
+      setScreen(failure({ editing }, text, new Error('no version of the app to change'), 'versions unread'));
+    } else if (onOlderVersion(standing)) {
+      setScreen({ kind: 'older-version', editing, text, standing, ask: 'where' });
+    } else {
+      await go({ versionId: standing.newest.id });
+    }
+  };
+
+  /** The older-version page's "Change the newest version": the app goes to it now, a running one
+   *  reopening on it under the sheet, and the words go on to its plan. */
+  const changeNewest = async (from: OlderVersionScreen) => {
+    if (from.switching || !resolveClientOptions() || !firstTake(from)) return;
+    const { editing, text, standing } = from;
+    const switching: OlderVersionScreen = { ...from, failed: undefined, switching: true };
+    const stillHere = () => screenRef.current === from || screenRef.current === switching;
+    setScreen(switching);
+    try {
+      await versionSwitches.go(editing, standing.newest.id);
+    } catch (e) {
+      log.warn(CHANNELS.app, 'history operation failed', { operation: 'change-newest', ...errorFields(e) });
+      if (!stillHere()) return;
+      haptics.play('failure');
+      setScreen({ ...from, failed: true });
+      return;
+    }
+    if (runningRef.current?.app.id === editing.id) reloadRef.current().catch(() => undefined);
+    // The plan is asked about the version the change is now made from, not the one just left.
+    aboutRef.current = null;
+    await readAbout(editing, 'change-newest');
+    if (!stillHere()) return;
+    await openPlan({ ...describeStep(index.get(editing.id) ?? editing, text), base: { versionId: standing.newest.id } });
+  };
+
+  /** "Change a copy of this one": the copy question follows when the app has saved data to copy, else
+   *  the copy starts fresh, unasked, as "Make a copy" does. Nothing is copied until the change lands. */
+  const changeCopy = async (from: OlderVersionScreen) => {
+    if (from.switching || !resolveClientOptions() || !firstTake(from)) return;
+    const saved = access.canCopyData && (await access.hasSavedData(from.editing));
+    if (screenRef.current !== from) return;
+    if (saved) setScreen({ ...from, ask: 'data', failed: undefined });
+    else await openCopyPlan(from, 'fresh');
+  };
+
+  const answerCopyData = async (from: OlderVersionScreen, data: 'fresh' | 'copy') => {
+    if (!resolveClientOptions() || !firstTake(from)) return;
+    await openCopyPlan(from, data);
+  };
+
+  const openCopyPlan = ({ editing, text, standing }: OlderVersionScreen, copy: 'fresh' | 'copy') =>
+    openPlan({ ...describeStep(editing, text), base: { versionId: standing.current.id, copy } });
+
+  /** One step back on the older-version page: from the copy's question to the choice, then to Describe. */
+  const backFromOlderVersion = (from: OlderVersionScreen) => {
+    setScreen(from.ask === 'data' ? { ...from, ask: 'where' } : describeStep(from.editing, from.text));
   };
 
   /** The plan page's header back: Describe, with the words kept and this plan to come back to. Aborts
@@ -2109,7 +2235,7 @@ function LauncherShell({
    *  server answered. Called outside any `setScreen` updater, since the failure screen's construction
    *  logs. */
   const refusalLandingOf = (from: PlanScreen, request: 'clarify' | 'rewrite', e: unknown, markOnline: () => void): Screen | undefined => {
-    const back = describeStep(from.editing, from.text);
+    const back: DescribeScreen = { ...describeStep(from.editing, from.text), base: from.base };
     // A reply this build can't use, whose fallback is `update` (beta-1 D16): the update screen, with
     // its notice, holding the typed prompt. A `fail` fallback is no landing here (see `planProblem`).
     const fallback = terminalFallbackOf(e);
@@ -2230,9 +2356,8 @@ function LauncherShell({
   };
 
   /** Describe's Continue: back to the plan page this one was reached back from while the words are
-   *  unchanged, otherwise the plan page opens IMMEDIATELY, under its own loading state — the wait is
-   *  that page, never a grey Continue — and the one clarify request that fills it in goes out
-   *  straight after. */
+   *  unchanged, otherwise the plan page (`openPlan`), once it is settled where a change goes
+   *  (`placeChange`; already settled when these words were asked about before). */
   const onDescribeContinue = async (from: DescribeScreen) => {
     if (!resolveClientOptions() || !firstTake(from)) return;
     if (from.kept) {
@@ -2240,6 +2365,13 @@ function LauncherShell({
       resumePlan(from.kept);
       return;
     }
+    if (from.editing && !from.base) await placeChange(from, from.editing, from.text, (base) => openPlan({ ...from, base }));
+    else await openPlan(from);
+  };
+
+  /** The plan page opens IMMEDIATELY, under its own loading state — the wait is that page, never a grey
+   *  Continue — and the one clarify request that fills it in goes out straight after. */
+  const openPlan = async (from: DescribeScreen) => {
     const plan = planStep(from);
     setScreen(plan);
     await askQuestions(plan);
@@ -2444,7 +2576,7 @@ function LauncherShell({
    *  the grid keeps and what the user just read can never disagree. */
   const showStreamFailure = (input: {
     attemptId: string;
-    editing: InstalledApp | undefined;
+    target: RunTarget;
     prompt: string;
     reason: string;
     hints: readonly { hint: string }[];
@@ -2476,7 +2608,7 @@ function LauncherShell({
     if (!selected) return;
     setScreen({
       kind: 'failure',
-      editing: input.editing,
+      editing: input.target.editing,
       prompt: input.prompt,
       reason: failureReason,
       diagnostics: failureHints,
@@ -2486,8 +2618,7 @@ function LauncherShell({
       ...(retainedVolatile ? { pendingId: input.attemptId } : {}),
       ...((terminalPersisted || genericJournalPersisted) ? { journalId: input.attemptId } : {}),
       observedRepairAttempts: input.observed,
-      // The app being edited already has a working version installed; a brand-new app has none.
-      hasWorkingVersion: input.editing != null,
+      hasWorkingVersion: hasWorkingVersion(input.target),
       // A terminal `failure` offers rephrasing; a stream cut partway never does (prompt-flow "A
       // dropped connection SHALL never suggest rewording"), nor one the provider caused.
       rephraseHelps: input.remedy == null && input.cause !== 'provider_unavailable',
@@ -2513,14 +2644,14 @@ function LauncherShell({
     attemptId: string,
     detached: boolean,
     selected: boolean,
-    editing: InstalledApp | undefined,
+    target: RunTarget,
     prompt: string,
     observedRepairAttempts: number,
   ) => {
     if (detached || !selected) return;
     const ids = genericSettlementIds(settlement, attemptId);
     setScreen(genericAttemptFailure(
-      editing,
+      target,
       prompt,
       'refused generation state was not persisted',
       observedRepairAttempts,
@@ -2537,7 +2668,7 @@ function LauncherShell({
     counts: RunTerminalCounts;
     streamRequestId?: string;
     retrySnapshot?: AttemptSnapshot;
-    editing: InstalledApp | undefined;
+    target: RunTarget;
     prompt: string;
     observedRepairAttempts: number;
     lease: PendingAttemptLease;
@@ -2554,7 +2685,7 @@ function LauncherShell({
       fromPlan,
       counts,
       retrySnapshot,
-      editing,
+      target,
       prompt,
       observedRepairAttempts,
       lease,
@@ -2571,8 +2702,8 @@ function LauncherShell({
       refresh();
       if (selected && fromPlan) {
         const back: PlanScreen = { ...fromPlan, notice: undefined };
-        const target = refusalScreen(refusal, back, { kind: 'resume', screen: back }) ?? { ...fromPlan, notice };
-        setScreen(onlyOnStep<Screen, 'making'>('making', () => target));
+        const landing = refusalScreen(refusal, back, { kind: 'resume', screen: back }) ?? { ...fromPlan, notice };
+        setScreen(onlyOnStep<Screen, 'making'>('making', () => landing));
       }
       return;
     }
@@ -2586,7 +2717,7 @@ function LauncherShell({
       lease,
     );
     if (settlement !== 'persisted') {
-      showUnpersistedGenerateRefusal(settlement, attemptId, detached, selected, editing, prompt, observedRepairAttempts);
+      showUnpersistedGenerateRefusal(settlement, attemptId, detached, selected, target, prompt, observedRepairAttempts);
       return;
     }
     if (selected && detached && REFUSAL_RULES[refusal.code].opens === 'update') {
@@ -2597,8 +2728,8 @@ function LauncherShell({
     const updated = pending.get(attemptId);
     if (updated) {
       const back = failureFromRecord(updated);
-      const target = refusalScreen(refusal, back, { kind: 'retry', record: updated }) ?? { ...back, notice, announce: announceFailure() };
-      setScreen(onlyOnStep<Screen, 'making'>('making', () => target));
+      const landing = refusalScreen(refusal, back, { kind: 'retry', record: updated }) ?? { ...back, notice, announce: announceFailure() };
+      setScreen(onlyOnStep<Screen, 'making'>('making', () => landing));
     }
   };
 
@@ -2642,7 +2773,7 @@ function LauncherShell({
         const target = settled
           ? { ...failureFromRecord(settled), announce: announceFailure() }
           : genericAttemptFailure(
-            attempt.editing,
+            attempt.target,
             attempt.prompt,
             unsettledStage,
             attempt.observedRepairAttempts,
@@ -2696,14 +2827,15 @@ function LauncherShell({
     terminalCounts: () => RunTerminalCounts;
     streamRequestId: string | undefined;
     markOnline: () => void;
-    editing: InstalledApp | undefined;
+    target: RunTarget;
     prompt: string;
     observedRepairAttempts: number;
     retrySnapshot: AttemptSnapshot | undefined;
     lease: PendingAttemptLease;
   }) => {
     if (input.ctl.cancelled || !pending.isCurrentAttempt(input.lease)) return;
-    if (input.error instanceof AppGoneError) {
+    // A change of a deleted app is moot; a copy of one was still to come, so its tile says what happened.
+    if (input.error instanceof AppGoneError && !onCopy(input.target)) {
       settleAppGone(input.ctl, input.attemptId, input.lease);
       return;
     }
@@ -2716,7 +2848,7 @@ function LauncherShell({
       streamRequestId: input.streamRequestId,
       retrySnapshot: input.retrySnapshot,
       lease: input.lease,
-      editing: input.editing,
+      target: input.target,
       prompt: input.prompt,
       observedRepairAttempts: input.observedRepairAttempts,
     };
@@ -2738,7 +2870,7 @@ function LauncherShell({
     if (selected) {
       setScreen(terminalPersisted
         ? failure(
-          input.editing,
+          input.target,
           input.prompt,
           input.error,
           'build failed',
@@ -2747,7 +2879,7 @@ function LauncherShell({
           input.streamRequestId,
         )
         : genericAttemptFailure(
-          input.editing,
+          input.target,
           input.prompt,
           'build failed',
           input.observedRepairAttempts,
@@ -2928,7 +3060,6 @@ function LauncherShell({
 
   const beginPendingAttempt = (
     building: MakingScreen,
-    editing: InstalledApp | undefined,
     reuseId: string | undefined,
     ctl: NonNullable<typeof genRef.current>,
   ): { id: string; lease: PendingAttemptLease; retrySnapshot?: AttemptSnapshot } | undefined => {
@@ -2943,7 +3074,7 @@ function LauncherShell({
         journal: kv.getString(JOURNAL_KEY(reuseId)),
       };
       snapshotAvailable = true;
-      attemptId = startPendingBuild(pending, { editing, text: building.text, reuseId });
+      attemptId = startPendingBuild(pending, { change: changeOf(building), text: building.text, reuseId });
       if (pending.get(attemptId)?.journalUnavailable !== true) throw new Error('pending journal guard did not verify');
       // The journal is created at the SAME moment as the record it is a sibling of
       // (`generation-run-journal` "A run journal is created alongside its pending-build record"),
@@ -2957,7 +3088,7 @@ function LauncherShell({
     } catch (setupError) {
       if (setupError instanceof AttemptInFlight) {
         releaseGenRef(ctl);
-        showRunInFlight(setupError.id, editing);
+        showRunInFlight(setupError.id, building.editing);
         return undefined;
       }
       log.warn(CHANNELS.gen, 'attempt setup failed', {
@@ -2966,7 +3097,7 @@ function LauncherShell({
       });
       releaseGenRef(ctl);
       if (snapshotAvailable) recoverFailedSetup(reuseId, attemptId, previous, knownPendingIds!);
-      setScreen(failure(editing, building.text, new Error(GENERIC_STREAM_ERROR), 'attempt setup failed'));
+      setScreen(failure(building, building.text, new Error(GENERIC_STREAM_ERROR), 'attempt setup failed'));
       return undefined;
     }
   };
@@ -3019,8 +3150,8 @@ function LauncherShell({
     const markOnline = onlineForRequest(options);
     const requestFailed = failureForRequest(options);
 
-    const editing = opening.editing;
-    const over = runningUnder(editing);
+    const change = changeOf(opening);
+    const over = runningUnder(opening.editing);
     const controller = new AbortController();
     const ctl = { controller, cancelled: false, detached: over !== null };
     genRef.current = ctl;
@@ -3031,7 +3162,7 @@ function LauncherShell({
 
     // The id this attempt writes to, decided and persisted before the request exists: a new
     // install mints one, a rebuild's id IS the app it rebuilds, a retry reuses its record's.
-    const startedAttempt = beginPendingAttempt(opening, editing, reuseId, ctl);
+    const startedAttempt = beginPendingAttempt(opening, reuseId, ctl);
     if (startedAttempt == null) return;
     const { id: attemptId, lease, retrySnapshot } = startedAttempt;
     // The page opens as this run's: keyed by its own journal id from its first frame, so it never
@@ -3061,7 +3192,7 @@ function LauncherShell({
       const request = await buildGenerateRequest(
         access,
         (appId) => peekAppliedSchema({ appId }),
-        editing,
+        change,
         building.rewritten,
         clarificationsFrom(building.questions, building.answers),
       );
@@ -3101,7 +3232,7 @@ function LauncherShell({
         });
         showStreamFailure({
           attemptId,
-          editing,
+          target: building,
           prompt: building.text,
           reason: COPY.failureConnection,
           remedy: { kind: 'retry' },
@@ -3126,7 +3257,7 @@ function LauncherShell({
         });
         showStreamFailure({
           attemptId,
-          editing,
+          target: building,
           prompt: building.text,
           reason: terminal.reason,
           cause: terminal.cause,
@@ -3156,14 +3287,13 @@ function LauncherShell({
       const delivered = await deliverAndSettleIfOwned(pending, {
         access,
         appId: attemptId,
-        editing,
+        change,
         text: building.text,
         wire: terminal.app,
         summary: terminal.summary,
       }, () => pending.isCurrentAttempt(lease));
       // Delivery landed: the attempt's journal becomes the delivered app's retained last-run
-      // report, under the id the app NOW has (a behind-tip rebuild delivers onto a fork, whose id
-      // is not the attempt's). After the delivery, never before it — a death in between loses the
+      // report, under the id the app has. After the delivery, never before it — a death in between loses the
       // report and nothing else (design D5).
       // The delivery stands even when storage keeps the run's record or journal: those are purged.
       whenDeliverySettles(lease, delivered, (installed, selected) => {
@@ -3175,27 +3305,26 @@ function LauncherShell({
         pending.releaseAttempt(lease);
         releaseLiveRef(lease);
         if (run !== null) purgeLeftover(run);
+        versionsChanged(installed.id);
         refresh();
         if (selected && !ctl.detached) {
           setScreen((s) => (s.kind === 'making' ? readyStep(s, installed) : s));
           return;
         }
         // A change that lands while its app runs reloads nothing: the toast, the orb's dot and the
-        // Whim sheet's row offer Reload. The app is the one the change was sent for (`editing`): sent
-        // from behind its tip, the change lands on a continuation (`installed`), which Reload opens.
-        // Another app finishing over it marks the orb with the same dot.
+        // Whim sheet's row offer Reload. Another app finishing over it marks the orb with the same dot,
+        // and a change asked for on a copy of the running app says that the copy is there.
         const open = runningRef.current;
-        if (open !== null && (open.app.id === installed.id || open.app.id === editing?.id)) {
+        if (open?.app.id === installed.id) {
           changeLanded(open, installed);
           return;
         }
-        if (open !== null) {
-          setFinished({ appId: open.app.id, at: open.tappedAt });
-          return;
-        }
+        if (open !== null) setFinished({ appId: open.app.id, at: open.tappedAt });
         // Delivered with the sheet closed: Home says so, and opens it from the toast.
-        if (screenKindRef.current === 'home') {
-          toastRef.current?.show({ message: readyTitle(installed.name), action: { label: COPY.actionOpen, onPress: () => onOpen(installed) } });
+        const copyOf = change !== undefined && change.app.id !== installed.id ? change.app : undefined;
+        if (open === null ? screenKindRef.current === 'home' : copyOf?.id === open.app.id) {
+          const message = copyOf ? copyReadyTitle(copyOf.name) : readyTitle(installed.name);
+          toastRef.current?.show({ message, action: { label: COPY.actionOpen, onPress: () => onOpen(installed) } });
         }
       });
     } catch (error) {
@@ -3209,7 +3338,7 @@ function LauncherShell({
         terminalCounts,
         streamRequestId: stream?.requestId,
         markOnline,
-        editing,
+        target: building,
         prompt: building.text,
         observedRepairAttempts: counts.repair,
         retrySnapshot,
@@ -3259,8 +3388,8 @@ function LauncherShell({
    *  is asked about it afresh — its own questions, never the old ones. Nothing is made until the
    *  person approves a plan, as always. */
   const onBuildInstead = async (from: PlanScreen) => {
-    if (!from.limit) return;
-    await onDescribeContinue(describeStep(from.editing, from.limit.alternative));
+    if (!from.limit || !resolveClientOptions() || !firstTake(from)) return;
+    await openPlan({ ...describeStep(from.editing, from.limit.alternative), base: from.base });
   };
 
   /** "Try again" on a plan page that could not reach the server: sends the request it was missing. */
@@ -3286,7 +3415,8 @@ function LauncherShell({
   const failureFromRecord = (rec: PendingBuildRecord): Screen => {
     const view = pending.readCurrent(rec.id);
     const current = view?.record ?? rec;
-    const edited = current.editingAppId ? index.get(current.editingAppId) : null;
+    const from = askedOn(current);
+    const edited = from !== undefined ? index.get(from) : null;
     const journalReadable = view?.durability !== 'volatile' && current.journalUnavailable !== true;
     const interrupted = current.state === 'interrupted' ? { interrupted: current.stopped ? 'stopped' as const : 'closed' as const } : {};
     const cause = failureCauseOf(current.failure);
@@ -3297,7 +3427,7 @@ function LauncherShell({
       reason: current.failure?.reason ?? COPY.interruptedBuildReason,
       diagnostics: hydratedDiagnostics(current.failure),
       observedRepairAttempts: journalReadable ? endingRepairAttempts(journal.get(current.id) ?? []) : 0,
-      hasWorkingVersion: edited != null,
+      hasWorkingVersion: edited != null && current.copyOf === undefined,
       // A record that names a remedy is one rewording can't get past (`PendingFailureRemedy`), and
       // neither is an interruption (no failure payload, as `reason` reads it): the app closed, the
       // request was never the problem.
@@ -3380,19 +3510,36 @@ function LauncherShell({
   };
 
   /** Retry from a hydrated failure screen: a NEW generation from the record's stored prompt,
-   *  reusing the same launcher id, so the ghost the user is looking at is the one that resolves. */
+   *  reusing the same launcher id, so the ghost the user is looking at is the one that resolves. A
+   *  change is asked for again on whatever version its app is on now, so it is placed as a new one is
+   *  (`placeChange`); one asked for on a copy goes where it was going, unless the app it copies is gone,
+   *  and then its page says so. */
   const onRetryPending = (rec: PendingBuildRecord) => {
     const current = pending.readCurrent(rec.id)?.record ?? rec;
-    const edited = current.editingAppId ? index.get(current.editingAppId) : null;
-    runAttempt(retryBuildScreen(current, edited ?? undefined), current.id).catch((error) => {
-      logGenError('retry continuation failed', error);
-      setScreen(failure(
-        edited ?? undefined,
-        current.prompt,
-        new Error(GENERIC_STREAM_ERROR),
-        'retry continuation failed',
-      ));
-    });
+    const from = askedOn(current);
+    const app = from === undefined ? null : index.get(from);
+    const retry = async (target: RunTarget) => {
+      try {
+        await runAttempt(retryBuildScreen(current, changeOf(target)), current.id);
+      } catch (error) {
+        logGenError('retry continuation failed', error);
+        setScreen(failure(target, current.prompt, new Error(GENERIC_STREAM_ERROR), 'retry continuation failed'));
+      }
+    };
+    let retried: Promise<void>;
+    if (current.copyOf) {
+      if (!app || current.baseVersionId === undefined) {
+        setScreen(failureFromRecord(current));
+        return;
+      }
+      retried = retry({ editing: app, base: { versionId: current.baseVersionId, copy: current.copyOf.data } });
+    } else if (app) {
+      if (!resolveClientOptions() || !firstTake(screen)) return;
+      retried = placeChange(screen, app, current.prompt, (base) => retry({ editing: app, base }));
+    } else {
+      retried = retry({});
+    }
+    retried.catch((error) => logGenError('retry continuation failed', error));
   };
 
   /** The side effect of an arriving link's safe exit (design D15; spec app-links "An arriving link
@@ -3405,6 +3552,7 @@ function LauncherShell({
   const leaveForLink = (exit: LinkExit) => {
     keepDraft(screen);
     aboutRef.current = null;
+    standingRead.current = null;
     if (exit === 'leave-build') detachSelectedRun();
   };
 
@@ -3462,15 +3610,15 @@ function LauncherShell({
    * in the shell's single deletion path (`completePurge`).
    * Leaving is the sheet's close, which leaves the attempt as it is.
    */
+  const canRetry = (attempt: PendingBuildRecord): boolean => attempt.copyOf === undefined || index.has(attempt.copyOf.id);
   const failureActions = (s: Extract<Screen, { kind: 'failure' }>) => {
     const ghost = s.pendingId != null ? pending.readCurrent(s.pendingId)?.record ?? null : null;
     const settled = s.recordId != null ? pending.readCurrent(s.recordId)?.record ?? null : null;
     const attempt = ghost ?? settled;
     return {
       onChange: () => openCompose(s.editing, s.prompt),
-      ...(attempt != null
-        ? { onRetry: () => openWithConsent({ kind: 'retry', record: attempt }), onDismiss: () => onDiscardFromFailure(attempt) }
-        : {}),
+      ...(attempt != null && canRetry(attempt) ? { onRetry: () => openWithConsent({ kind: 'retry', record: attempt }) } : {}),
+      ...(attempt != null ? { onDismiss: () => onDiscardFromFailure(attempt) } : {}),
     };
   };
 
@@ -3504,10 +3652,13 @@ function LauncherShell({
 
   // ── The Whim sheet over a running app (app-launcher "The Whim sheet is a running app's one menu") ──
 
-  /** Reads, for the Whim sheet opened over `on`, the version it runs. */
+  /** Reads, for the Whim sheet opened over `on`, the version it runs, and where the app stands among its
+   *  versions for a change asked for in the sheet. */
   const readWhimVersion = (on: AppScreen) => {
-    listVersions(access, on.app).then(
-      (timeline) => setWhimVersion({ at: on.tappedAt, version: runningVersion(timeline, on.versionId) }),
+    const timeline = listVersions(access, on.app);
+    readStanding(on.app, Promise.all([timeline, access.activeId(on.app)])).catch(() => undefined);
+    timeline.then(
+      (versions) => setWhimVersion({ at: on.tappedAt, version: runningVersion(versions, on.versionId) }),
       (e: unknown) => log.debug(CHANNELS.app, 'whim sheet version unavailable', errorFields(e)),
     );
   };
@@ -3529,32 +3680,38 @@ function LauncherShell({
     const text = whimWords?.appId === from.app.id ? whimWords.text : '';
     const editing = reachableApps().find((app) => app.id === from.app.id);
     if (text.trim() === '' || !editing) return;
+    // Over the app from the first page the send opens, whichever it is.
     setUnder(from);
     advanceLegalFlow({ continuation: { kind: 'change', editing, text }, returnTo: from, refused: false });
   };
 
-  /** Sends the words typed in the Whim sheet as a change of `editing`: on to the plan page, as Describe's
-   *  Continue goes. Describe shows, with the words, only when nothing can be sent. */
+  /** Sends the words typed in the Whim sheet as a change of `editing`, as Describe's Continue does: on to
+   *  the plan page, once it is settled where the change goes (`placeChange`). Describe shows, with the
+   *  words, only when nothing can be sent. */
   const sendChange = (editing: InstalledApp, text: string) => {
     const page = describeStep(editing, text);
-    setWhimWords(null);
-    setScreen(page);
-    readAbout(editing, 'whimSheetSend');
-    onDescribeContinue(page).catch((e: unknown) => logGenError('clarify continuation failed', e));
+    if (!resolveClientOptions()) {
+      setWhimWords(null);
+      setScreen(page);
+      return;
+    }
+    if (!firstTake(screen)) return;
+    readAbout(editing, 'whimSheetSend').catch(() => undefined);
+    placeChange(screen, editing, text, (base) => openPlan({ ...page, base })).catch((e: unknown) => logGenError('clarify continuation failed', e));
   };
 
   // ── Changing an app while it runs (app-launcher "Changing an app keeps it running and offers Reload") ──
 
-  /** A change to the app `on` runs landed on `installed` (that app, or its continuation): the orb's dot
-   *  and the Whim sheet's row for this launch, and the toast whose Reload opens `installed` in place. */
+  /** A change to the app `on` runs landed (`installed`, the app with it): the orb's dot and the Whim
+   *  sheet's row for this launch, and the toast whose Reload opens it in place. */
   const changeLanded = (on: AppScreen, installed: InstalledApp) => {
-    setLanded({ appId: on.app.id, at: on.tappedAt, entry: installed });
+    setLanded({ appId: on.app.id, at: on.tappedAt });
     toastRef.current?.show({
       message: changedTitle(installed.name),
       action: {
         label: COPY.actionReload,
         onPress: () => {
-          if (runningRef.current?.app.id === on.app.id) reloadRef.current(installed).catch(() => undefined);
+          if (runningRef.current?.app.id === on.app.id) reloadRef.current().catch(() => undefined);
         },
       },
     });
@@ -3565,7 +3722,7 @@ function LauncherShell({
    *  run's page would offer to start it again over itself. */
   const seeWhy = (id: string) => {
     const rec = pending.readCurrent(id)?.record;
-    if (running === null || rec?.editingAppId !== running.app.id || pending.hasLiveAttempt(id)) return;
+    if (running === null || rec === undefined || askedOn(rec) !== running.app.id || pending.hasLiveAttempt(id)) return;
     keepDraft(screen);
     setUnder({ ...running, sheet: undefined });
     setScreen(failureFromRecord(rec));
@@ -3629,6 +3786,7 @@ function LauncherShell({
           version={whimVersion?.at === on.tappedAt ? whimVersion.version : null}
           newVersion={runningBehind}
           changing={runningChange.changing !== undefined}
+          copying={runningChange.changing?.copyOf !== undefined}
           onStopChange={() => {
             if (runningChange.changing) onCancelPending(runningChange.changing);
           }}
@@ -3697,10 +3855,27 @@ function LauncherShell({
           <DescribePage
             text={from.text}
             editing={from.editing}
+            copy={onCopy(from)}
             serverUnreachable={showServerUnreachableNotice(connectivity, clientOptions != null)}
             notice={from.notice}
             onChangeText={(text) => setScreen(onlyOnStep<Screen, 'describe'>('describe', (s) => describeTextChanged(s, text)))}
             onContinue={() => onDescribeContinue(from)}
+          />
+        ),
+      };
+    }
+    if (screen.kind === 'older-version') {
+      const from = screen;
+      const failed = (e: unknown) => logGenError('clarify continuation failed', e);
+      return {
+        key: pageKeyOf(from),
+        node: (
+          <OlderVersionPage
+            screen={from}
+            onBack={() => backFromOlderVersion(from)}
+            onNewest={() => changeNewest(from).catch(failed)}
+            onCopy={() => changeCopy(from).catch(failed)}
+            onAnswer={(data) => answerCopyData(from, data).catch(failed)}
           />
         ),
       };
@@ -3729,13 +3904,17 @@ function LauncherShell({
     return null;
   };
 
+  /** The names of the apps `app` shares its saved data with. */
+  const sharersOf = (app: InstalledApp): string[] => sharesDataWith(app, apps).map((other) => other.name);
+
   /** A run's own page: Making while it runs, Ready when it delivered, Failure when it didn't. Each
    *  reads only that run's state: its screen, its signals, its sampled activity, its journal. */
   const renderRunPage = (from: MakingScreen | Extract<Screen, { kind: 'ready' | 'failure' }>): React.ReactNode => {
     if (from.kind === 'making') {
+      const name = from.editing?.name ?? null;
       return (
         <MakingPage
-          name={from.editing?.name ?? null}
+          name={name !== null && onCopy(from) ? copyOfName(name) : name}
           changing={from.editing != null}
           words={from.text}
           stage={from.stage}
@@ -3752,7 +3931,7 @@ function LauncherShell({
       );
     }
     if (from.kind === 'ready') {
-      return <ReadyPage app={from.app} words={from.text} changed={from.editing != null} onOpen={() => onOpen(from.app)} onDone={goHome} />;
+      return <ReadyPage app={from.app} words={from.text} changed={from.changed} sharesWith={sharersOf(from.app)} onOpen={() => onOpen(from.app)} onDone={goHome} />;
     }
     return (
       <FailurePage
@@ -3917,6 +4096,7 @@ function LauncherShell({
             onFork={(app, versionId, opts) => onFork(app, opts, versionId)}
             onOpen={onOpen}
             onUseVersion={versionSwitches.use}
+            sharesWith={sharersOf(on.app)}
             versionsMoved={versionsMoved}
           />
         );

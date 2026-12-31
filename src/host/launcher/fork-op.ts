@@ -8,7 +8,8 @@ import { DataCopyError, type DataCopyErrorKind } from '../storage-engine/copy-co
 import type { ForkOptions } from './store-access';
 import { COPY } from './copy';
 
-const DATA_COPY_FAILED: Readonly<Record<DataCopyErrorKind, string>> = {
+/** What a failed data copy says, by what went wrong. */
+export const DATA_COPY_FAILED: Readonly<Record<DataCopyErrorKind, string>> = {
   no_space: COPY.copyNoRoomToast,
   source_unreadable: COPY.copyUnreadableToast,
   verify_failed: COPY.copyDataFailedToast,

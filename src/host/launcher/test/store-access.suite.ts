@@ -7,10 +7,12 @@
  */
 
 import { Harness } from './harness';
+import { changeFrom, rebuild, sharerOf } from './change-rig';
 import { createMemoryStore, MapKVBackend } from '../../version-store';
 import { AppIndex } from '../app-index';
 import { AppIdTakenError, StoreAccess, storeIdOf } from '../store-access';
 import { promptEnvelope } from '../prompt-envelope';
+import { DataCopyError } from '../../storage-engine/copy-contract';
 import type { AppManifest, AppRecord } from '../../bridge/contract';
 import type { InstalledApp } from '../app-index';
 import { tileOf } from '../tile-identity';
@@ -377,23 +379,25 @@ export async function runStoreAccessTests(h: Harness): Promise<void> {
     h.eq(await access.activeBundle(copy), 'V1', 'the copy still runs its own code');
   });
 
-  await h.test('ids: a continuation whose id an app already uses is refused, and that app is not overwritten', async () => {
+  await h.test('ids: a change landing on a copy whose id an app already uses is refused, and that app is not overwritten', async () => {
     const { index, access } = harnessAccess();
     const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
     const squatter: InstalledApp = { id: 'wc__fork-1', name: 'Squatter', createdAt: 5, lineageId: 'main', record: REC('squatter') };
     index.put(squatter);
-    const err = await access.continueSharingData(orig).then(() => null, (e: unknown) => e);
-    h.ok(err instanceof AppIdTakenError, `refused with AppIdTakenError (got ${String(err)})`);
+    const change = await changeFrom(access, orig, 'fresh');
+    const spec = { record: orig.record, bundleSource: 'V2', prompt: 'p2' };
+    const err = await access.landChange(change, spec, squatter.id).then(() => null, (e: unknown) => e);
+    h.ok(err instanceof DataCopyError, `refused (got ${String(err)})`);
     h.eq(index.get('wc__fork-1'), squatter, 'the app that holds the id is untouched');
     h.eq(index.list().map((a) => a.id), ['wc', 'wc__fork-1'], 'and no entry was added');
   });
 
-  // §27-28 engineAppId resolves the storage group, and a continuation joins its parent’s (linked-apps-data-model D1)
+  // §27-28 engineAppId resolves the storage group of an entry an older Whim put in one (linked-apps-data-model D1)
   await h.test('store-access §27 engineAppId resolves storageGroupId ?? id', async () => {
-    const { access } = harnessAccess();
+    const { index, access } = harnessAccess();
     const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
     h.eq(access.engineAppId(orig), 'wc', 'ungrouped entry resolves to its own id');
-    const shared = await access.continueSharingData(orig);
+    const shared = await sharerOf(access, index, orig);
     h.eq(shared.storageGroupId, 'wc', 'shared fork copies the founder\'s own id as its group');
     h.eq(access.engineAppId(shared), 'wc', 'grouped entry resolves to the group id, not its own launcher id');
   });
@@ -407,40 +411,43 @@ export async function runStoreAccessTests(h: Harness): Promise<void> {
     h.eq(fresh.storageGroupId, undefined, "data 'fresh': own group");
   });
 
-  // §30 group membership is immutable / transitive through the founder
-  await h.test('store-access §30 a continuation of a continuation resolves to the ORIGINAL founder', async () => {
-    const { access } = harnessAccess();
+  // §30 group membership is through the founder
+  await h.test('store-access §30 an entry made to share a sharer’s data resolves to the ORIGINAL founder', async () => {
+    const { index, access } = harnessAccess();
     const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
-    const shared = await access.continueSharingData(orig);
+    const shared = await sharerOf(access, index, orig);
     h.eq(shared.storageGroupId, 'wc', 'first sharer joins the founder\'s group');
-    const grandchild = await access.continueSharingData(shared);
+    const grandchild = await sharerOf(access, index, shared);
     h.eq(grandchild.storageGroupId, 'wc', 'fork-of-a-fork still resolves to the original founder, never re-rooted');
     h.eq(access.engineAppId(grandchild), 'wc', 'grandchild engine appId is the founder\'s id');
   });
 
   // §32 delete is refcount-gated on storage, both orders
   await h.test('store-access §32 founder-first delete: storage survives while a sharer remains', async () => {
-    const { access, deleted } = harnessAccess();
+    const { index, access, deleted } = harnessAccess();
     const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
-    const shared = await access.continueSharingData(orig);
+    const shared = await sharerOf(access, index, orig);
+    deleted.length = 0;
     await access.remove(orig);
     h.eq(deleted, [], 'deleteStorage NOT called: the sharer still references the group');
     h.eq(access.engineAppId(shared), 'wc', 'surviving sharer still resolves to the same group id');
   });
 
   await h.test('store-access §32 sharer-first delete: storage survives while the founder remains', async () => {
-    const { access, deleted } = harnessAccess();
+    const { index, access, deleted } = harnessAccess();
     const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
-    const shared = await access.continueSharingData(orig);
+    const shared = await sharerOf(access, index, orig);
+    deleted.length = 0;
     await access.remove(shared);
     h.eq(deleted, [], 'deleteStorage NOT called: the founder still references the group');
     h.eq(access.engineAppId(orig), 'wc', 'surviving founder still resolves to its own group id');
   });
 
   await h.test('store-access §32 deleting the last remaining group member drops the storage', async () => {
-    const { access, deleted } = harnessAccess();
+    const { index, access, deleted } = harnessAccess();
     const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
-    const shared = await access.continueSharingData(orig);
+    const shared = await sharerOf(access, index, orig);
+    deleted.length = 0;
     await access.remove(orig); // sharer remains, storage survives
     await access.remove(shared); // last reference
     h.eq(deleted, ['wc'], 'deleteStorage called once the group has no remaining member');
@@ -451,7 +458,7 @@ export async function runStoreAccessTests(h: Harness): Promise<void> {
     const { index, access } = harnessAccess();
     const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
     const newRecord = REC('wc-v2');
-    const updated = await access.update(orig, { record: newRecord, bundleSource: 'V2', prompt: 'p2' });
+    const updated = await rebuild(access, orig, { record: newRecord, bundleSource: 'V2', prompt: 'p2' });
     h.eq(updated.id, orig.id, 'id unchanged');
     h.eq(updated.lineageId, orig.lineageId, 'lineage unchanged');
     h.eq(updated.createdAt, orig.createdAt, 'createdAt unchanged');
@@ -468,7 +475,7 @@ export async function runStoreAccessTests(h: Harness): Promise<void> {
     const { index, access } = harnessAccess();
     const app = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
     index.put({ ...app, name: ' ' });
-    await access.update(app, { record: { ...REC('wc'), name: 'Water Counter' }, bundleSource: 'V2', prompt: 'make it blue' });
+    await rebuild(access, app, { record: { ...REC('wc'), name: 'Water Counter' }, bundleSource: 'V2', prompt: 'make it blue' });
     h.eq(index.get('wc')?.name, 'Water Counter', 'the delivered name, never one made from the change’s words');
   });
 
@@ -488,10 +495,10 @@ export async function runStoreAccessTests(h: Harness): Promise<void> {
   await h.test('store-access §35b update writes schema.json only when the record declares a schema', async () => {
     const { store, access } = harnessAccess();
     const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
-    const updated = await access.update(orig, { record: { ...orig.record, schemaArtifact: EMPTY_SCHEMA }, bundleSource: 'V2', prompt: 'p2' });
+    const updated = await rebuild(access, orig, { record: { ...orig.record, schemaArtifact: EMPTY_SCHEMA }, bundleSource: 'V2', prompt: 'p2' });
     const active = await store.active(storeIdOf(updated));
     h.eq(active?.artifacts['schema.json'], '{"schemaVersion":1,"collections":{}}', 'schema.json written when the delivered record declares one');
-    const updated2 = await access.update(updated, { record: orig.record, bundleSource: 'V3', prompt: 'p3' });
+    const updated2 = await rebuild(access, updated, { record: orig.record, bundleSource: 'V3', prompt: 'p3' });
     const active2 = await store.active(storeIdOf(updated2));
     h.eq(active2?.artifacts['schema.json'], undefined, 'schema.json absent from a later update whose record declares none');
   });
@@ -502,7 +509,7 @@ export async function runStoreAccessTests(h: Harness): Promise<void> {
     const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'BUNDLE_V1', source: 'ORIGINAL_TS_V1', prompt: 'p1' });
     h.eq((await access.activeWords(orig)).source, 'ORIGINAL_TS_V1', 'activeWords’ source reads the distinct source.ts artifact, not bundle.js');
     h.ok((await store.active(storeIdOf(orig)))?.artifacts['source.ts'] === 'ORIGINAL_TS_V1', 'source.ts is tracked as its own snapshot file');
-    const updated = await access.update(orig, { record: orig.record, bundleSource: 'BUNDLE_V2', source: 'ORIGINAL_TS_V2', prompt: 'p2' });
+    const updated = await rebuild(access, orig, { record: orig.record, bundleSource: 'BUNDLE_V2', source: 'ORIGINAL_TS_V2', prompt: 'p2' });
     h.eq((await access.activeWords(updated)).source, 'ORIGINAL_TS_V2', 'activeWords’ source reflects the latest update\'s source.ts');
   });
 
@@ -510,7 +517,7 @@ export async function runStoreAccessTests(h: Harness): Promise<void> {
     const { access } = harnessAccess();
     const legacy = await access.install({ id: 'legacy', name: 'Legacy', record: REC('legacy'), bundleSource: 'BUNDLE_V1', prompt: 'p1' });
     h.eq((await access.activeWords(legacy)).source, undefined, 'no source.ts written -> activeWords’ source reports absence, not the bundle');
-    const updatedNoSource = await access.update(legacy, { record: legacy.record, bundleSource: 'BUNDLE_V2', prompt: 'p2' });
+    const updatedNoSource = await rebuild(access, legacy, { record: legacy.record, bundleSource: 'BUNDLE_V2', prompt: 'p2' });
     h.eq((await access.activeWords(updatedNoSource)).source, undefined, 'an update that omits source stays a legacy snapshot too');
   });
 
@@ -543,7 +550,7 @@ export async function runStoreAccessTests(h: Harness): Promise<void> {
   await h.test('store-access: activeWords’ prompt tracks the CURRENT version, not the first one', async () => {
     const { access } = harnessAccess();
     const orig = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: promptEnvelope('add a timer') });
-    const updated = await access.update(orig, { record: orig.record, bundleSource: 'V2', prompt: promptEnvelope('add a fruit tea section') });
+    const updated = await rebuild(access, orig, { record: orig.record, bundleSource: 'V2', prompt: promptEnvelope('add a fruit tea section') });
     h.eq((await access.activeWords(updated)).prompt, 'add a fruit tea section', 'the latest delivered prompt, not the install one');
   });
 
@@ -660,9 +667,9 @@ export async function runStoreAccessTests(h: Harness): Promise<void> {
     const { index, access } = harnessAccess();
     const app = await installDeclaring(access, 'a1', { tint: 'violet', icon: 'music' });
     h.eq(tileOf(app), { tint: 'violet', icon: 'music' }, 'precondition: the install took its declaration');
-    await access.update(app, { record: declaring('a1', { tint: ['berry'], icon: 'coffee' }), bundleSource: 'V2', prompt: 'p2' });
+    await rebuild(access, app, { record: declaring('a1', { tint: ['berry'], icon: 'coffee' }), bundleSource: 'V2', prompt: 'p2' });
     h.eq(tileOf(index.get('a1')!), { tint: 'violet', icon: 'music' }, 'the rebuild ranked berry/coffee; the tile did not move');
-    await access.update(index.get('a1')!, { record: REC('a1'), bundleSource: 'V3', prompt: 'p3' });
+    await rebuild(access, index.get('a1')!, { record: REC('a1'), bundleSource: 'V3', prompt: 'p3' });
     h.eq(tileOf(index.get('a1')!), { tint: 'violet', icon: 'music' }, 'nor on a rebuild that declares nothing');
   });
 
@@ -670,11 +677,11 @@ export async function runStoreAccessTests(h: Harness): Promise<void> {
     const { index, access } = harnessAccess();
     const stale = await installDeclaring(access, 'a1', { tint: 'stone', icon: 'coffee' });
     index.setTileOverride('a1', { tint: 'violet', icon: 'music' });
-    await access.update(stale, { record: REC('a1'), bundleSource: 'V2', prompt: 'p2' });
+    await rebuild(access, stale, { record: REC('a1'), bundleSource: 'V2', prompt: 'p2' });
     h.eq(tileOf(index.get('a1')!), { tint: 'violet', icon: 'music' }, 'the override still shows after the change');
     const withOverride = index.get('a1')!;
     index.clearTileOverride('a1');
-    await access.update(withOverride, { record: REC('a1'), bundleSource: 'V3', prompt: 'p3' });
+    await rebuild(access, withOverride, { record: REC('a1'), bundleSource: 'V3', prompt: 'p3' });
     h.ok(index.get('a1')?.tileOverride === undefined, 'a cleared override is not brought back by an entry read before the clear');
     h.eq(tileOf(index.get('a1')!), { tint: 'stone', icon: 'coffee' }, 'the assigned tile shows again');
   });
@@ -689,7 +696,7 @@ export async function runStoreAccessTests(h: Harness): Promise<void> {
     index.put(legacy);
     const before = tileOf(index.get('old')!);
     h.eq(before.tint, fallbackTint('old'), `precondition: it reads the app id’s fallback, not ${other}, whose light value the stray colour is`);
-    await access.update(legacy, { record: REC('old'), bundleSource: 'V2', prompt: 'p2' });
+    await rebuild(access, legacy, { record: REC('old'), bundleSource: 'V2', prompt: 'p2' });
     h.eq(index.get('old')?.tint, before.tint, 'the rebuild wrote down the tint it was showing');
     h.eq(tileOf(index.get('old')!), before, 'and still shows it');
   });

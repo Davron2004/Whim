@@ -175,11 +175,12 @@ async function withLauncher(consent: ConsentSeed, body: (tree: Tree, requests: s
   seedConsent(kv, consent);
   const clock = captureTimeouts();
   const originalFetch = globalThis.fetch;
-  // The test app has no version-store repo; stub the reads the app and history screens make.
+  // The test app has no version-store repo; stub the reads the app, a change of it and History make: it
+  // is on its one version.
   const { activeLaunch, timeline, activeId } = StoreAccess.prototype;
   StoreAccess.prototype.activeLaunch = async (target) => ({ app: target, source: 'window.__WHIM_APP_MODULE__ = {};', versionId: 'g1' });
-  StoreAccess.prototype.timeline = async () => [];
-  StoreAccess.prototype.activeId = async () => null;
+  StoreAccess.prototype.timeline = async () => [{ id: 'g1', prompt: 'Timer', createdAt: 0 }];
+  StoreAccess.prototype.activeId = async () => 'g1';
   const requests: string[] = [];
   const headers: Headers[] = [];
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
