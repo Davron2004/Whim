@@ -1099,16 +1099,19 @@ export function Modal({ visible, title, onClose, children }: ModalProps) {
         {
           key: 'body',
           style: {
-            display: 'flex',
-            flexDirection: 'column',
-            gap: space('md'),
             padding: `${space('md')} ${LAYOUT.gutter}px ${bottom}`,
             overflowY: 'auto',
             // A scroll inside the sheet never chains to the screen under it.
             overscrollBehavior: 'contain',
           },
         },
-        React.createElement(inSheetContext().Provider, { value: true }, children),
+        // The column is inside the scroller, not the scroller itself: there, a `List` taller than the
+        // sheet would shrink to fit and cut its last rows off instead of scrolling to them.
+        React.createElement(
+          'div',
+          { style: { display: 'flex', flexDirection: 'column', gap: space('md') } },
+          React.createElement(inSheetContext().Provider, { value: true }, children),
+        ),
       ),
     ),
   );

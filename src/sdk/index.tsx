@@ -420,6 +420,9 @@ export function Screen({ padding = 'lg', title, action, children }: ScreenProps)
         boxSizing: 'border-box',
         minHeight: '100%',
         padding: screenPadding(space(padding), chromeInset),
+        // `NavRoot` keeps the same room at the end of the page for whatever isn't in a Screen. This one
+        // brings its own, painted and moving with it, so it lies over that room instead of adding to it.
+        ...(chromeInset > 0 ? { marginBottom: `-${chromeInset}px` } : {}),
         background: color('bg'),
         color: color('text'),
         font: `${body.size}/${body.line} ${FONT}`,

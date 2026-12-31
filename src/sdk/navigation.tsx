@@ -340,6 +340,11 @@ export function NavRoot({ spec, chromeInsetBottom = 0 }: NavRootProps): React.Re
         React.createElement(depthCtx.Provider, { value: layerDepth }, React.createElement(spec.screens[entry.name])),
       ),
     ),
+    // The orb's footprint at the end of the page, so the last thing an app renders scrolls clear of it
+    // with or without a `Screen` around it (a Screen's own bottom padding lies over this).
+    chromeInsetBottom > 0
+      ? React.createElement('div', { key: 'chrome-inset', 'aria-hidden': true, style: { height: `${chromeInsetBottom}px` } })
+      : null,
     // After the screen, so the toast subscription runs after the app's first effects.
     React.createElement(ToastHost, { key: 'toast', bottomInset: chromeInsetBottom }),
   );

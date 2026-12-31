@@ -15,8 +15,9 @@
 // that the off Switch track and the empty Slider track hold 3:1 against `surface` (WCAG 1.4.11) in
 // both schemes on both platforms, and that a segmented control keeps every label inside its segment
 // up to 200% text on a 360-wide phone, one option per line from 135% (issues #200, #208), and that paired buttons
-// stack from there in a Row and in a Grid (issue #250), and that a bar
-// chart's labels are never cut (issue #251). Not part of `invariants/` (owner-authored); the invariant it
+// stack from there in a Row and in a Grid (issue #250), that a bar
+// chart's labels are never cut (issue #251), and that the last row of anything an app renders scrolls
+// clear of the orb (issue #327). Not part of `invariants/` (owner-authored); the invariant it
 // motivates is drafted in openspec/changes/design-system-v1/invariant-proposal.md.
 //
 //   npm run build && node src/sdk/test/motion.desktop.mjs
@@ -138,6 +139,28 @@ function Home() {
   );
 }
 export default defineApp({ name: 'Charts', initial: 'Home', screens: { Home }, capabilities: [] });
+`);
+/** What an app can render around a list longer than the phone. `gap`: the px between its last row and
+ *  the orb's footprint once scrolled to the end (a `Screen` or `Modal` keeps its own padding there). */
+const LONG_LISTS = [
+  { name: 'a list in a Screen', home: '<Screen title="Log"><Rows /></Screen>', gap: 20 },
+  { name: 'a list in a Screen in a Screen', home: '<Screen title="Log"><Screen padding="none"><Rows /></Screen></Screen>', gap: 20 },
+  { name: 'a Stack with no Screen', home: '<Stack><Text>Log</Text><Rows /></Stack>', gap: 0 },
+  { name: 'a bare list', home: '<Rows />', gap: 0 },
+  { name: 'a list after a Screen', home: '<><Screen title="Log"><Text>Books</Text></Screen><Rows /></>', gap: 0 },
+  { name: 'a list after a Screen in a Stack', home: '<Stack><Screen title="Log"><Text>Books</Text></Screen><Rows /></Stack>', gap: 0 },
+  { name: 'a list in a Modal', home: '<Screen title="Log"><Modal visible title="Books" onClose={() => undefined}><Rows /></Modal></Screen>', gap: 20 },
+];
+const longList = (home) => bundleSource(`import { defineApp, Screen, Stack, List, ListItem, Modal, Text } from 'vc-sdk';
+const books = Array.from({ length: 14 }, (_, i) => ({ id: 'b' + i, title: 'Book ' + (i + 1) }));
+function Rows() { return <List items={books} keyBy="id" renderItem={(b) => <ListItem title={b.title} subtitle="Finished" trailing="12 Dec" />} />; }
+function Home() { return ${home}; }
+void [Screen, Stack, Modal, Text];
+export default defineApp({ name: 'Log', initial: 'Home', screens: { Home }, capabilities: [] });
+`);
+const SHORT_SCREEN = await bundleSource(`import { defineApp, Screen, Text } from 'vc-sdk';
+function Home() { return <Screen title="Log"><Text>Books</Text></Screen>; }
+export default defineApp({ name: 'Log', initial: 'Home', screens: { Home }, capabilities: [] });
 `);
 const TIP_SPLITTER = await bundleSource(await readFile(join(ROOT, 'fixtures/tip-splitter.app.tsx'), 'utf8'));
 
@@ -563,6 +586,42 @@ async function chartLabelsAtScale(browser, { fontScale, width, shown, resizedFro
   return drawn;
 }
 
+const ORB_FOOTPRINT = 76;
+
+/** Whatever an app renders, scrolled to its end its last row is whole and clear of the orb, with no
+ *  more room under it than its own container keeps (issue #327; sandbox-rendering). */
+async function clearsTheOrb(browser, fontScale) {
+  const theme = { platform: 'android', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale, increaseContrast: false, chromeInsetBottom: ORB_FOOTPRINT };
+  const viewport = { width: 360, height: 760 };
+  for (const { name, home, gap } of LONG_LISTS) {
+    const tag = `android/light/${Math.round(fontScale * 100)}% orb: ${name}`;
+    const { page, realm, errors } = await openRealm(browser, theme, { app: await longList(home), ready: 'Book 14', viewport });
+    await settle(realm);
+    const row = await realm.evaluate(() => {
+      const title = [...document.querySelectorAll('span')].find((e) => e.textContent === 'Book 14');
+      let el = title;
+      while (!el.textContent.includes('12 Dec')) el = el.parentElement;
+      document.scrollingElement.scrollTop = 1e6;
+      let shownTo = Infinity;
+      for (let e = el.parentElement; e; e = e.parentElement) {
+        const { overflowY } = getComputedStyle(e);
+        if (overflowY === 'auto' || overflowY === 'scroll') e.scrollTop = 1e6;
+        if (overflowY !== 'visible') shownTo = Math.min(shownTo, e.getBoundingClientRect().bottom);
+      }
+      return { bottom: el.getBoundingClientRect().bottom, shownTo };
+    });
+    check(`${tag}: the last row is whole`, row.bottom <= row.shownTo + 0.5, JSON.stringify(row));
+    const clear = viewport.height - ORB_FOOTPRINT - row.bottom;
+    check(`${tag}: it ends ${gap} px above the orb's footprint (${clear.toFixed(1)})`, Math.abs(clear - gap) < 1.5, JSON.stringify(row));
+    check(`${tag}: no page error`, errors.length === 0, errors.join('; '));
+    await page.close();
+  }
+  const { page, realm } = await openRealm(browser, theme, { app: SHORT_SCREEN, ready: 'Books', viewport });
+  const height = await realm.evaluate(() => document.scrollingElement.scrollHeight);
+  check(`android/light/${Math.round(fontScale * 100)}% orb: a short Screen doesn't scroll`, height === viewport.height, String(height));
+  await page.close();
+}
+
 /** One theme: every moment, and the facts about this realm. */
 async function runTheme(browser, theme) {
   const tag = `${theme.platform}/${theme.scheme}/${theme.reduceMotion ? 'reduced' : 'full'}`;
@@ -615,6 +674,7 @@ try {
   for (const fontScale of [1, 1.35, 2]) await segmentsAtScale(browser, fontScale, TIPS);
   for (const fontScale of [1, 1.35, 2]) await segmentsAtScale(browser, fontScale, PARTS);
   for (const fontScale of [1.3, 1.35, 2]) await buttonPairsAtScale(browser, fontScale);
+  for (const fontScale of [1, 2]) await clearsTheOrb(browser, fontScale);
   const all = (name) => CHART_LABELS[name].map((_, i) => i);
   const narrow = { short: all('short'), phrases: all('phrases'), words: [0, 2, 4] };
   const phone = await chartLabelsAtScale(browser, { fontScale: 1, width: 360, shown: narrow });
