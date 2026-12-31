@@ -220,6 +220,38 @@ export async function runSavedDataTests(h: Harness): Promise<void> {
     }
   });
 
+  await h.test('saved-data: a copy an older Whim made, whose record says nothing about its data, has its store read, as does an app that shares it', async () => {
+    const state = newDeviceState();
+    try {
+      const spy = spiedRead(state);
+      const { access, index } = accessOver(state, { hasSavedData: spy.read });
+      const v1 = await access.install({ id: 'o', name: 'o', record: plainRecord('o'), bundleSource: 'V1', prompt: 'o V1' });
+      const first = (await access.activeId(v1))!;
+      const v2 = await rebuild(access, v1, { record: { ...plainRecord('o'), manifest: { capabilities: ['storage'] }, schemaArtifact: NOTES }, bundleSource: 'V2', prompt: 'o V2' });
+      withEngine(state, 'o', NOTES, (engine) => engine.records.append('Notes', { title: 'kept' }));
+      /** A copy of the version from before the app saved anything, recorded as that Whim recorded one. */
+      const olderCopy = async (data: 'copy' | 'fresh'): Promise<InstalledApp> => {
+        const { dataCopied, ...unmarked } = await access.fork(v2, first, { data });
+        h.eq(dataCopied, data === 'copy', 'a copy made now says which it is');
+        index.put(unmarked);
+        return unmarked;
+      };
+
+      const withData = await olderCopy('copy');
+      h.eq(await access.hasSavedData(withData), true, 'the copied data is found, so copying it asks');
+      const sharer = await sharerOf(access, index, withData);
+      h.eq(await access.hasSavedData(sharer), true, 'through an app that shares it too');
+      await access.remove(withData);
+      h.eq(await accessOver(state, { hasSavedData: spy.read }).access.hasSavedData(sharer), true, 'and with the copy itself deleted');
+      h.eq(spy.asked, [withData.id, withData.id, withData.id], 'each time by reading that store');
+
+      const fresh = await olderCopy('fresh');
+      h.eq([await access.hasSavedData(fresh), spy.asked.at(-1)], [false, fresh.id], 'one that started empty is found empty, by the same read');
+    } finally {
+      disposeDeviceState(state);
+    }
+  });
+
   await h.test('saved-data: a version saved before versions kept their manifest cannot tell, so the store is read', async () => {
     const state = newDeviceState();
     try {

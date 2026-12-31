@@ -49,9 +49,11 @@ export interface InstalledApp {
    * creation time only — immutable thereafter (no join/leave/unlink in v1).
    */
   storageGroupId?: string;
-  /** The store this entry resolves to began as a copy of another app's saved data ("Copy the data"):
-   *  set when the copy is made. It says the store may hold data that no version of this entry ever declared (`StoreAccess.hasSavedData`). */
-  dataCopied?: true;
+  /** On a copy, whether its store began as a copy of the original's saved data ("Copy the data") or
+   *  empty: `true` says the store may hold data that no version of this entry ever declared
+   *  (`StoreAccess.hasSavedData`). Absent on an app that is no copy, and on a copy made before this
+   *  field, whose store has to be read to know. */
+  dataCopied?: boolean;
   /** The tint the host assigned at install or copy (design-system-v1 D5). Absent only on records
    *  from before tints, which `tile-identity.ts#tileOf` resolves on read. Never re-assigned by a
    *  rebuild (`StoreAccess.update` carries it forward). */

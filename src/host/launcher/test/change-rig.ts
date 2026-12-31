@@ -18,7 +18,9 @@ export async function rebuild(access: StoreAccess, app: InstalledApp, spec: Upda
  *  a line of its own from `app`'s active version, in `app`'s storage group. Phones still hold these. */
 export async function sharerOf(access: StoreAccess, index: AppIndex, app: InstalledApp): Promise<InstalledApp> {
   const line = await access.fork(app);
-  const sharer: InstalledApp = { ...line, storageGroupId: access.engineAppId(app), ...(app.dataCopied ? { dataCopied: true } : {}) };
+  const sharer: InstalledApp = { ...line, storageGroupId: access.engineAppId(app) };
+  if (app.dataCopied) sharer.dataCopied = true;
+  else delete sharer.dataCopied;
   index.put(sharer);
   return sharer;
 }

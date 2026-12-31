@@ -183,6 +183,18 @@ function declaresStorage(manifest: AppManifest): boolean {
 }
 
 /**
+ * Whether the store `group`, which `members` open, began with data or may have. Only an original's
+ * store carries its repo's id: any other was made for a copy, and began as `dataCopied` says on the
+ * copy (or on an app an older build made to share it). When no member says, an older build made the
+ * copy, so only the store can tell.
+ */
+function mayBeginWithData(repo: string, group: string, members: readonly InstalledApp[]): boolean {
+  if (group === repo) return false;
+  const marks = members.flatMap((m) => m.dataCopied ?? []);
+  return marks.length === 0 || marks.includes(true);
+}
+
+/**
  * The record a version runs with: what it declares (`versionDeclaration`) over the host's own fields
  * of `current` (the app id and its name, which a version switch never moves).
  *
@@ -661,8 +673,9 @@ export class StoreAccess {
   }
 
   /**
-   * Whether anything can have put data in `entry`'s store: it began as a copy of another app's data
-   * (`dataCopied`), or code that opens it once declared storage (copy-app-data ruling 40 revised):
+   * Whether anything can have put data in `entry`'s store: it began, or may have begun, as a copy of
+   * another app's data (`mayBeginWithData`), or code that opens it once declared storage
+   * (copy-app-data ruling 40 revised):
    * the record each app sharing that store runs with now, then every version saved on
    * each one's timeline, as `declaredSchemas` walks them. Only an app that declares storage gets an
    * engine (bridge `launchApp`), so when none ever did, no code has opened that store. A version
@@ -676,7 +689,7 @@ export class StoreAccess {
     const repo = storeIdOf(entry);
     const group = this.engineAppId(entry);
     const members = [entry, ...this.index.list().filter((e) => e.id !== entry.id && storeIdOf(e) === repo && this.engineAppId(e) === group)];
-    if (members.some((m) => m.dataCopied || declaresStorage(m.record.manifest))) return true;
+    if (mayBeginWithData(repo, group, members) || members.some((m) => declaresStorage(m.record.manifest))) return true;
     return this.serial(repo, async () => {
       const seen = new Set<string>();
       for (const member of members) {
@@ -776,7 +789,7 @@ export class StoreAccess {
       storeId: repo,
       lineageId: from.lineageId,
       forkedFrom: { id: entry.id, name: entry.name },
-      ...(dataCopied ? { dataCopied: true } : {}),
+      dataCopied,
       tint: tile.tint,
       icon: tile.icon,
     };
