@@ -23,7 +23,7 @@ import { springConfig, timingOf } from '../../ui/tokens-pure';
 import { resetNativeStorage } from './native-storage';
 import { accessibilitySettings, Dimensions, emitAccessibility, hardwareBack, injectedScripts, setColorScheme, signed, StyleSheet } from './native-host';
 import { Easing, makeMutable, withSpring, withTiming } from 'react-native-reanimated';
-import { animations, elapse, elapseSprings, holdAnimations, isStep, measuring, ReduceMotion, runningAnimations, type Step } from './native-reanimated';
+import { animations, elapse, elapseSprings, holdAnimations, isStep, measuring, ReduceMotion, runningAnimations, viewTagOf, type Step } from './native-reanimated';
 import { stackMoveEnds, stackUnmountsMidMove } from './native-screens';
 import { boundWebView, button, captureTimeouts, hostType, press, renderScreen, unmountScreen } from './react-screen';
 import { settle, waitFor } from './rendered-launcher';
@@ -218,6 +218,8 @@ function touchAt(tree: Tree, x: number, y: number): Node | 'home' {
   }
   return 'home';
 }
+/** Whether the view with tag `viewTag`, which a finger was put down on, is still drawn. */
+const holdsTouch = (tree: Tree, viewTag: number): boolean => tree.root.findAll((n) => typeof n.type === 'string' && n.props.viewTag === viewTag).length > 0;
 /** The centre of the app's `bg` as drawn. */
 const shapeCentre = (tree: Tree): [number, number] => {
   const { x, y, w, h } = shapeOf(tree);
@@ -747,6 +749,42 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
       h.ok(stepsSince(turned).some((st) => st.kind === 'spring' && st.to === 1 && isConfig(st, MORPH)), 'and turns it back out on morph');
       await TestRenderer.act(async () => held());
       h.ok(appOpen(tree) && !homeShown(tree) && boundWebView(tree) === web, 'the same launch covers the screen again');
+    });
+  });
+
+  await h.test('M2/M3: the view under a finger stays until the finger lifts, so its lift is heard and the next tap is not lost: the close waits for it and a tap turns the app back out, a touch the system takes lets the close end, and an opening app covers the screen meanwhile', async () => {
+    for (const lift of ['release', 'terminate'] as const) {
+      await withLauncher(async ({ tree }) => {
+        await tapTile(tree, 'Timer');
+        await paint(tree);
+        const web = boundWebView(tree);
+        const release = holdAnimations();
+        await shrinkTo(tree, 0.3);
+        const finger = touchAt(tree, ...shapeCentre(tree)) as Node;
+        const tag = viewTagOf(finger);
+        await TestRenderer.act(async () => finger.props.onResponderGrant?.());
+        for (let i = 0; i < 40 && grownFrom(tree, TIMER_TILE) > 0.008; i++) await TestRenderer.act(async () => elapseSprings(10));
+        h.ok(appOpen(tree) && touchAt(tree, ...shapeCentre(tree)) === 'home', `${lift}: with the bg all but in its tile, a new touch there lands on Home, whose tile outlives the close`);
+        await TestRenderer.act(async () => release());
+        h.eq(grownFrom(tree, TIMER_TILE), 0, `${lift}: the app has come to rest in its tile`);
+        h.ok(appOpen(tree) && holdsTouch(tree, tag), `${lift}: and stays, with the view under the finger, while the finger is down`);
+        await TestRenderer.act(async () => (lift === 'release' ? finger.props.onResponderRelease() : finger.props.onResponderTerminate()));
+        await settle();
+        h.eq(appOpen(tree), lift === 'release', lift === 'release' ? 'lifted: the tap opens the app again' : 'taken away: the close ends');
+        if (lift === 'release') h.ok(boundWebView(tree) === web && grownFrom(tree, TIMER_TILE) === 1, 'the same launch, over the whole screen');
+      });
+    }
+    await withLauncher(async ({ tree }) => {
+      const release = holdAnimations();
+      await tapTile(tree, 'Timer');
+      await TestRenderer.act(async () => elapseSprings(100));
+      const finger = touchAt(tree, ...shapeCentre(tree)) as Node;
+      const tag = viewTagOf(finger);
+      await TestRenderer.act(async () => finger.props.onResponderGrant?.());
+      await TestRenderer.act(async () => release());
+      h.ok(!homeShown(tree) && holdsTouch(tree, tag), 'opening: Home has gone, the view under the finger has not');
+      await TestRenderer.act(async () => finger.props.onResponderRelease());
+      h.ok(appOpen(tree) && !holdsTouch(tree, tag), 'lifted: it goes, and the app stays open with nothing over its page');
     });
   });
 

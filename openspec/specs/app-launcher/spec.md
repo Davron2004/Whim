@@ -690,12 +690,12 @@ Shell copy SHALL use the glossary of `system.md` §8 (app, make, change, History
 
 ### Requirement: Shell motion runs on Reanimated with the named springs
 
-Shell motion SHALL use Reanimated with the named springs and timings of the token module and the moments of `system.md` §4.4; RN `Animated`, `LayoutAnimation`, `useNativeDriver` and literal spring configs SHALL NOT appear in `src/host/`, enforced by a static check. Every animation SHALL start from the presentation value and SHALL NOT block input, except a sheet's native `Modal` while its exit is visible (#224). A sheet that is up SHALL come to rest with its card seen whole or be gone, whatever pages, places, closes and drags came while it moved. With the OS Reduce Motion setting on, every moment SHALL show its reduced form.
+Shell motion SHALL use Reanimated with the named springs and timings of the token module and the moments of `system.md` §4.4; RN `Animated`, `LayoutAnimation`, `useNativeDriver` and literal spring configs SHALL NOT appear in `src/host/`, enforced by a static check. Every animation SHALL start from the presentation value and SHALL NOT block input, except a sheet's native `Modal` while its exit is visible. A sheet that is up SHALL come to rest with its card seen whole or be gone, whatever pages, places, closes and drags came while it moved. With the OS Reduce Motion setting on, every moment SHALL show its reduced form.
 
 #### Scenario: A sheet's visible exit is the one exception
 
 - **WHEN** the user taps while a closing sheet is still visible (the M5 and M6 morphs across its boundary included): up to about 0.66 s after the tap that closed a plain sheet, about 1.02 s for an anchored close
-- **THEN** the sheet's native window takes the tap and nothing under it responds; this lasts until GitHub issue #224 moves sheets off the native presentation
+- **THEN** the sheet's native window takes the tap and nothing under it responds
 
 #### Scenario: A tap right after a sheet is gone reaches what is under it
 
@@ -706,6 +706,11 @@ Shell motion SHALL use Reanimated with the named springs and timings of the toke
 
 - **WHEN** Try again opens the Making page out of its tile and the server refuses the request before the sheet has finished growing
 - **THEN** the sheet goes on growing out of the tile and shows the failure, and its close, the scrim and Android back all work
+
+#### Scenario: A tap on the tile an app is going back into is never lost
+
+- **WHEN** the user taps where an app is shrinking back into its tile, at any moment of the shrink after the sheet over it has gone, its last frame and a finger still down as it ends included
+- **THEN** the app opens again, and the next tap anywhere is heard as usual
 
 #### Scenario: A literal spring fails the check
 
