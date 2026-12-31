@@ -13,6 +13,7 @@ import { createOpSqlExecutorOver, OpSqlDb } from './bindings/op-sqlite';
 import { CopyOpener, copyStore, storeFileName } from './copy';
 import { CopyStorage } from './copy-contract';
 import { SqlBindValue } from './marshal';
+import { deleteStore } from './store-delete';
 
 /** The slice of an op-sqlite database handle the copy uses. */
 interface DeviceDb extends OpSqlDb {
@@ -24,6 +25,11 @@ interface DeviceDb extends OpSqlDb {
 function openDb(appId: string): DeviceDb {
   const { open } = require('@op-engineering/op-sqlite');
   return open({ name: storeFileName(appId), location: 'storage' });
+}
+
+/** Delete appId's store file and any sidecar it left (`store-delete.ts`). */
+export function deleteDeviceStore(appId: string): void {
+  deleteStore(() => openDb(appId));
 }
 
 /** The opener over op-sqlite's `storage` location. */
@@ -40,9 +46,7 @@ function createDeviceCopyOpener(): CopyOpener {
         },
       };
     },
-    remove(appId) {
-      openDb(appId).delete();
-    },
+    remove: deleteDeviceStore,
   };
 }
 

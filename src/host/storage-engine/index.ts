@@ -22,6 +22,7 @@ export { validateArtifact, diffSchemas, emptyApplied, burnedIdFloor } from './sc
 import { CreateEngineOptions, StorageEngine } from './contract';
 import { createEngine } from './engine';
 import { AppliedSchema } from './schema';
+import { deleteDeviceStore } from './copy-device';
 
 /**
  * Device entrypoint: resolve the per-app database (op-sqlite) and return an engine bound
@@ -36,14 +37,12 @@ export function createStorageEngine(opts: CreateEngineOptions): StorageEngine {
 
 /**
  * Delete an app's entire user-data store — the persistent SQLite db at `storage/<appId>.db`
- * (launcher-shell / #5 D2: delete leaves no per-app residue). op-sqlite's `db.delete()` removes
- * the underlying file. Device-only (the native module is required lazily) and acceptance-tested
+ * (launcher-shell / #5 D2: delete leaves no per-app residue), with any journal an interrupted write
+ * left beside it (`store-delete.ts`). Device-only (the native module is required lazily) and acceptance-tested
  * on-device (task 7.2); off-device this is never called. Best-effort: an absent db is a no-op.
  */
 export function deleteStorage(opts: { appId: string }): void {
-  const { open } = require('@op-engineering/op-sqlite');
-  const db = open({ name: `${opts.appId}.db`, location: 'storage' });
-  db.delete();
+  deleteDeviceStore(opts.appId);
 }
 
 /**
