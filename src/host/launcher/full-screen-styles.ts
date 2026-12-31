@@ -12,5 +12,7 @@ import { makeStyles } from '../ui/tokens-pure';
 export const fullScreenStyles = makeStyles((t) => ({
   root: { flex: 1, justifyContent: 'space-between' as const, backgroundColor: t.colors.bg },
   content: { paddingHorizontal: LAYOUT.gutter, paddingTop: LAYOUT.headerRowHeight, gap: LAYOUT.gapTitleToSubtitle },
+  // A grouped section under the words; the content's own gap is part of the space above it.
+  group: { marginTop: LAYOUT.gapBetweenGroups - LAYOUT.gapTitleToSubtitle },
   footer: { paddingHorizontal: LAYOUT.gutter, paddingTop: LAYOUT.actionAreaTop, paddingBottom: LAYOUT.actionAreaBottom, gap: SPACE[3] },
 }));

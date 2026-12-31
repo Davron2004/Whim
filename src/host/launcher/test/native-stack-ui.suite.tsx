@@ -228,7 +228,7 @@ export async function runNativeStackUiTests(h: Harness): Promise<void> {
     }
   });
 
-  await h.test('native stack: AI features starts its content as far under the platform header as Settings does, so the language switch and its touch target sit clear of the header, in both languages and at large text (wbp-d7)', async () => {
+  await h.test('native stack: AI features starts its content as far under the platform header as Settings does, its title first, in both languages and at large text (wbp-d7, #258)', async () => {
     for (const scale of [1, LARGE_TEXT_FROM, 2]) {
       try {
         await withLauncher({ server: nothing }, async ({ tree }) => {
@@ -239,12 +239,11 @@ export async function runNativeStackUiTests(h: Harness): Promise<void> {
           for (const language of ['en', 'fr'] as const) {
             const review = tree.root.findByType(ConsentScreen);
             h.eq(review.props.language, language, `x${scale}: the screen is in ${language}`);
-            const legalSwitch = button(tree, LEGAL_COPY[language].legalLanguageSwitch);
-            const slop = Number(legalSwitch.props.hitSlop ?? 0);
+            const copy = LEGAL_COPY[language];
             const top = contentTop(review);
             h.eq(top, underHeader, `x${scale} ${language}: the content starts ${underHeader} pt under the header, as on Settings`);
-            h.ok(top >= slop, `x${scale} ${language}: the switch's touch target (${slop} pt over its label) stays inside the content, under the header (inset ${top})`);
-            await press(legalSwitch);
+            h.eq(textOf(review.findAll((n) => hostType(n) === 'Text')[0]), copy.consentTitle, `x${scale} ${language}: with its title`);
+            await press(button(tree, `${copy.firstRunLanguage}, ${copy.legalLanguageSwitch}`));
           }
         });
       } finally { windowMetrics.fontScale = 1; }

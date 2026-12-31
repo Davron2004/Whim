@@ -4,7 +4,8 @@ import { Harness } from './harness';
 import { androidBack, button, press, renderScreen, unmountScreen, hostType, textOf } from './react-screen';
 import { hardwareBack, backListenerCount, setColorScheme, StyleSheet, windowMetrics } from './native-host';
 import { androidHeaderBack, headerBackShown, iosPop } from './native-screens';
-import { COPY } from '../copy';
+import { COPY, LEGAL_COPY } from '../copy';
+import type { LegalLanguage } from '../legal-language';
 import type { ScreenKind } from '../screen-exits';
 import type { InstalledApp } from '../app-index';
 import type { StoreAccess } from '../store-access';
@@ -120,7 +121,7 @@ export async function runScreenControlTests(h: Harness): Promise<void> {
     });
   }
   // The full screens and the AI features review draw from the phone's scheme: each one's canvas, title,
-  // second line and `ink` action are the scheme's roles, and the legal language switch is a `text` action.
+  // second line and `ink` action are the scheme's roles, and the Language row names itself in `text`, its value in `text-2`.
   const drawn: [string, React.ReactElement, { title: string; line: string; lineRole: 'text' | 'text-2'; action: string; switch?: string }][] = [
     ['link-missing', <AppLinkMissingScreen onBackToApps={noop} />, { title: COPY.appLinkMissingTitle, line: COPY.appLinkMissingBody, lineRole: 'text-2', action: COPY.appLinkMissingBack }],
     ['update-required', <UpdateRequiredScreen onNotNow={noop} />, { title: COPY.updateTitle, line: COPY.updateBody, lineRole: 'text-2', action: COPY.updateAction }],
@@ -138,7 +139,7 @@ export async function runScreenControlTests(h: Harness): Promise<void> {
           const colour = (text: string) => StyleSheet.flatten(tree.root.find((n) => hostType(n) === 'Text' && textOf(n) === text).props.style).color;
           h.eq(StyleSheet.flatten(tree.root.find((n) => hostType(n) === 'View').props.style).backgroundColor, c.bg, `${scheme}: on the scheme's bg`);
           h.eq([colour(want.title), colour(want.line), colour(want.action)], [c.text, c[want.lineRole], c['on-ink']], `${scheme}: title in text, the line under it in ${want.lineRole}, the action's label on ink`);
-          if (want.switch !== undefined) h.eq(colour(want.switch), c.text, `${scheme}: the language switch is a text action`);
+          if (want.switch !== undefined) h.eq([colour(COPY.firstRunLanguage), colour(want.switch)], [c.text, c['text-2']], `${scheme}: the Language row, its value the switch`);
         } finally {
           await unmountScreen(tree);
           await TestRenderer.act(async () => setColorScheme('light'));
@@ -170,6 +171,27 @@ export async function runScreenControlTests(h: Harness): Promise<void> {
       } finally {
         windowMetrics.fontScale = 1;
         await unmountScreen(tree);
+      }
+    });
+  }
+  // system.md §2.8: the screen's title comes first, right under the header row (#258).
+  for (const [name, screen, title, lead] of [
+    ['consent review', (language: LegalLanguage, change: (to: LegalLanguage) => void) => <ConsentScreen language={language} onLanguageChange={change} consentOn onAgree={noop} onClose={noop} />, 'consentTitle', 'consentLead'],
+    ['age', (language: LegalLanguage, change: (to: LegalLanguage) => void) => <AgeScreen language={language} onLanguageChange={change} held="under-13" onClose={noop} />, 'ageUnder13Title', 'ageUnder13Body'],
+  ] as const) {
+    await h.test(`${name}: the title comes first, then the lead, then the Language row, which switches in one tap`, async () => {
+      for (const language of ['en', 'fr'] as const) {
+        const copy = LEGAL_COPY[language];
+        const asked: LegalLanguage[] = [];
+        const tree = await renderScreen(screen(language, (to) => asked.push(to)));
+        try {
+          const words = tree.root.find((n) => hostType(n) === 'ScrollView').findAll((n) => hostType(n) === 'Text').map(textOf);
+          h.eq(words.slice(0, 4), [copy[title], copy[lead], copy.firstRunLanguage, copy.legalLanguageSwitch], `${language}: in this order`);
+          await press(button(tree, `${copy.firstRunLanguage}, ${copy.legalLanguageSwitch}`));
+          h.eq(asked, [language === 'en' ? 'fr' : 'en'], `${language}: one tap asks for the other language`);
+        } finally {
+          await unmountScreen(tree);
+        }
       }
     });
   }
