@@ -2449,8 +2449,8 @@ function cloudRunStoreTests(): void {
   });
 }
 
-/** Every limit, credit amount and price cap an operator can raise for a launch day, each away from its
- *  default. */
+/** Every limit, credit amount, price cap and silence limit an operator can change for a launch day,
+ *  each away from its default and unlike the others, so a value under the wrong name shows. */
 const LAUNCH_DAY_VALUES = {
   WHIM_LIMIT_GENERATIONS_PER_DEVICE_DAY: '20',
   WHIM_LIMIT_GENERATIONS_PER_DAY: '1000',
@@ -2462,6 +2462,10 @@ const LAUNCH_DAY_VALUES = {
   WHIM_LOW_BALANCE_ALERT_USD: '25',
   WHIM_MAX_PRICE_SHORT: '0.2/0.6',
   WHIM_MAX_PRICE_CODE: 'off',
+  WHIM_FIRST_OUTPUT_SHORT_MS: '11000',
+  WHIM_OUTPUT_GAP_SHORT_MS: '12000',
+  WHIM_FIRST_OUTPUT_CODE_MS: '31000',
+  WHIM_OUTPUT_GAP_CODE_MS: '32000',
 };
 
 function cloudRunDeploySmokeTests(): void {
@@ -2494,16 +2498,18 @@ function cloudRunDeploySmokeTests(): void {
       [served.policyAttemptTimeoutMs, served.limitPolicyChecksPerDeviceDay, served.limitPolicyChecksPerDay],
       [6000, 13, 300],
     );
-    eq("  ... the operator's daily limits, credit amounts and price caps, so a launch day is a deploy and no code edit", {
+    eq("  ... the operator's daily limits, credit amounts, price caps and silence limits, so a launch day is a deploy and no code edit", {
       generations: [served.limitGenerationsPerDeviceDay, served.limitGenerationsPerDay],
       unary: [served.limitClarifyPerDeviceDay, served.limitRewritePerDeviceDay, served.limitUnaryPerDay],
       credit: [served.minCreditUsd, served.minBalanceUsd, served.lowBalanceAlertUsd],
       prices: [served.maxPriceShort, served.maxPriceCode],
+      silence: [served.silenceShort, served.silenceCode],
     }, {
       generations: [20, 1000],
       unary: [61, 62, 5000],
       credit: [0.25, 2, 25],
       prices: [{ prompt: 0.2, completion: 0.6 }, undefined],
+      silence: [{ firstOutputMs: 11_000, outputGapMs: 12_000 }, { firstOutputMs: 31_000, outputGapMs: 32_000 }],
     });
     eq(
       "  ... and the operator's provider breaker settings, WHIM_PROVIDER_BREAKER_FAILURES=0 reaching Cloud Run as the breaker-off lever",
