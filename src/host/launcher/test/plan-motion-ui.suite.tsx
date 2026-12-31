@@ -102,11 +102,6 @@ const isSmoothReflow = (layout: unknown): boolean => {
   const l = layout as LayoutAnimation | undefined;
   return l?.preset === 'LinearTransition' && l.config.springify === true && same({ mass: l.config.mass, stiffness: l.config.stiffness, damping: l.config.damping }, SMOOTH);
 };
-/** §4.5's reduced reflow: a cross-fade in place over `fade-in`, which Reanimated's Reduce Motion default must not skip. */
-const isReducedReflow = (layout: unknown): boolean => {
-  const l = layout as LayoutAnimation | undefined;
-  return l?.preset === 'FadingTransition' && l.config.duration === FADE_IN.duration && playedUnder(l, true) !== null;
-};
 /** `fade-in` as an entering animation: the token's duration and curve. */
 const isFadeInEntering = (entering: unknown): boolean => {
   const l = entering as LayoutAnimation | undefined;
@@ -269,11 +264,11 @@ export async function runPlanMotionUiTests(h: Harness): Promise<void> {
     }
   });
 
-  await h.test('M8 under Reduce Motion: a question collapsing cross-fades in place over fade-in', async () => {
+  await h.test('M8 under Reduce Motion: a question collapses and what is under it closes up at once, with no fade out and in', async () => {
     const tree = await renderScreen(page(landed()));
     try {
       await reduceMotion(true);
-      h.ok([ALERT, EXTRAS].every((q) => isReducedReflow(questionFrame(tree, q).props.layout)), 'each question’s block cross-fades');
+      h.eq([ALERT, EXTRAS].map((q) => questionFrame(tree, q).props.layout), [undefined, undefined], 'no layout animation runs on a question’s block');
     } finally {
       await reduceMotion(false);
       await unmountScreen(tree);

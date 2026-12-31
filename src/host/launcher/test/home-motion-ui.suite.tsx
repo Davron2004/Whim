@@ -14,7 +14,7 @@ import type { HomeScreenProps } from '../HomeScreen';
 import { MapKVBackend } from '../../version-store';
 import type { InstalledApp } from '../app-index';
 import { tileOf } from '../tile-identity';
-import { REFLOW, REFLOW_REDUCED } from '../../ui/AppTile';
+import { REFLOW } from '../../ui/AppTile';
 import { MENU } from '../../ui/ContextMenu';
 import { GRID, TILE, TILE_SIDE } from '../../ui/AppTile-geometry';
 import { resolveTokens, SPARK_PEAK, springConfig, springReachMs, staggerDelay, timingOf } from '../../ui/tokens-pure';
@@ -325,7 +325,7 @@ export async function runHomeMotionUiTests(h: Harness): Promise<void> {
     } finally { await run(release); await unmountScreen(tree); }
   });
 
-  await h.test('M18 under Reduce Motion (pair): off, the tile leaves and its neighbours reflow on smooth; on, it is removed at once and its neighbours cross-fade in place over fade-in', async () => {
+  await h.test('M18 under Reduce Motion (pair): off, the tile leaves and its neighbours reflow on smooth; on, it is removed at once and its neighbours close up at once, with no fade out and in', async () => {
     const names = ['Dice', 'Timer', 'Plants'];
     const removal = async (on: boolean) => {
       const tree = await renderHome({ apps: examples(names), ...deletable() });
@@ -337,7 +337,7 @@ export async function runHomeMotionUiTests(h: Harness): Promise<void> {
         const neighbour = playedUnder(reflowOf(tree, 'Plants'), on);
         const stillThere = tileLabels(tree).some((l) => nameOfLabel(l) === 'Timer');
         await pass(100);
-        return { stillThere, fading: stillThere && motion(tree, 'Timer').opacity < 1, neighbour };
+        return { stillThere, fading: stillThere && motion(tree, 'Timer').opacity < 1, neighbour, neighbourOpacity: motion(tree, 'Plants').opacity };
       } finally {
         await run(release);
         await reduceMotion(false);
@@ -349,8 +349,8 @@ export async function runHomeMotionUiTests(h: Harness): Promise<void> {
     h.ok(off.neighbour?.preset === 'LinearTransition' && same(springOf(off.neighbour), SMOOTH), 'and its neighbours reflow on smooth');
     const on = await removal(true);
     h.ok(!on.stillThere, 'on: the tile is removed at once');
-    h.ok(on.neighbour?.preset === 'FadingTransition' && on.neighbour.config.duration === timingOf('fadeIn').duration, 'and its neighbours cross-fade over fade-in');
-    h.ok(on.neighbour?.config.reduceMotion === ReduceMotion.Never && playedUnder(REFLOW, true) === null && playedUnder(REFLOW_REDUCED, true) !== null, 'the cross-fade plays under the setting, where the reflow would be skipped');
+    h.eq(on.neighbour, null, 'and its neighbours are there at once: no layout animation runs on them');
+    h.eq(on.neighbourOpacity, 1, 'and they are seen whole meanwhile');
   });
 
   await h.test('M18: a reflow that moves a wrapped name into another row gives that row the two-line block, and the grid stays shown throughout', async () => {
@@ -372,7 +372,7 @@ export async function runHomeMotionUiTests(h: Harness): Promise<void> {
     } finally { await unmountScreen(tree); }
   });
 
-  await h.test('M18: a Home drawn afresh corrects its rows once its names report, and that correction is no reflow (none with motion, no cross-fade under Reduce Motion); a delete once it has settled reflows its neighbours', async () => {
+  await h.test('M18: a Home drawn afresh corrects its rows once its names report, and that correction is no reflow; a delete once it has settled reflows its neighbours, and under Reduce Motion nothing ever moves or fades them', async () => {
     const names = ['Dice', 'Timer', 'Plants', 'Water Counter', 'Tea'];
     for (const reduced of [false, true]) {
       await reduceMotion(reduced);
@@ -383,12 +383,12 @@ export async function runHomeMotionUiTests(h: Harness): Promise<void> {
         await layOut(tree, { ...oneLine(names), 'Water Counter': 2 });
         h.eq(block(), 2 * line, 'once the names report, it is corrected to the two-line block');
         h.eq(names.map((n) => reflowOf(tree, n)?.preset ?? null), names.map(() => null), 'and no tile reflows into the corrected place');
-        await waitFor(() => names.every((n) => reflowOf(tree, n) !== undefined), 'the grid settled');
+        if (!reduced) await waitFor(() => names.every((n) => reflowOf(tree, n) !== undefined), 'the grid settled');
         const release = await deleteHeld(tree, 'Timer');
         await run(release);
         h.eq(tileLabels(tree).map(nameOfLabel), ['Dice', 'Plants', 'Water Counter', 'Tea'], 'a delete once it has settled');
         for (const n of ['Dice', 'Plants', 'Water Counter', 'Tea']) {
-          h.ok(Object.is(reflowOf(tree, n), reduced ? REFLOW_REDUCED : REFLOW) && playedUnder(reflowOf(tree, n), reduced) !== null, `${reduced ? 'reduced: ' : ''}${n} reflows (or cross-fades) after a delete`);
+          h.ok(Object.is(reflowOf(tree, n), reduced ? undefined : REFLOW), `${reduced ? 'reduced: ' : ''}${n} reflows after a delete, or is simply there under Reduce Motion`);
         }
       } finally {
         await unmountScreen(tree);

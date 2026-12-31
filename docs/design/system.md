@@ -514,7 +514,7 @@ Numbers are stable; R-numbers are the animation research's (`docs/research/anima
 | M20 (R9) Honest light | Stream activity | Glow and flicker on the making mark, ambient lights, ghost tile, changing ring, orb (§4.6) | Smoothing spring 0.6 s | Continuous | Still intensity per state, cross-faded |
 | M6 Composer → Describe | Tap the composer | The capsule grows into the sheet; the placeholder stays in place; the keyboard rises on its own curve | `morph` | Swipe down returns into the bar | Cross-fade |
 | M7 (R10) Describe → Plan | Continue | Plan pushes in from the trailing edge; the description travels to the top as the quote | `smooth` | Back reverses | Cross-fade |
-| M8 (R7) Plan arrives | Questions (~1.8 s), then rows (~2.3 s more) | Skeletons swap with `fade-in`; rows rise 8 px with `stagger` the first time; answered questions collapse when scrolled past | `fade-in` + `smooth` | Reopen retargets | Cross-fade |
+| M8 (R7) Plan arrives | Questions (~1.8 s), then rows (~2.3 s more) | Skeletons swap with `fade-in`; rows rise 8 px with `stagger` the first time; answered questions collapse when scrolled past | `fade-in` + `smooth` | Reopen retargets | Cross-fade; a question collapses at once |
 | M25 Edit a plan row | Tap a row | The row grows into a text area; Save and Cancel fade in | `smooth` | Cancel reverses | Instant |
 | M9 Make it | Tap Make it | The ember sets out from Make it at 48 (or the button's height, if less) and travels and scales to the making 128; plan fades out; words and steps fade in; the marker moves to a repair row with `snappy` | `morph` | Closing leaves for home (M5) | Cross-fade |
 | M5 Leave it running | Close X, back, swipe down, scrim | The sheet shrinks into its ghost tile, ember first | `smooth` | Tapping the tile reverses | Cross-fade |
@@ -529,7 +529,7 @@ Numbers are stable; R-numbers are the animation research's (`docs/research/anima
 | M14 Toast | Show, auto-dismiss, swipe | Rises 16 px with a fade; swipe down tracks | `smooth`; swipe `fling` | A new toast replaces in place | Cross-fade |
 | M26 History row | Tap a version | Expands; rows below move; actions fade in | `smooth` layout | Tap again collapses | Instant |
 | M17 (R5) Grid appears | The first time Home shows after each launch | Tiles rise 8 px and fade, `stagger` | `smooth` | Touch finishes it | At once |
-| M18 Delete an app | Delete in the menu | Tile to 0.8 and fades, neighbours reflow; Undo plays it back | `smooth` reflow | Undo retargets | Removed, neighbours cross-fade |
+| M18 Delete an app | Delete in the menu | Tile to 0.8 and fades, neighbours reflow; Undo plays it back | `smooth` reflow | Undo retargets | Removed, neighbours close up at once |
 | M19 (R8) Skeleton | Local load past 300 ms | `breathe` | | Content replaces with `fade-in` | Static 0.6 |
 | M27 Launch → home | Cold start | Native launch screen holds until Home's first frame, then fades 160 ms (iOS: an overlay copying the storyboard; Android 12+: the system splash) | `fade-in` | | Same |
 | M23 Keyboard | Keyboard shows/hides | Sheets and bottom actions follow the keyboard frame by frame (Reanimated keyboard tracking, both platforms); the orb fades with the host's keyboard signal | Keyboard curve | | Same |
@@ -541,7 +541,8 @@ jiggle reordering, confetti, the orb shrinking on scroll, animated light/dark sw
 ### 4.5 Reduce Motion
 
 The OS setting only; no in-app switch. In apps it arrives as `reduceMotion` at the next open, and each
-component honours it. Push, pop, sheets, morphs and flings become a 160 ms cross-fade in place; press
+component honours it. Push, pop, sheets, morphs and flings become a 160 ms cross-fade in place; what closes up or
+makes room (tiles, questions) is there at once, since a view cannot cross-fade with itself; press
 scale becomes opacity 0.7 over 100 ms; stagger and `spark` go; the ember is a still intensity per state;
 skeletons sit at 0.6; drags still track the finger and settle with a cross-fade.
 

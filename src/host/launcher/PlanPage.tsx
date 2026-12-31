@@ -40,7 +40,7 @@ import { useTravelSource } from '../ui/TravelLayer';
 import { buttonMetrics, CHIP, iconBesideText, makeStyles, PRESS_RETENTION, springConfig, staggerDelay, timingOf } from '../ui/tokens-pure';
 import { timing } from '../ui/motion';
 import WhimProse from '../ui/whim-prose/WhimProse';
-import { REFLOW, REFLOW_REDUCED } from '../ui/AppTile';
+import { REFLOW } from '../ui/AppTile';
 import type { InstalledApp } from './app-index';
 import { ChangingLine } from './ChangingLine';
 import { COPY, planHeadline, planMakeHeader, quotedWords, workingPlanPhrase } from './copy';
@@ -214,13 +214,13 @@ interface QuestionRowProps {
  *  options as wrapping chips (every option ≤ 20 characters) or as full-width rows, "Decide for me"
  *  last, then "Other" when allowed. Answered and scrolled past, it is one line that reopens. M8: its
  *  block collapses and reopens as a `smooth` layout transition, retargeting one still running, and
- *  cross-fades in place under Reduce Motion. Collapsing above the view, it leaves what is in view
+ *  at once under Reduce Motion. Collapsing above the view, it leaves what is in view
  *  where it is: the page's scroll view keeps its visible content (`keepsVisibleContent`). */
 function QuestionRow({ question, answer, folded, fadesIn, onAnswer, onReopen, onExtent }: Readonly<QuestionRowProps>) {
   const t = useTokens();
   return (
     <Animated.View
-      layout={t.reduceMotion ? REFLOW_REDUCED : REFLOW}
+      layout={t.reduceMotion ? undefined : REFLOW}
       entering={fadesIn ? QUESTION_IN : undefined}
       onLayout={(event) => onExtent(event.nativeEvent.layout)}
       style={styles(t).clip}
