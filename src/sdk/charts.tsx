@@ -2,8 +2,8 @@
 // vc-sdk — the Chart component (design sdk-charts, decisions D2/D3/D4/D5).
 // ─────────────────────────────────────────────────────────────────────────────
 // Sibling module to `index.tsx` (same barrel re-export pattern as `controls.tsx`/
-// `surfaces.tsx` — design D5). Same discipline: PURE display, no bridge traffic, no new
-// hooks, no interactive marks (D6 — no `onPress`/`emitUiEvent`/`usePressed` anywhere in this
+// `surfaces.tsx` — design D5). Same discipline: PURE display, no bridge traffic, no hook for
+// apps to call, no interactive marks (D6 — no `onPress`/`emitUiEvent`/`usePressed` anywhere in this
 // file). All geometry (scaling, bucketing, calendar day math) lives in `chart-geometry.ts`
 // (chain-1) — this module never reimplements it, only feeds it resolved theme colors and
 // renders its output as inline SVG marks. Colors are read through `tokens.ts#color()`, which
@@ -17,6 +17,9 @@ import {
   computeLineLayout,
   computeCalendarGrid,
   intensityFill,
+  labelSpan,
+  labelStep,
+  twoLineWidth,
   type ChartTone,
   type SeriesPoint,
   type DayPoint,
@@ -52,11 +55,16 @@ const LINE_STROKE_PX = 2.5;
 
 // A bar chart is HTML, not SVG: the plot stretches to the frame (`preserveAspectRatio: 'none'`
 // below), which would turn a bar's rounded top into an ellipse and stretch its value label. In HTML
-// each bar keeps r-xs top corners and every label its own shape; the category labels sit in equal
-// slots under the bars and the browser cuts each one to its slot with an ellipsis.
-const LABEL_GUTTER = `calc(${space('xs')} / 2)`;
-/** Room above the tallest bar for its value label, when values show. */
-const VALUE_ROOM = '22px';
+// each bar keeps r-xs top corners and every label its own shape.
+/** Kept clear on each side of a bar's slot and of its label. */
+const LABEL_GUTTER_PX = Number.parseFloat(space('xs')) / 2;
+const LABEL_GUTTER = `${LABEL_GUTTER_PX}px`;
+/** Room for a space between two words, as a share of the text size: a little over either system font's. */
+const SPACE_EM = 0.3;
+/** Room above the tallest bar for its value label, when values show: its line and 4 px. */
+function valueRoom(): string {
+  return `calc(${textSize('caption').line} + 4px)`;
+}
 /** Gridlines at the baseline, half and full scale. */
 const GRID_FRACTIONS = [0, 0.5, 1];
 
@@ -122,6 +130,104 @@ function chartLabelStyle(): Record<string, unknown> {
   };
 }
 
+interface MeasuredElement {
+  getBoundingClientRect(): { width: number };
+  readonly children: ArrayLike<MeasuredElement>;
+}
+interface SizeObserver {
+  observe(target: MeasuredElement): void;
+  disconnect(): void;
+}
+
+/** The step at which the labels in `row` fit, from the widths of their words (each a `nowrap` span
+ *  in the middle one of its cell's three parts), or null while the row has no width. */
+function measureLabelStep(row: MeasuredElement, fontSize: number): number | null {
+  const { width } = row.getBoundingClientRect();
+  if (width <= 0) return null;
+  const needs = Array.from(row.children, (cell) =>
+    twoLineWidth(Array.from(cell.children[1].children, (word) => word.getBoundingClientRect().width), fontSize * SPACE_EM),
+  );
+  return labelStep(needs, width / needs.length, LABEL_GUTTER_PX * 2);
+}
+
+/** The category labels under the bars (system.md §7.2): each on up to two lines, never a broken or
+ *  cut word; when they don't all fit, every n-th shows, in the room of the ones left out. Those keep
+ *  their place in the document, unseen, so a screen reader still reads every category. */
+function CategoryLabels({ labels }: { labels: readonly string[] }) {
+  const style = chartLabelStyle();
+  const fontSize = Number.parseFloat(String(style.fontSize));
+  const row = React.useRef<MeasuredElement | null>(null);
+  const [step, setStep] = React.useState(1);
+  const measure = React.useRef<() => void>(() => undefined);
+  measure.current = () => {
+    const next = row.current && measureLabelStep(row.current, fontSize);
+    if (next) setStep(next);
+  };
+  React.useLayoutEffect(() => measure.current());
+  React.useEffect(() => {
+    const Observer = (globalThis as { ResizeObserver?: new (callback: () => void) => SizeObserver }).ResizeObserver;
+    if (!Observer || !row.current) return undefined;
+    const observer = new Observer(() => measure.current());
+    observer.observe(row.current);
+    return () => observer.disconnect();
+  }, []);
+
+  const attach = React.useCallback((node: unknown) => {
+    const el = node as MeasuredElement | null;
+    row.current = typeof el?.getBoundingClientRect === 'function' ? el : null;
+  }, []);
+  return React.createElement(
+    'div',
+    {
+      ref: attach,
+      style: {
+        position: 'relative',
+        display: 'grid',
+        // Half-bar columns, because a label centred on its bar can reach half a bar past it.
+        gridTemplateColumns: `repeat(${labels.length * 2}, minmax(0, 1fr))`,
+        flexShrink: 0,
+        paddingTop: space('xs'),
+        overflow: 'hidden',
+      },
+    },
+    ...labels.map((label, i) => {
+      const shown = i % step === 0;
+      const { start, end } = labelSpan(i, shown ? step : 1, labels.length);
+      // The free room is shared as the bar's centre divides the span, so a label sits over its bar in
+      // the middle of the chart and leans inwards at the edges.
+      const spacer = (grow: number) => React.createElement('span', { style: { flex: `${grow} 1 0px` } });
+      const words = label.split(/\s+/).filter((word) => word !== '');
+      return React.createElement(
+        'div',
+        {
+          key: `label-${i}`,
+          style: {
+            ...style,
+            gridRow: 1,
+            gridColumn: `${start * 2 + 1} / ${end * 2 + 1}`,
+            display: 'flex',
+            minWidth: 0,
+            padding: `0 ${LABEL_GUTTER}`,
+            textAlign: 'center',
+            // Out of the row's height too: a label left out never makes the row taller.
+            ...(shown ? {} : { opacity: 0, height: 0 }),
+          },
+        },
+        spacer(i + 0.5 - start),
+        React.createElement(
+          'span',
+          { style: { flex: '0 1 auto', minWidth: 0 } },
+          ...words.flatMap((word, w) => [
+            ...(w > 0 ? [' '] : []),
+            React.createElement('span', { key: `word-${w}`, style: { whiteSpace: 'nowrap' } }, word),
+          ]),
+        ),
+        spacer(end - i - 0.5),
+      );
+    }),
+  );
+}
+
 function gridline(fraction: number, key: string): React.ReactElement {
   return React.createElement('div', {
     key,
@@ -177,16 +283,13 @@ function renderBarChart(data: SeriesPoint[], tone: ChartTone, showValues: boolea
       { height: '100%', display: 'flex', alignItems: 'flex-end' },
     ),
   );
-  const labels = bars.map((bar, i) =>
-    slot(bar.label, `label-${i}`, { ...label, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'center' }),
-  );
 
   return React.createElement(
     'div',
     { style: { display: 'flex', flexDirection: 'column', width: '100%', height: '100%' } },
     React.createElement(
       'div',
-      { style: { position: 'relative', flex: '1 1 0', minHeight: 0, paddingTop: showValues ? VALUE_ROOM : space('xs') } },
+      { style: { position: 'relative', flex: '1 1 0', minHeight: 0, paddingTop: showValues ? valueRoom() : space('xs') } },
       React.createElement(
         'div',
         { style: { position: 'relative', height: '100%', display: 'flex', alignItems: 'flex-end' } },
@@ -194,7 +297,7 @@ function renderBarChart(data: SeriesPoint[], tone: ChartTone, showValues: boolea
         ...columns,
       ),
     ),
-    React.createElement('div', { style: { display: 'flex', flexShrink: 0, paddingTop: space('xs') } }, ...labels),
+    React.createElement(CategoryLabels, { labels: bars.map((bar) => bar.label) }),
   );
 }
 

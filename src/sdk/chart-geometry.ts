@@ -64,6 +64,40 @@ export function computeBarLayout(data: readonly SeriesPoint[], maxValue?: number
   return { bars, scaleMax };
 }
 
+// ── category labels ──────────────────────────────────────────────────────────
+
+/** The narrowest width that holds `words` on at most two lines without breaking a word. */
+export function twoLineWidth(words: readonly number[], space: number): number {
+  const line = (from: number, to: number): number =>
+    words.slice(from, to).reduce((sum, width) => sum + width, 0) + Math.max(0, to - from - 1) * space;
+  let best = line(0, words.length);
+  for (let cut = 1; cut < words.length; cut++) best = Math.min(best, Math.max(line(0, cut), line(cut, words.length)));
+  return best;
+}
+
+/** The stretch of the axis, in bars, that belongs to label `i` when every `step`-th of `count`
+ *  shows: `step` bars centred on its own, cut at the chart's edges, up to the edge for the last. */
+export function labelSpan(i: number, step: number, count: number): { start: number; end: number } {
+  const centre = i + 0.5;
+  return { start: Math.max(0, centre - step / 2), end: i + step >= count ? count : centre + step / 2 };
+}
+
+/** The smallest step at which every label shown fits its span; `count` when none does. `needs` is
+ *  each label's `twoLineWidth`, `slot` one bar's share of the axis, `gutter` the gap kept between
+ *  two labels. */
+export function labelStep(needs: readonly number[], slot: number, gutter: number): number {
+  const count = needs.length;
+  for (let step = 1; step < count; step++) {
+    const fits = needs.every((need, i) => {
+      if (i % step !== 0) return true;
+      const { start, end } = labelSpan(i, step, count);
+      return need <= (end - start) * slot - gutter;
+    });
+    if (fits) return step;
+  }
+  return Math.max(1, count);
+}
+
 // ── line ─────────────────────────────────────────────────────────────────────
 
 export interface LinePoint {

@@ -617,8 +617,9 @@ export function Button({ label, icon, variant = 'primary', disabled = false, onP
         ...typeStyle('headline'),
         textAlign: 'center',
         cursor: disabled ? 'default' : 'pointer',
-        // From 135%, a button takes a line of its own, so paired buttons stack (system.md §6).
-        ...(stacks() ? { flex: '1 1 100%' } : {}),
+        // From 135%, a button takes a line of its own in a Row or a Grid, so paired buttons stack
+        // (system.md §6).
+        ...(stacks() ? { flex: '1 1 100%', gridColumn: '1 / -1' } : {}),
         ...CONTROL_RESET,
         ...buttonColors(variant, disabled),
       },

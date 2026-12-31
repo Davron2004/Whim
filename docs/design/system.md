@@ -597,8 +597,8 @@ per second with a burst of 3; extra calls are dropped, not queued. SDK controls 
   danger is a capsule shape, never a fill.
 - **Dynamic Type** to 200%, shell and apps (apps via `fontScale`; the runtime page drops
   `maximum-scale=1` so pinch zoom works; inputs are 17 px so iOS doesn't zoom on focus). From **135%**:
-  Home 3 columns, the 128 ember drops to 64, paired buttons stack, ring labels move under the ring, SDK
-  rows wrap and stack. From **200%**: Home becomes a list of 40 tiles with full names.
+  Home 3 columns, the 128 ember drops to 64, paired buttons stack, ring labels move under the ring, a
+  segmented control takes a line per option, SDK rows wrap and stack. From **200%**: Home becomes a list of 40 tiles with full names.
 - **Icons beside text** grow with it, to **150%**, where a row keeps its width for the words, and never go
   under their §3.1 size: a row's icon and trailing mark, a button's, chip's, notice's or menu row's icon,
   step marks, checkboxes and radios, and the back and close controls beside a sheet's title. Everything
@@ -680,7 +680,7 @@ No export is removed; every installed bundle keeps working.
 | `Screen` | Props `title?`, `action?: { icon; label; onPress }`, `padding = 'lg'`. `bg`, 17 px system font. With `title`: a header row (back control when the app's stack is deeper than one, calling `nav.back()`; `action` as a trailing icon button) and `title1` under it. Bottom padding adds `chromeInsetBottom`. Push/pop M24. No edge swipe inside apps (#67); Android back pops via the nav-depth seam and closes at depth 0 |
 | `Stack`, `Row`, `Grid`, `Spacer`, `Divider` | Gaps default `md` (12); `Row` `align="center"`, `justify="start"`, wraps; `Divider` a `separator` hairline |
 | `Text` | `size`: `caption` 13/18, `body` 17/24 (default), `subtitle` 20/25 600, `title` 28/34 700, `display` 40/44 700 (tabular by default); `color` per the narrowed set, each its readable text form; `weight` `regular`/`medium`/`semibold`/`bold`; `align` `start`/`center`/`end` |
-| `Button` | `label`, `onPress`, `variant: 'primary' \| 'secondary' \| 'ghost' \| 'danger' = 'primary'`, `icon?`, `disabled?`. Capsule 52, label 17 600. `primary` tint fill + on-tint; `secondary` `fill` + `text`; `ghost` no fill, tint text; `danger` `danger-text` on `danger-soft` (never a fill). Disabled `fill` + `text-3`. Two in a row stack from 135%. Native `<button>` |
+| `Button` | `label`, `onPress`, `variant: 'primary' \| 'secondary' \| 'ghost' \| 'danger' = 'primary'`, `icon?`, `disabled?`. Capsule 52, label 17 600. `primary` tint fill + on-tint; `secondary` `fill` + `text`; `ghost` no fill, tint text; `danger` `danger-text` on `danger-soft` (never a fill). Disabled `fill` + `text-3`. From 135% a button takes a whole line of its `Row` or `Grid`, so a pair stacks. Native `<button>` |
 | `TextInput`, `NumberInput` | Field anatomy of §7.1 at 17 px; focus ring in the tint; ink caret; `NumberInput` `inputmode="decimal"`, tabular |
 | `Stepper` (new) | `label?`, `value`, `onChange`, `min = 0`, `max?`, `step = 1`. Label left; a `fill` capsule group with `minus`, tabular `subtitle` value, `plus`, buttons 44 × 36 visual in 44/48 boxes. Hold repeats after 400 ms at 8/s; bounds disable. Digit roll M15. Role `spinbutton`, buttons "Decrease"/"Increase" |
 | `DateInput` (new) | `label?`, `value: number \| null` (epoch ms), `onChange`, `mode: 'date' \| 'time' \| 'datetime' = 'date'`. Locale-formatted field with `calendar`/`clock`; opens the native picker; `date` mode stores local midnight |
@@ -688,14 +688,14 @@ No export is removed; every installed bundle keeps working.
 | `Switch` | iOS or Material shape from `platform`. Off: iOS a `border` track + `thumb` knob, Material a `fill` track in a `border` outline + `text-2` knob, so the off track's edge holds 3:1 on every surface it sits on (`bg`, `surface`, `sheet`, and `sheet-group` inside a `Modal`) in both schemes (WCAG 1.4.11; the floor wins over iOS mimicry); on tint track + on-tint knob; rAF spring; whole row is the target, label `body` `text`. Role `switch` |
 | `Checkbox` | 24 pt, `r-sm`, 2 px `border`; checked: tint fill, on-tint `check` drawn over 160 ms; whole row, 44/48 high. Role `checkbox` |
 | `Slider` | 6 pt `border` track (3:1 on every surface, a `Modal`'s `sheet-group` included), tint fill, 28 pt `thumb`; optional label and tabular value; `touch-action: none`; pointer capture 1:1; tap springs the thumb (rAF) |
-| `SegmentedControl` | `fill` capsule track 36 visual (44/48 target), `thumb` under the selected option, labels `callout` 600 `text`; rAF thumb. Role `radiogroup` |
+| `SegmentedControl` | `fill` capsule track 36 visual (44/48 target), `thumb` under the selected option, labels `callout` 600 `text`; rAF thumb. From 135% one option per line, each a full target, in an `r-lg` track with the thumb concentric in it and sliding vertically. Role `radiogroup` |
 | `Card` | `surface` (`sheet-group` in a `Modal`), `r-lg`, padding 20, no border; `onPress` adds press 0.98 |
 | `List`, `ListItem` | Inset group, `separator` inset 16; `ListItem` `title`, `subtitle?`, `trailing?`, `icon?`, `onPress?` (adds `chevron-right`), min 52, pressed `fill`. `<List items keyBy renderItem>` animates enter/leave (M24); `keyBy` is a property name or function. Children-style `<List>` is static. Duplicate or index-shaped keys give a dev diagnostic and switch motion off |
 | `Badge` | Capsule, 13/18 600, padding 3 × 9, soft fill + tone text: `neutral`, `primary`, `positive`, `warning`, `danger`; status tones carry their icon |
 | `ProgressBar` | `value` 0–1, `tone`, `variant: 'bar' \| 'ring' = 'bar'`, `label?`. Bar 6 pt, `fill-strong` track, tint mark. Ring 120 pt, 10 pt round-capped stroke, tabular `title` label centred (under it from 135%). Moves with `smooth` |
 | `EmptyState` | `icon?`, `title`, `hint?`; 32 pt icon in a 64 pt `fill` circle, `subtitle` title, `callout` `text-2` hint, centred, padding 32 |
 | `Modal` | Sheet anatomy painted `sheet`: grabber, `title2`, a close button that always calls `onClose`, drag to dismiss (rAF), scrim; action row pads by `chromeInsetBottom` |
-| `Chart` | Bar, line, heatmap; tint colours, `separator` gridlines, `footnote` `text-2` tabular labels, `r-xs` bar tops; never animates |
+| `Chart` | Bar, line, heatmap; tint colours, `separator` gridlines, `footnote` `text-2` tabular labels, `r-xs` bar tops; never animates. A bar's label is centred under it on up to two lines, broken only between words; when they don't all fit, every n-th shows (the smallest n that fits, from the first). Never an ellipsis |
 | `Icon` (new) | `name: string`, `size: 'sm' \| 'md' \| 'lg' = 'md'` (16/20/24), `color? = 'text'`, `label?` (none = decorative). Resolves per §3.1 |
 | `toast(text)` (new) | Module-level like `nav`. Capsule above the orb's footprint, 4 s, paused under a screen reader, a second call replaces the first; ignored during first render |
 

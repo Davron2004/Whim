@@ -13,12 +13,14 @@
 // style sheet or script added), that Chromium plays the sampled `linear()` springs, that a keyed
 // list animates only the row that left and closes the gap while an index-keyed one stays still, and
 // that the off Switch track and the empty Slider track hold 3:1 against `surface` (WCAG 1.4.11) in
-// both schemes on both platforms, and that the bundled Tip Splitter's segmented control keeps every
-// label inside its segment at 100% and 200% text on a 360-wide phone (issue #200). Not part of `invariants/` (owner-authored); the invariant it
+// both schemes on both platforms, and that a segmented control keeps every label inside its segment
+// up to 200% text on a 360-wide phone, one option per line from 135% (issues #200, #208), and that paired buttons
+// stack from there in a Row and in a Grid (issue #250), and that a bar
+// chart's labels are never cut (issue #251). Not part of `invariants/` (owner-authored); the invariant it
 // motivates is drafted in openspec/changes/design-system-v1/invariant-proposal.md.
 //
 //   npm run build && node src/sdk/test/motion.desktop.mjs
-/* global getComputedStyle, PointerEvent, DOMMatrix -- used inside the browser frame through evaluate() */
+/* global getComputedStyle, PointerEvent, DOMMatrix, NodeFilter -- used inside the browser frame through evaluate() */
 import { chromium } from 'playwright';
 import { build as esbuild } from 'esbuild';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
@@ -92,6 +94,50 @@ function Home() {
 }
 function Second() { return <Screen title="Second"><Text>Pushed</Text></Screen>; }
 export default defineApp({ name: 'Motion check', initial: 'Home', screens: { Home, Second }, capabilities: [] });
+`);
+/** Three long options, the case that can't share one line of a narrow phone at large text. */
+const DAY_PARTS = await bundleSource(`import { defineApp, Screen, SegmentedControl, useState } from 'vc-sdk';
+function Home() {
+  const [part, setPart] = useState('Evening');
+  return <Screen title="Day part"><SegmentedControl options={['Morning', 'Afternoon', 'Evening']} value={part} onChange={setPart} /></Screen>;
+}
+export default defineApp({ name: 'Day parts', initial: 'Home', screens: { Home }, capabilities: [] });
+`);
+/** Buttons in the two layouts apps pair them in; one pair comes from a component of the app's own. */
+const BUTTON_PAIRS = await bundleSource(`import { defineApp, Screen, Stack, Row, Grid, Card, Text, Button } from 'vc-sdk';
+function Grades() { return <><Button label="Good" /><Button label="Easy" variant="secondary" /></>; }
+function Home() {
+  return (
+    <Screen title="Pairs">
+      <Stack>
+        <Row><Button label="Edit" /><Button label="Share" variant="secondary" /></Row>
+        <Grid columns={2}><Button label="Add a walk" icon="plus" /><Button label="Remove last" variant="secondary" /></Grid>
+        <Grid columns={2}><Grades /></Grid>
+        <Grid columns={2}><Card><Text>Left card</Text></Card><Card><Text>Right card</Text></Card></Grid>
+      </Stack>
+    </Screen>
+  );
+}
+export default defineApp({ name: 'Pairs', initial: 'Home', screens: { Home }, capabilities: [] });
+`);
+/** Bar charts whose labels fit as they are, fit on two lines, and fit only when some are left out. */
+const CHART_LABELS = {
+  short: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+  phrases: ['Eating out', 'Night bus', 'Big shop', 'Date night', 'Phone bill'],
+  words: ['Groceries', 'Transport', 'Rent', 'Household', 'Health', 'Fun'],
+};
+const LABELLED_CHARTS = await bundleSource(`import { defineApp, Screen, Stack, Chart, Text } from 'vc-sdk';
+const charts = ${JSON.stringify(CHART_LABELS)};
+function Home() {
+  return (
+    <Screen title="Charts">
+      <Stack>{Object.entries(charts).map(([name, labels]) => (
+        <Stack key={name}><Text>{name}</Text><Chart kind="bar" data={labels.map((label, i) => ({ label, value: i + 1 }))} /></Stack>
+      ))}</Stack>
+    </Screen>
+  );
+}
+export default defineApp({ name: 'Charts', initial: 'Home', screens: { Home }, capabilities: [] });
 `);
 const TIP_SPLITTER = await bundleSource(await readFile(join(ROOT, 'fixtures/tip-splitter.app.tsx'), 'utf8'));
 
@@ -380,13 +426,17 @@ async function pushPop({ tag, realm, pair }) {
   check(`${tag} pop: back on the first screen`, await realm.evaluate(() => window.__probe.find.text('Press me') && !window.__probe.find.text('Pushed')), 'wrong screen');
 }
 
-/** The bundled Tip Splitter's segmented control on a 360-wide Android phone at `fontScale` (issue
- *  #200; system.md §6): every label inside its own segment, no segment over another, and each one a
- *  full target that selects with a real tap and moves the thumb to it on the spring. */
-async function segmentsAtScale(browser, fontScale) {
-  const tag = `android/light/${Math.round(fontScale * 100)}% segmented control:`;
+const TIPS = { name: 'Tip Splitter', app: TIP_SPLITTER, ready: 'Per person', labels: ['10%', '15%', '20%', '25%'], value: '20%' };
+const PARTS = { name: 'long labels', app: DAY_PARTS, ready: 'Day part', labels: ['Morning', 'Afternoon', 'Evening'], value: 'Evening' };
+
+/** An app's segmented control on a 360-wide Android phone at `fontScale` (issues #200, #208;
+ *  system.md §6): every label inside its own segment, no segment over another, and each one a full
+ *  target that selects with a real tap and moves the thumb to it on the spring. The options share one
+ *  line below 135% text and take a line each from there. */
+async function segmentsAtScale(browser, fontScale, { name, app, ready, labels, value }) {
+  const tag = `android/light/${Math.round(fontScale * 100)}% segmented control (${name}):`;
   const theme = { platform: 'android', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale, increaseContrast: false };
-  const { page, realm, errors } = await openRealm(browser, theme, { app: TIP_SPLITTER, ready: 'Per person', viewport: { width: 360, height: 1600 } });
+  const { page, realm, errors } = await openRealm(browser, theme, { app, ready, viewport: { width: 360, height: 1600 } });
   const layout = () => realm.evaluate(() => {
     const edges = (r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
     const group = document.querySelector('[role="radiogroup"]');
@@ -402,7 +452,7 @@ async function segmentsAtScale(browser, fontScale) {
 
   const before = await layout();
   const { segments } = before;
-  check(`${tag} one radio per option, the app's value checked`, JSON.stringify(segments.map((s) => s.label)) === JSON.stringify(['10%', '15%', '20%', '25%']) && segments.filter((s) => s.checked).map((s) => s.label).join() === '20%', JSON.stringify(segments));
+  check(`${tag} one radio per option, the app's value checked`, JSON.stringify(segments.map((s) => s.label)) === JSON.stringify(labels) && segments.filter((s) => s.checked).map((s) => s.label).join() === value, JSON.stringify(segments));
   const spilled = segments.filter((s) => !within(s.text, s.box));
   check(`${tag} every label is drawn inside its own segment`, spilled.length === 0, JSON.stringify(spilled));
   const outside = segments.filter((s) => !within(s.box, before.group) || s.box.right > 360);
@@ -411,19 +461,106 @@ async function segmentsAtScale(browser, fontScale) {
   check(`${tag} no segment lies over another`, crossed.length === 0, crossed.join(', '));
   const small = segments.filter((s) => s.box.bottom - s.box.top < 48 || s.box.right - s.box.left < 48);
   check(`${tag} every segment is a 48 target`, small.length === 0, JSON.stringify(small));
-  if (fontScale === 1) check(`${tag} at 100% the options share one line`, segments.every((s) => s.box.top === segments[0].box.top), JSON.stringify(segments));
+  const stacked = fontScale >= 1.35;
+  if (stacked) {
+    const lines = segments.every((s, i) => s.box.left === segments[0].box.left && (i === 0 || s.box.top >= segments[i - 1].box.bottom - 0.5));
+    check(`${tag} the options take a line each, in order`, lines, JSON.stringify(segments));
+  } else check(`${tag} the options share one line`, segments.every((s) => s.box.top === segments[0].box.top), JSON.stringify(segments));
+  const [first] = labels;
+  check(`${tag} the thumb starts under the checked option`, within(before.thumb, segments.find((s) => s.checked).box), JSON.stringify(before.thumb));
 
-  await realm.getByRole('radio', { name: '10%' }).click();
+  await realm.getByRole('radio', { name: first }).click();
   const translate = await realm.evaluate(() => getComputedStyle(document.querySelector('[role="radiogroup"]').children[1]).translate);
-  check(`${tag} a tap springs the thumb from where it was (translate ${translate})`, translate !== 'none' && translate !== '' && translate.split(' ').some((v) => Number.parseFloat(v) !== 0), translate);
+  // It comes from the last option, so its offset is along the control's own axis and only there.
+  const offsets = [0, 1].map((i) => Number.parseFloat(translate.split(' ')[i] ?? '0'));
+  check(`${tag} a tap springs the thumb from where it was (translate ${translate})`, /\d/.test(translate) && offsets[stacked ? 1 : 0] > 0 && offsets[stacked ? 0 : 1] === 0, translate);
   await sleep(600);
   await settle(realm);
   const after = await layout();
-  const picked = after.segments.find((s) => s.label === '10%');
-  check(`${tag} the tapped option is the checked one`, after.segments.filter((s) => s.checked).map((s) => s.label).join() === '10%', JSON.stringify(after.segments));
+  const picked = after.segments.find((s) => s.label === first);
+  check(`${tag} the tapped option is the checked one`, after.segments.filter((s) => s.checked).map((s) => s.label).join() === first, JSON.stringify(after.segments));
   check(`${tag} and the thumb rests under it`, within(after.thumb, picked.box), JSON.stringify({ thumb: after.thumb, picked }));
   check(`${tag} no page error`, errors.length === 0, errors.join('; '));
   await page.close();
+}
+
+/** Buttons paired in a Row or a Grid sit side by side below 135% text and one above the other from
+ *  there, each across the whole layout; a Grid of anything else keeps its columns (issue #250). */
+async function buttonPairsAtScale(browser, fontScale) {
+  const tag = `android/light/${Math.round(fontScale * 100)}% paired buttons:`;
+  const theme = { platform: 'android', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale, increaseContrast: false };
+  const { page, realm, errors } = await openRealm(browser, theme, { app: BUTTON_PAIRS, ready: 'Pairs', viewport: { width: 360, height: 1200 } });
+  const boxes = await realm.evaluate(() => {
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      const p = el.parentElement.getBoundingClientRect();
+      return { left: r.left, top: r.top, bottom: r.bottom, whole: Math.abs(r.width - p.width) < 1 };
+    };
+    const named = Object.fromEntries([...document.querySelectorAll('button')].map((b) => [b.textContent.trim(), box(b)]));
+    for (const span of document.querySelectorAll('span')) if (/card$/.test(span.textContent)) named[span.textContent] = box(span.parentElement);
+    return named;
+  });
+  for (const [a, b] of [['Edit', 'Share'], ['Add a walk', 'Remove last'], ['Good', 'Easy']]) {
+    const [one, two] = [boxes[a], boxes[b]];
+    if (fontScale >= 1.35) check(`${tag} ${a} is above ${b}, each a whole line`, one.whole && two.whole && two.top >= one.bottom, JSON.stringify({ one, two }));
+    else check(`${tag} ${a} is beside ${b}`, one.top === two.top && one.left < two.left, JSON.stringify({ one, two }));
+  }
+  const [left, right] = [boxes['Left card'], boxes['Right card']];
+  check(`${tag} a Grid of cards keeps its columns`, left.top === right.top && left.left < right.left, JSON.stringify({ left, right }));
+  check(`${tag} no page error`, errors.length === 0, errors.join('; '));
+  await page.close();
+}
+
+/** A bar chart's category labels as drawn (issue #251; system.md §7.2): whole words, on two lines at
+ *  most, clear of each other, and every n-th one when they don't all fit. `shown` is, per chart, the
+ *  positions expected on screen. */
+async function chartLabelsAtScale(browser, { fontScale, width, shown, resizedFrom = width }) {
+  const tag = `ios/light/${Math.round(fontScale * 100)}% ${width} px chart labels:`;
+  const theme = { platform: 'ios', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale, increaseContrast: false };
+  const { page, realm, errors } = await openRealm(browser, theme, { app: LABELLED_CHARTS, ready: 'Charts', viewport: { width: resizedFrom, height: 1200 } });
+  if (resizedFrom !== width) {
+    await page.setViewportSize({ width, height: 1200 });
+    await sleep(200);
+  }
+  /** Each label's words: where their glyphs are, how many lines they take, and whether all of it shows. */
+  const drawn = await realm.evaluate((charts) => {
+    const read = (label) => {
+      const el = [...document.querySelectorAll('div, span')].find((e) => e.textContent === label);
+      const words = [];
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        for (const m of walker.currentNode.data.matchAll(/\S+/g)) {
+          const range = document.createRange();
+          range.setStart(walker.currentNode, m.index);
+          range.setEnd(walker.currentNode, m.index + m[0].length);
+          words.push([...range.getClientRects()].map((r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })));
+        }
+      }
+      let visible = true;
+      let clipped = false;
+      const box = words.flat();
+      for (let e = el; e && e.id !== 'whim-root'; e = e.parentElement) {
+        const style = getComputedStyle(e);
+        if (style.visibility === 'hidden' || style.opacity === '0') visible = false;
+        const clip = e.getBoundingClientRect();
+        if (style.overflowX !== 'visible' && box.some((r) => r.left < clip.left - 0.5 || r.right > clip.right + 0.5 || r.bottom > clip.bottom + 0.5)) clipped = true;
+      }
+      const xs = box.flatMap((r) => [r.left, r.right]);
+      return { label, visible, clipped, broken: words.some((w) => w.length !== 1), lines: new Set(box.map((r) => Math.round(r.top))).size, left: Math.min(...xs), right: Math.max(...xs) };
+    };
+    return Object.fromEntries(Object.entries(charts).map(([name, labels]) => [name, labels.map(read)]));
+  }, CHART_LABELS);
+  for (const [name, labels] of Object.entries(drawn)) {
+    const visible = labels.filter((l) => l.visible);
+    check(`${tag} ${name}: labels ${shown[name].join(', ')} show`, labels.flatMap((l, i) => (l.visible ? [i] : [])).join() === shown[name].join(), JSON.stringify(visible.map((l) => l.label)));
+    const cut = visible.filter((l) => l.clipped || l.broken || l.lines > 2 || l.left < 0 || l.right > width);
+    check(`${tag} ${name}: every shown label is whole, on two lines at most`, cut.length === 0, JSON.stringify(cut));
+    const touching = visible.filter((l, i) => i > 0 && l.left < visible[i - 1].right + 2);
+    check(`${tag} ${name}: no two labels touch`, touching.length === 0, JSON.stringify(visible));
+  }
+  check(`${tag} no page error`, errors.length === 0, errors.join('; '));
+  await page.close();
+  return drawn;
 }
 
 /** One theme: every moment, and the facts about this realm. */
@@ -475,7 +612,16 @@ try {
   ]) {
     await runTheme(browser, { ...theme, tint: 'purple', fontScale: 1, increaseContrast: false });
   }
-  for (const fontScale of [1, 2]) await segmentsAtScale(browser, fontScale);
+  for (const fontScale of [1, 1.35, 2]) await segmentsAtScale(browser, fontScale, TIPS);
+  for (const fontScale of [1, 1.35, 2]) await segmentsAtScale(browser, fontScale, PARTS);
+  for (const fontScale of [1.3, 1.35, 2]) await buttonPairsAtScale(browser, fontScale);
+  const all = (name) => CHART_LABELS[name].map((_, i) => i);
+  const narrow = { short: all('short'), phrases: all('phrases'), words: [0, 2, 4] };
+  const phone = await chartLabelsAtScale(browser, { fontScale: 1, width: 360, shown: narrow });
+  check('chart labels: a phrase wraps before any label is left out', phone.phrases.some((l) => l.lines === 2), JSON.stringify(phone.phrases));
+  await chartLabelsAtScale(browser, { fontScale: 1, width: 600, shown: { short: all('short'), phrases: all('phrases'), words: all('words') } });
+  await chartLabelsAtScale(browser, { fontScale: 1, width: 360, resizedFrom: 600, shown: narrow });
+  await chartLabelsAtScale(browser, { fontScale: 2, width: 360, shown: { short: [0, 2, 4, 6], phrases: [0, 2, 4], words: [0, 4] } });
 } finally {
   await browser.close();
   await rm(dir, { recursive: true, force: true });

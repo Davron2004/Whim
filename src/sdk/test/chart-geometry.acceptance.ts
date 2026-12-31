@@ -14,6 +14,9 @@ import {
   dayOfWeekFromIndex,
   type SeriesPoint,
   type DayPoint,
+  labelSpan,
+  labelStep,
+  twoLineWidth,
 } from '../chart-geometry';
 
 function fail(message: string): never {
@@ -376,5 +379,40 @@ for (const [weeksIn, weeksOut] of [
   equal(grid.weeks, 1, 'grid: empty data + no endDate resolves a 1-week grid');
   equal(grid.cells[0].length, 7, 'grid: still a full 7-row column');
 }
+
+// ── category labels ───────────────────────────────────────────────────────────
+equal(twoLineWidth([], 4), 0, 'labels: no words need no room');
+equal(twoLineWidth([58], 4), 58, 'labels: a lone word needs its whole width');
+equal(twoLineWidth([30, 20], 4), 30, 'labels: two words break between them, so the wider one decides');
+equal(twoLineWidth([10, 10, 30], 4), 30, 'labels: the break goes where the wider line is shortest');
+equal(twoLineWidth([30, 10, 10], 4), 30, 'labels: from either end');
+equal(twoLineWidth([20, 20, 20, 20], 4), 44, 'labels: the spaces inside a line count');
+
+{
+  // The labels shown at a step never share room, stay inside the chart and hold their own bar.
+  for (const count of [1, 2, 5, 6, 7, 30]) {
+    for (let step = 1; step <= count; step++) {
+      let end = 0;
+      for (let i = 0; i < count; i += step) {
+        const span = labelSpan(i, step, count);
+        ok(span.start >= end && span.end <= count, `labels: ${i} of ${count} at every ${step} has its own room`);
+        ok(span.start <= i && span.end >= i + 1, `labels: ${i} of ${count} at every ${step} covers its bar`);
+        end = span.end;
+      }
+    }
+  }
+  const middle = labelSpan(2, 2, 6);
+  equal(middle.end - middle.start, 2, 'labels: at every 2nd, a label in the middle has two bars of room');
+  const only = labelSpan(0, 6, 6);
+  equal(only.end - only.start, 6, 'labels: the only label left has the whole chart');
+}
+
+equal(labelStep([40, 50, 50], 53, 0), 1, 'labels: all show while each fits over its bar');
+equal(labelStep([58, 30, 30, 30, 30, 30], 53, 0), 2, 'labels: one that does not fit thins them to every 2nd');
+equal(labelStep([30, 58, 30, 30], 53, 0), 2, 'labels: also when it is one of those left out');
+equal(labelStep([30, 30, 120, 30, 30, 30], 53, 0), 3, 'labels: and further while a shown one does not fit');
+equal(labelStep([900, 900, 900], 53, 0), 3, 'labels: down to one, however long');
+equal(labelStep([50, 50, 50], 53, 4), 2, 'labels: the gap between two labels counts');
+equal(labelStep([], 53, 0), 1, 'labels: none at all is not an error');
 
 console.log('SDK chart-geometry acceptance: PASS');

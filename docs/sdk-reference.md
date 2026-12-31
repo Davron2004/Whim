@@ -99,8 +99,8 @@ DateInput         { value: number | null; onChange: (ms: number | null) => void;
 ```
 
 - `Button`: `primary` fills with the tint, so use at most one per screen; `secondary` is a neutral
-  fill, `ghost` tint text only, `danger` a soft red button for deleting. Two buttons in a `Row`
-  stack by themselves at large text sizes.
+  fill, `ghost` tint text only, `danger` a soft red button for deleting. Buttons in a `Row`
+  or `Grid` each take a whole line at large text sizes, so pairs stack by themselves.
 - `NumberInput` turns an empty or unreadable entry into `0`. `Stepper` changes a value by `step`
   with minus and plus (holding one repeats); `Slider` shows its value beside the label.
 - `SegmentedControl` (2 to 4 short options) and `Picker` (longer lists) use each option string as
@@ -136,7 +136,7 @@ toast(text: string): void
 - `Modal` is a bottom sheet; it renders nothing while `visible` is false. Its close button, a tap
   outside, a drag down and Escape all call `onClose`.
 - `Chart` only displays (`ChartTone` is the `ProgressBar` tone set). Empty `data` shows
-  "No data yet". A heatmap date is a label: turn a stored timestamp into one with
+  "No data yet". Keep a bar's `label` to a short word: when they don't all fit, only some show. A heatmap date is a label: turn a stored timestamp into one with
   `new Date(ms).toISOString().slice(0, 10)`.
 - `toast` shows a short message at the bottom for 4 s; a second call replaces it. Call it from a
   handler: calls during the first render are ignored.
