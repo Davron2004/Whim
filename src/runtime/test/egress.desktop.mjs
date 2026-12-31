@@ -248,6 +248,26 @@ for (const [ending, [source, reported]] of Object.entries(ENDINGS)) {
   });
 }
 
+// The loader posts the paint and the verdict with nothing it has to look up after app code ran.
+for (const [builtin, breakIt] of Object.entries({
+  'Math.round': `Math.round = function () { throw 1; };`,
+  'performance.now': `Performance.prototype.now = performance.now = function () { throw 1; };`,
+  'window.performance': `Object.defineProperty(window, 'performance', { get: function () { throw 1; }, configurable: true });`,
+})) {
+  await test(`an app that replaces ${builtin} still gets its paint, with a real time, and its verdict`, async () => {
+    const page = await openPage(RUNTIME_HTML);
+    try {
+      // Replaced once React has rendered, which reads the clock too: only the loader's use is under test.
+      const effect = `React.useLayoutEffect(function () { ${breakIt} }, []); `;
+      await reinject(page, EXPORTED.replace('return React', () => effect + 'return React'));
+      assert.ok(await until(async () => probes(await frames(page)).length > 0, 3000), 'no verdict arrived');
+      const all = await frames(page);
+      const paints = all.filter((f) => f.kind === 'paint' && f.trusted).map((f) => f.payload.mountToFirstPaintMs > 0);
+      assert.deepStrictEqual({ paints, contained: probes(all) }, { paints: [true], contained: [true] });
+    } finally { await page.close(); }
+  });
+}
+
 await test('the verdict of an app that threw is measured, not assumed: a realm with a hole reports a breach', async () => {
   const weak = RUNTIME_HTML.replaceAll("script-src 'unsafe-inline'", "script-src 'unsafe-inline' 'unsafe-eval'");
   assert.notStrictEqual(weak, RUNTIME_HTML);
