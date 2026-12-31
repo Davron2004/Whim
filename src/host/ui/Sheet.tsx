@@ -456,9 +456,12 @@ interface SheetMotion {
   revealed: SharedValue<boolean>;
   /** The exit has ended, as the UI thread saw it (`exitEnded`), until the next entrance. */
   ended: SharedValue<boolean>;
-  /** A finger has the sheet. */
-  dragged: SharedValue<boolean>;
+  /** The view a finger has the sheet by, while one does. */
+  heldBy: SharedValue<SheetHandle | null>;
 }
+
+/** What a sheet is dragged by: its card's header, or, while the card is not seen yet, the plate. */
+type SheetHandle = 'header' | 'plate';
 
 // What the worklets animate with, worked out here on the JS thread: `springConfig` and `timing` are
 // not worklets, a call to one from a worklet throws, and that throw ends the app. Above every worklet
@@ -587,21 +590,23 @@ function playExit(motion: SheetMotion, { reduced, anchored }: SheetMoves, settle
   else y.value = withSpring(height.value, SMOOTH, done);
 }
 
-/** Lets a card whose drag has lost its view back to its place: the finger's release never comes. */
-function dropDrag({ y, dragged }: SheetMotion): void {
+/** Lets a card whose drag has lost its view, `gone`, back to its place: the finger's release never
+ *  comes. A finger that holds it by another view still has it. */
+function dropDrag({ y, heldBy }: SheetMotion, gone: SheetHandle): void {
   'worklet';
-  if (!dragged.value) return;
-  dragged.value = false;
+  if (heldBy.value !== gone) return;
+  heldBy.value = null;
   y.value = withSpring(0, FLING);
 }
 
-/** Lets the card back to its place should the view a finger drags it by leave the tree. */
-function useDropDrag(motion: SheetMotion): void {
+/** Lets the card back to its place should `handle`, drawn by this component, leave the tree under the
+ *  finger that drags the card by it. */
+function useDropDrag(motion: SheetMotion, handle: SheetHandle): void {
   useEffect(
     () => () => {
-      scheduleOnUI(dropDrag, motion);
+      scheduleOnUI(dropDrag, motion, handle);
     },
-    [motion],
+    [motion, handle],
   );
 }
 
@@ -646,8 +651,8 @@ export function Sheet({ visible, onClose, onClosed, title, detent = 'fit', close
   const toward = useSharedValue(1);
   const revealed = useSharedValue(true);
   const ended = useSharedValue(false);
-  const dragged = useSharedValue(false);
-  const motion = useMemo<SheetMotion>(() => ({ y, height, fade, grown, shown, toward, revealed, ended, dragged }), [y, height, fade, grown, shown, toward, revealed, ended, dragged]);
+  const heldBy = useSharedValue<SheetHandle | null>(null);
+  const motion = useMemo<SheetMotion>(() => ({ y, height, fade, grown, shown, toward, revealed, ended, heldBy }), [y, height, fade, grown, shown, toward, revealed, ended, heldBy]);
   // The place a growth or shrink is under way out of or into: it stays the sheet's until that ends,
   // whatever page comes meanwhile. The sheet then draws its ember lead, measured on every frame.
   const [movingBy, setMovingBy] = useState<string | undefined>(undefined);
@@ -812,11 +817,12 @@ function SheetFrame({ closing, motion, anchor, moving, lead, reduceMotion, title
     if (node) AccessibilityInfo.sendAccessibilityEvent(node, 'focus');
   }, []);
 
-  useDropDrag(motion);
+  useDropDrag(motion, 'header');
   const dragStart = useSharedValue(0);
   const slop = useSharedValue(0);
   const commit = useSharedValue<DragCommit>(startCommit(0));
-  const dragConfig = {
+  const dragBy = (handle: SheetHandle, enabled = true) => ({
+    enabled,
     activeOffsetY: [-DRAG_SLOP, DRAG_SLOP] as [number, number],
     onBegin: () => {
       'worklet';
@@ -824,7 +830,7 @@ function SheetFrame({ closing, motion, anchor, moving, lead, reduceMotion, title
     },
     onActivate: (e) => {
       'worklet';
-      motion.dragged.value = true;
+      motion.heldBy.value = handle;
       dragStart.value = y.value;
       slop.value = e.translationY;
       commit.value = startCommit(y.value);
@@ -838,7 +844,7 @@ function SheetFrame({ closing, motion, anchor, moving, lead, reduceMotion, title
     },
     onDeactivate: (e) => {
       'worklet';
-      motion.dragged.value = false;
+      motion.heldBy.value = null;
       const done = (finished?: boolean) => {
         'worklet';
         if (finished) exitEnded(motion.ended, onSettled);
@@ -861,8 +867,8 @@ function SheetFrame({ closing, motion, anchor, moving, lead, reduceMotion, title
         y.value = withSpring(0, { ...FLING, velocity: e.velocityY });
       }
     },
-  } satisfies Parameters<typeof usePanGesture>[0];
-  const drag = usePanGesture(dragConfig);
+  }) satisfies Parameters<typeof usePanGesture>[0];
+  const drag = usePanGesture(dragBy('header'));
   // The exit ends on the frame it is seen to end. Reanimated 4.6 ends a spring once its energy is
   // down to 6e-9 of where it set out: ~790 ms for `smooth`, where the card is within half a point of
   // off-screen by ~420 ms. Until the exit ends the `Modal` is presented and takes every touch, so a
@@ -876,14 +882,7 @@ function SheetFrame({ closing, motion, anchor, moving, lead, reduceMotion, title
   );
   // While it grows out of its place the card is not seen yet, and a view that is not seen takes no
   // touch, so the plate, the shape that is seen, takes the same drag.
-  const plateDrag = usePanGesture({
-    activeOffsetY: dragConfig.activeOffsetY,
-    onBegin: dragConfig.onBegin,
-    onActivate: dragConfig.onActivate,
-    onUpdate: dragConfig.onUpdate,
-    onDeactivate: dragConfig.onDeactivate,
-    enabled: !closing,
-  });
+  const plateDrag = usePanGesture(dragBy('plate', !closing));
 
   const cardMotion = useAnimatedStyle(() => ({
     transform: [{ translateY: y.value }],
@@ -949,7 +948,7 @@ function SheetFrame({ closing, motion, anchor, moving, lead, reduceMotion, title
  *  mid-way off the UI thread, where nothing can be measured. */
 function AnchorMorph({ anchor, frame, motion, closing, drag }: Readonly<{ anchor: SheetAnchorEntry; frame: PlaceRef; motion: SheetMotion; closing: boolean; drag: ReturnType<typeof usePanGesture> }>) {
   const t = useTokens();
-  useDropDrag(motion);
+  useDropDrag(motion, 'plate');
   const { ref, look, size } = anchor;
   return (
     <>

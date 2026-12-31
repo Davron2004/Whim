@@ -19,8 +19,8 @@ import { measured as measuredPlace, SheetAnchors, tileAnchor, usePlace, type Pla
 import { Text } from '../../ui/Text';
 import { useTokens } from '../../ui/tokens';
 import { emberLook, springConfig, textAt, timingOf } from '../../ui/tokens-pure';
-import { Platform, StyleSheet, accessibilitySettings, emitAccessibility, holdModalDismissals } from './native-host';
-import { pan } from './native-gesture-handler';
+import { Platform, StyleSheet, accessibilitySettings, emitAccessibility, holdModalDismissals, windowMetrics } from './native-host';
+import { pan, type PanConfig } from './native-gesture-handler';
 import { animations, elapse, elapseSprings, frameStyles, holdAnimations, holdHops, holdReactions, holdWrites, isStep, jsThreadReads, measuredRect, measureWarnings, measuring, onUi, ReduceMotion, runningAnimations } from './native-reanimated';
 import { androidBack, button, captureTimeouts, hostType, isHost, press, renderScreen, textOf, unmountScreen } from './react-screen';
 import { EXIT_CEILING_MS } from '../../ui/OverlayModal';
@@ -361,6 +361,24 @@ function restOf(tree: Tree): 'open' | 'gone' | string {
 /** Longer than any entrance or exit, in 16 ms frames. */
 const SETTLED = 150;
 
+/** How far a press moves before it is a drag (system.md §4.3): the card follows from there. */
+const DRAG_SLOP = 10;
+const dragAt = (translationY: number) => ({ translationX: 0, translationY, velocityX: 0, velocityY: 0 });
+/** The drag that `node` is drawn in. */
+function gestureOver(node: Node): PanConfig {
+  for (let up = node.parent; up; up = up.parent) if (hostType(up) === 'GestureDetector') return up.props.gesture;
+  throw new Error('no drag over it');
+}
+/** The drag of the card's header, inside the part a screen reader is held in. */
+const headerGesture = (tree: Tree): PanConfig => card(tree).findAll((n) => hostType(n) === 'GestureDetector')[0].props.gesture;
+/** A finger that has pulled the card `down` points and has not let go. */
+const heldAt = (gesture: PanConfig, down: number) =>
+  run(() => {
+    gesture.onBegin!(dragAt(0));
+    gesture.onActivate!(dragAt(DRAG_SLOP));
+    gesture.onUpdate!(dragAt(DRAG_SLOP + down));
+  });
+
 /** A repeatable stream of numbers from 0 to 1 (Lehmer's generator). */
 function randomFrom(seed: number): () => number {
   const modulus = 2 ** 31 - 1;
@@ -520,19 +538,57 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
       await s.show(MAKING_PAGE);
       await cardLaidOut(s.tree);
       await s.pass(6);
-      let detector: Node | null = null;
-      for (let up = plate(s.tree)!.parent; up && detector === null; up = up.parent) if (hostType(up) === 'GestureDetector') detector = up;
-      const at = (translationY: number) => ({ translationX: 0, translationY, velocityX: 0, velocityY: 0 });
-      await TestRenderer.act(async () => {
-        const { gesture } = detector!.props;
-        gesture.onBegin(at(0));
-        gesture.onActivate(at(10));
-        gesture.onUpdate(at(500));
-      });
+      await heldAt(gestureOver(plate(s.tree)!), 500);
       await s.tileThere(false);
       await s.pass(SETTLED);
       h.eq(restOf(s.tree), 'open', 'open, at its place');
     } finally { await s.leave(); }
+  });
+
+  await h.test('a card held by its header stays under the finger while the page changes to one with no place to grow from (Making’s build lands), whose plate goes, and goes on with the finger', async () => {
+    for (const next of [{ page: 'ready' }, FAILURE_PAGE]) {
+      const s = await steered();
+      try {
+        await s.show(MAKING_PAGE);
+        await cardLaidOut(s.tree);
+        await s.pass(SETTLED);
+        await heldAt(headerGesture(s.tree), 200);
+        const held = transformOf(card(s.tree)).translateY;
+        await s.show(next);
+        h.eq(plate(s.tree), null, `${next.page}: the plate has gone`);
+        const seenAt: number[] = [];
+        for (let i = 0; i < 12; i++) {
+          await s.pass(1);
+          seenAt.push(transformOf(card(s.tree)).translateY);
+        }
+        h.eq([held, ...new Set(seenAt)], [200, 200], `${next.page}: it has not moved from under the finger`);
+        const header = headerGesture(s.tree);
+        await run(() => header.onUpdate!(dragAt(DRAG_SLOP + 212)));
+        h.eq(transformOf(card(s.tree)).translateY, 212, `${next.page}: the finger moves it on`);
+        await run(() => header.onDeactivate!({ ...dragAt(DRAG_SLOP + 60), canceled: false }));
+        await s.pass(SETTLED);
+        h.eq(restOf(s.tree), 'open', `${next.page}: let go, it is back at its place`);
+      } finally { await s.leave(); }
+    }
+  });
+
+  await h.test('a card held by its header when the text size changes, which draws the sheet anew, goes back to its place: the finger’s release never comes', async () => {
+    const s = await steered();
+    try {
+      await s.show(FAILURE_PAGE);
+      await cardLaidOut(s.tree);
+      await s.pass(SETTLED);
+      await heldAt(headerGesture(s.tree), 200);
+      h.eq(transformOf(card(s.tree)).translateY, 200, 'held');
+      windowMetrics.fontScale = 1.5;
+      await s.show(FAILURE_PAGE);
+      await cardLaidOut(s.tree);
+      await s.pass(SETTLED);
+      h.eq(restOf(s.tree), 'open', 'open, at its place');
+    } finally {
+      windowMetrics.fontScale = 1;
+      await s.leave();
+    }
   });
 
   await h.test('whatever the order of pages, places, closes, drags and Reduce Motion, however few frames apart, a sheet comes to rest open and seen, or gone (random walks from fixed seeds)', async () => {
