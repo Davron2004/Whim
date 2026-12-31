@@ -15,7 +15,7 @@ import type { StorageErrorKind } from '../src/host/storage-engine/contract';
 import { DIAGNOSTIC_KINDS, type DiagnosticKind } from '../checks/contract';
 import { runStaticChecks } from '../checks';
 import { wireCapabilityBridge, type CapabilityTraceEntry } from './capability';
-import { attachObserversEarly, awaitMount, finalizeContainmentVerdict, mergeBudgets, noteActivity, withTotalBudget, type EarlyObservers } from './observe';
+import { attachObserversEarly, awaitMount, finalizeAppFailures, finalizeContainmentVerdict, mergeBudgets, noteActivity, withTotalBudget, type EarlyObservers } from './observe';
 import type { RunContext, SynthRunSession } from './session';
 import { newSweepAccumulator, sweepApp, sweepResultOf } from './sweep';
 import type { EgressBlockedTraceEntry, RunCandidate, RunOptions, RunReport, RuntimeDiagnostic } from './contract';
@@ -193,6 +193,10 @@ export function createRunCandidate(session: SynthRunSession): RunCandidate {
       // A report read off a dead browser would blame the candidate for the crash.
       const lost = ctx.browserLost();
       if (lost) throw lost;
+
+      // The app's failures first, so the verdict's own diagnostic never stands in for one. An aborted
+      // run has no outcome to judge.
+      if (!ctx.signal.aborted) finalizeAppFailures(obs.state);
 
       // Close out the verdict BEFORE the copy below, so a run that never saw an authenticated
       // `probes` frame carries `containment_unobserved` and `contained: null` never travels

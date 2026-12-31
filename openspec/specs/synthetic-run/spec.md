@@ -51,6 +51,8 @@ The harness SHALL derive every failure-grade signal from vantage points the bund
 
 The host-side transport those frames travel SHALL be live before navigation — installed in the pre-navigation phase, so it is already in place when the delivered page's inline scripts run and no frame the outer page emits between document commit and load is dropped. That installation SHALL be confined to the main frame: the host transport global SHALL NOT be defined in any frame other than the top frame, and in particular SHALL NOT be defined inside the opaque-origin sandbox realm the loader and probes rely on being free of it. A per-document installation mechanism MAY be used provided it is guarded so that the global is defined only where the frame is the top frame; what is guaranteed is the absence of the global from the sandbox realm, not the choice of mechanism. The harness's own suite SHALL assert that the host relay binding is unreachable from inside the sandboxed realm, so the confinement is enforced rather than reviewed.
 
+Every failure of the candidate SHALL be on the report. An uncaught error, render error or unhandled rejection is taken from the browser's own report, with its message. One the loader's authenticated `error` frame names and the browser did not report (the candidate cancelled the window's event) SHALL be recorded from that frame, by its name, and an error both channels saw SHALL be recorded once. A run that was not aborted, in which nothing painted and no error was recorded SHALL carry an error diagnostic saying so: a containment verdict never says that the app showed anything.
+
 Opening the transport earlier SHALL NOT widen what is trusted: authentication remains the outer page's nonce check, evaluated before any trusted frame is posted, and the harness SHALL continue to consume the frame's trusted flag rather than re-deriving it.
 
 A frame the outer page rejected as a forgery SHALL be recorded as the **fact** of a rejection plus a **bounded** count. The bound SHALL be a fixed cap declared by the harness, and rejections beyond it SHALL saturate at that cap — read as "at least the cap" — rather than being recorded individually, so the recorded signal is fixed-size no matter how many frames a candidate posts. The forged payload SHALL NOT be echoed into any diagnostic, log line, or field of the run report, and SHALL NOT reach any model-facing path — the payload is attacker-chosen input, so echoing it would let the candidate author our diagnostics and an unbounded list would be a log-exhaustion lever.
@@ -64,6 +66,16 @@ A frame the outer page rejected as a forgery SHALL be recorded as the **fact** o
 
 - **WHEN** a candidate invokes an undeclared capability and `.catch`es the rejected promise so no `pageerror` fires
 - **THEN** the report still contains the denial diagnostic, collected host-side at the dispatch function
+
+#### Scenario: An error the app keeps from the browser is still reported
+
+- **WHEN** a candidate cancels the window's `error` and `unhandledrejection` events, and a button it renders throws
+- **THEN** the report is not ok and carries one `runtime_throw` naming the error's class
+
+#### Scenario: No paint is a failure
+
+- **WHEN** the authenticated verdict arrives, no `paint` frame was observed and no error was recorded
+- **THEN** the report is not ok, and its error diagnostic says the app showed no screen
 
 #### Scenario: A frame emitted before load is not dropped
 
