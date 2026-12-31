@@ -903,8 +903,8 @@ export interface KeyboardTextInputProps extends TextInputProps {
  * text stays readable on (`fieldSelection`), and the shell keeps it in view while it is focused.
  * `autoFocus` focuses it once it has mounted rather than natively, so an overlay can hold the focus
  * until it is on screen. Multiline on iOS, it brings up its window's Done bar (`useDoneBar`), which
- * puts the keyboard away and submits nothing; one line on iOS, it sets no line height, which iOS
- * would draw its text below, clipping the descenders.
+ * puts the keyboard away and submits nothing; one line on iOS, it takes the font's own line height
+ * (`naturalLineHeight`).
  */
 export function KeyboardTextInput({
   revealTarget,
@@ -1012,7 +1012,11 @@ const styles = StyleSheet.create({
   // A screen's gap between the scrolling content's cut edge and its pinned action (system.md §2.8
   // Bottom action area). A sheet spaces its own actions (`ReportPage`'s actions pad themselves).
   footer: { paddingTop: LAYOUT.actionAreaTop },
-  naturalLineHeight: { lineHeight: undefined },
+  // A one-line iOS field draws its text low in a set line height and cuts the descenders. The font's
+  // own is asked for with 0, never by leaving it out: React Native recycles native fields, and one
+  // that last had a line height (Describe's, a plan row's) comes back drawing its placeholder with it
+  // when no new one is given (`UITextField` keeps the old paragraph style). 0 replaces it.
+  naturalLineHeight: { lineHeight: 0 },
   doneBarDock: { position: 'absolute', left: 0, right: 0 },
   doneBar: {
     height: DONE_BAR_HEIGHT,

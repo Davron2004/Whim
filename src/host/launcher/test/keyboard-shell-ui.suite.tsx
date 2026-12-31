@@ -21,7 +21,7 @@ import { LEGAL_COPY } from '../copy';
 import { TextArea, TextField } from '../../ui/TextField';
 import { Sheet } from '../../ui/Sheet';
 import { followOffset, hiddenAtRest, REVEAL_MARGIN, revealOffset, riseProgress, sheetBottomPadding } from '../keyboard-shell';
-import { COLORS, LAYOUT } from '../../../design/tokens';
+import { COLORS, LAYOUT, TYPE_SCALE } from '../../../design/tokens';
 import { ToastHost } from '../../ui/Toast';
 import type { InstalledApp } from '../app-index';
 import type { StoreAccess } from '../store-access';
@@ -1369,7 +1369,7 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
     });
   });
 
-  await h.test('every launcher field wears ink for its caret and selection handles, selected text stays readable on its highlight, it paints its own background, and on iOS a one-line field sets no line height and a different selection colour from a multiline one (#218)', async () => {
+  await h.test('every launcher field wears ink for its caret and selection handles, selected text stays readable on its highlight, it paints its own background, and on iOS a one-line field asks for its font’s own line height and a different selection colour from a multiline one (#218)', async () => {
     for (const scheme of ['light', 'dark'] as const) {
       await TestRenderer.act(async () => setColorScheme(scheme));
       try {
@@ -1401,7 +1401,9 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
                 h.ok(contrast >= 4.5, `${where}: the text Android paints its highlight over stays readable (${contrast.toFixed(2)}:1, at least 4.5:1)`);
               }
               const oneLineOnIos = device.os === 'ios' && !multiline;
-              h.eq(typeof flat(input).lineHeight, oneLineOnIos ? 'undefined' : 'number', `${where}: ${oneLineOnIos ? 'no line height, so iOS keeps its descenders' : 'its type’s line height'}`);
+              // 0 is the font's own. Left out, a recycled native field keeps the line height it last had and
+              // cuts the descenders of its placeholder.
+              h.eq(flat(input).lineHeight, oneLineOnIos ? 0 : TYPE_SCALE.body.lineHeight, `${where}: ${oneLineOnIos ? 'the font’s own line height, said outright, so iOS keeps its descenders' : 'its type’s line height'}`);
             });
           }
           if (device.os === 'ios') {
