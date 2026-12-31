@@ -8,6 +8,8 @@
 #   2. the TARGET branch still points at the SHA pinned at grant time — the lane never moved a
 #      shared ref
 #   3. the backup ref still points at the pinned target — the undo button is intact
+#   4. the removal ratchet passes over merge-base(main)..cleanup branch: a squash that drops a
+#      `Check-removal:` trailer keeps the tree and still loses the reason a check may go (#168)
 # On pass it PRINTS the human merge + teardown commands — it never executes them.
 # Pins come from the grant file, which is orchestrator-written and agent-unwritable (bash-policy
 # PROTECTED + protect-harness .claude/* block) — the gate's reference data cannot be forged by
@@ -74,9 +76,21 @@ tip_tree=$(git -C "$ROOT" rev-parse "refs/heads/$BRANCH^{tree}" 2>/dev/null) \
 [[ "$tip_tree" = "$target_tree" ]] \
   || fail "tree-tip differs (branch tree $tip_tree, pinned $target_tree) — content drifted; NOT mergeable" 5
 
+# The merge-base with main is where the next gate starts, so what it would refuse is refused here.
+ratchet_base=$(git -C "$ROOT" merge-base main "refs/heads/$BRANCH" 2>/dev/null) \
+  || fail "$BRANCH has no merge-base with main, so its check removals cannot be judged" 3
+ratchet=$(cd "$ROOT" && node scripts/removal-ratchet.mjs --base "$ratchet_base" --head "refs/heads/$BRANCH" 2>&1)
+case $? in
+  0) ;;
+  1) printf '%s\n' "$ratchet"
+     fail "the rewrite lost a Check-removal trailer: put it on the squashed commit that touches the file (a removal $target_branch never explained needs one too)" 6 ;;
+  *) printf '%s\n' "$ratchet"
+     fail "the removal ratchet could not run" 3 ;;
+esac
+
 before=$(git -C "$ROOT" rev-list --count "$target_sha")
 after=$(git -C "$ROOT" rev-list --count "refs/heads/$BRANCH")
-echo "CLEANUP GATE PASS — tree-tip identical, $target_branch unmoved, backup intact."
+echo "CLEANUP GATE PASS — tree-tip identical, $target_branch unmoved, backup intact, check removals explained."
 echo "history: $before commits -> $after commits"
 echo
 echo "review the squash map:  git log --oneline $BRANCH"

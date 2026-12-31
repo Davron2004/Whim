@@ -188,8 +188,8 @@ A removal passes when a commit in `BASE..HEAD` that touches the file carries a `
 <reason>` trailer (last paragraph, non-empty reason). The gate prints each as an `authorised:` line
 with file, commit and reason; an uncommitted removal never passes. At merge, run
 `node scripts/removal-ratchet.mjs --base <staging> --head <branch>` and accept or reject each line;
-a rejected one means the check comes back. `/git-cleanup` must keep the trailers when it squashes,
-or the next gate against the merge-base with `main` fails.
+a rejected one means the check comes back. `git-cleanup-check.sh` runs the ratchet over the squashed
+branch too, so a cleanup that drops a trailer fails there.
 
 Not seen, by design: a case dropped from a data table that one loop asserts over, a weakened
 expectation (`h.eq(x, 1)` to `h.eq(x, x)`), code made unreachable around an assertion, an assertion
