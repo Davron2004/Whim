@@ -166,7 +166,7 @@ export function createRunCandidate(session: SynthRunSession): RunCandidate {
     try {
       // `ctx.signal` is the caller's signal joined with the browser's connection: every wait below
       // ends promptly on either (design D12/D14).
-      const mountDiag = await awaitMount(obs, budgets, ctx.signal);
+      await awaitMount(obs, budgets, ctx.signal);
 
       // The sweep keeps this current as it goes, so a run the budget kills or an abort cuts short
       // still reports the screens and counts it had reached.
@@ -178,7 +178,7 @@ export function createRunCandidate(session: SynthRunSession): RunCandidate {
         obs,
         budgets,
         async () => {
-          if (mountDiag) return; // a hung mount never reaches a swept-able page (spec: no reason to burn the budget)
+          if (obs.state.paintAtMs === null) return; // nothing painted: there is no screen to sweep
           if (ctx.signal.aborted) return; // an abandoned run is never swept
           sweepStartedAt = Date.now();
           await sweepApp(ctx, obs, source, budgets, undefined, swept);

@@ -249,6 +249,8 @@ A cold-mounted screen SHALL produce an `unreachable_screen` warning diagnostic o
 
 The harness SHALL enforce: a mount budget (no nonce-authenticated `paint` frame in time ⇒ `mount_timeout` error diagnostic); a per-action quiet-window settle with a hard cap (a heuristic only — steady background activity such as a legal `interval` SHALL NOT produce a diagnostic and SHALL NOT block the sweep past the cap); and a total wall-clock budget (hard page kill ⇒ a `run_truncated` error diagnostic and the report's `truncated` flag). No code path SHALL swallow a timeout silently. The runtime page itself SHALL remain watchdog-free.
 
+The mount wait SHALL end only on the authenticated `paint` frame, on the loader's authenticated word that the bundle ended without one (its verdict, or a loader error no verdict follows), on an abort, or on the mount budget. An uncaught throw or an unhandled rejection observed before the paint SHALL NOT end it, because the app may still mount. A run in which nothing painted SHALL NOT be swept.
+
 Activity for the quiet window is every frame, console and CDP event the observers record, plus every capability call the host dispatches and every reply it returns, plus the sweep's own action at the moment the driver call returns, so a candidate that writes to storage and navigates when the write resolves is read after it navigated.
 
 The report's `truncated` flag SHALL be set in two cases: the total budget fired, which also records the `run_truncated` diagnostic, or a screen reached its action cap with unvisited fingerprints left, which records no diagnostic of its own. A consumer SHALL treat the flag, with or without the diagnostic, as an incomplete run and never as a pass.
@@ -259,6 +261,16 @@ A run the total budget ended SHALL still report what the sweep had reached when 
 
 - **WHEN** a candidate's mount path hangs (e.g. an unresolvable `delay` before first render) past the mount budget
 - **THEN** the run ends with a `mount_timeout` error diagnostic and the report says which budget fired, rather than proceeding on stale page state
+
+#### Scenario: An early rejection does not start the sweep
+
+- **WHEN** a candidate leaves a promise rejected at module scope and paints most of a second later
+- **THEN** the report carries the `unhandled_rejection`, and the sweep starts only after the paint
+
+#### Scenario: A candidate that never mounts ends at once
+
+- **WHEN** a candidate throws while its module is evaluated
+- **THEN** the run ends without waiting out the mount budget, with no sweep and no `mount_timeout`
 
 #### Scenario: Legal interval never fails the run
 

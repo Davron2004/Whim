@@ -646,13 +646,29 @@ export function mergeBudgets(overrides?: Partial<RunBudgets>): RunBudgets {
   return { ...DEFAULT_RUN_BUDGETS, ...overrides };
 }
 
+/** The `where` values of the loader's caught-error frames that no verdict follows. After a `bundle`
+ *  or `mount` error the loader still judges the realm, so there the verdict is the ending. */
+const LAST_WORD_WHERES: ReadonlySet<string> = new Set(['deliver', 'seal', 'probes']);
+
+/** The loader has said its last word on this mount: the verdict, or an error none follows. It posts
+ *  `paint` before either, so if this holds with no paint observed, none is coming. Only the loader's
+ *  own frames count: an uncaught throw or rejection does not say whether the app still mounts. */
+function mountEnded(state: ObservationState): boolean {
+  return state.events.some((e) => {
+    if (!e.trusted) return false;
+    if (e.kind === 'probes') return true;
+    const where = e.kind === 'error' ? (e.payload as RelayPayload)?.where : undefined;
+    return typeof where === 'string' && LAST_WORD_WHERES.has(where);
+  });
+}
+
 /**
  * Layer 1 (D2): wait for the nonce-authenticated `paint` frame, up to `budgets.mountBudgetMs`.
- * Also stops early on any diagnostic recorded before paint (a mount-time throw already IS a
- * named outcome; no reason to burn the rest of the budget waiting for a paint that throw
- * prevented). Returns the `mount_timeout` diagnostic when the budget fires with no paint and no
- * prior diagnostic — appended to `obs.state.diagnostics` before returning (never silent) — or
- * `null` when mount succeeded (or already failed) within budget.
+ * Also stops early once the loader reports that the bundle ended without one (`mountEnded`), so an
+ * app that failed to load costs no more than the time it took to fail. A diagnostic alone never
+ * ends the wait: an app can reject a promise at module scope and mount a moment later. Returns the
+ * `mount_timeout` diagnostic when the budget fires first — appended to `obs.state.diagnostics`
+ * before returning (never silent) — else `null`. Whether anything painted is `paintAtMs`.
  *
  * `signal` (public-generation-server design D12) ends the wait within one poll of aborting and
  * returns `null` with no diagnostic: an abandoned run has no mount outcome, and the caller's own
@@ -661,7 +677,7 @@ export function mergeBudgets(overrides?: Partial<RunBudgets>): RunBudgets {
 export async function awaitMount(obs: AttachedObservers, budgets: RunBudgets, signal?: AbortSignal): Promise<ObservedDiagnostic | null> {
   const deadline = Date.now() + budgets.mountBudgetMs;
   const POLL_MS = 15;
-  const settled = (): boolean => signal?.aborted === true || obs.state.paintAtMs !== null || obs.state.diagnostics.length > 0;
+  const settled = (): boolean => signal?.aborted === true || obs.state.paintAtMs !== null || mountEnded(obs.state);
   while (Date.now() < deadline) {
     if (settled()) return null;
     await sleep(POLL_MS);
