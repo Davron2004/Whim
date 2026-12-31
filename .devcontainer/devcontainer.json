@@ -15,8 +15,8 @@
   ],
 
   // The host repo is BIND-MOUNTED (the default workspaceMount does this), so
-  // worktrees under .claude/worktrees/ and merges to the staging branch land on the host FS
-  // immediately — no git push needed (push stays denied).
+  // commits and merges to the staging branch land in the host's .git immediately — no git push
+  // needed (push stays denied). Worktrees themselves live in the container's ~/.cache/whim-worktrees.
   //
   // node_modules is a SEPARATE named volume, NOT the bind mount:
   //   - macOS bind-mounted node_modules is pathologically slow; a volume isn't.

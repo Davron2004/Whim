@@ -8,7 +8,7 @@ flowchart TD
  
     WT["Orchestrator: create worktree<br/>branch fix-id from PINNED BASE<br/>BASE = rev-parse integration/run-id (staging tip, recorded)"]:::orch --> FIX
  
-    subgraph ISO["isolated worktree — scoped git (cwd under .claude/worktrees), toolchain resolves, no push / merge / ref-writes"]
+    subgraph ISO["isolated worktree — scoped git (cwd in its own worktree), toolchain resolves, no push / merge / ref-writes"]
       direction TD
       FIX["Fixer subagent<br/>writes fix + test, commits in worktree"]:::auto --> G1
       G1{"Fast gate<br/>typecheck + lint + unit"}:::gate -->|"fail, attempts left"| FIX

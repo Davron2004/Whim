@@ -2,14 +2,15 @@
  * `--only <pattern>` on the Node suite runners (`scripts/lib/only-filter.mjs`): a filter that keeps
  * the matching suites whole, FAILS when it matches nothing or runs nothing (never a vacuous pass),
  * and leaves a bare run exactly as it was. The runner cases spawn the real bridge and checks
- * runners, so the filter is judged on what a red-check will actually see.
+ * runners, so the filter is judged on what a red-check will actually see. `--shard <i>/<n>`, the
+ * parallel gate's split of the same entries, must lose nothing: every suite call in exactly one shard.
  */
 
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test, assert } from '../harness';
-import { parseOnly, filterSource } from '../../../scripts/lib/only-filter.mjs';
+import { parseOnly, filterSource, parseShard, shardSource } from '../../../scripts/lib/only-filter.mjs';
 import { ONLY_ENV } from '../../../scripts/lib/only-ran.mjs';
 
 const ROOT = process.cwd();
@@ -218,6 +219,48 @@ export async function run(): Promise<void> {
       assert(uncounted.status === 1, `an armed --only run with no counted check exited ${uncounted.status}`);
       assert(uncounted.out.includes('executed 0 tests'), `and says why: ${uncounted.out}`);
     });
+  });
+
+  await test('only-filter: the shards of an entry keep each suite call exactly once, and everything else in all of them', async () => {
+    const calls = ['\nawait runAlphaTests(h);', 'await runBetaTests(h);', 'await testGamma();', 'await testSweepReach();', "await test('delta: a title'", "await test('epsilon: another title'"];
+    // An aliased call and a call in a loop: shapes the walk does not take for suite calls.
+    const source = `${ENTRY}\nconst again = runBetaTests;\nawait again(h);\nfor (const run of [again]) await run(h);\n`;
+    for (const of of [1, 2, 4]) {
+      const shards = await Promise.all(Array.from({ length: of }, (_, i) => shardSource(source, { shard: i + 1, of })));
+      const kept = shards.flatMap((shard) => shard.kept);
+      assert(JSON.stringify([...kept].sort((a, b) => a - b)) === '[0,1,2,3,4,5]', `${of} shards kept ${JSON.stringify(kept)}`);
+      for (const [index, call] of calls.entries()) {
+        const holders = shards.filter((shard) => shard.code.includes(call));
+        assert(holders.length === 1 && holders[0].kept.includes(index), `"${call}" is in the code of ${holders.length} of ${of} shards`);
+      }
+      for (const shard of shards) {
+        assert(JSON.stringify(shard.units) === '["runAlphaTests","runBetaTests","testGamma","testSweepReach","delta: a title","epsilon: another title"]', `units ${JSON.stringify(shard.units)}`);
+        assert(shard.code.includes('await again(h);\nfor (const run of [again]) await run(h);') && shard.code.includes('report()'), 'a statement the walk does not recognise runs in every shard');
+      }
+    }
+  });
+
+  await test('only-filter: the real entries the gate splits import no suite that their shards do not count', async () => {
+    for (const entry of ['server/test/acceptance.ts', 'synthrun/test/acceptance.ts']) {
+      const source = readFileSync(path.join(ROOT, entry), 'utf8');
+      const { units } = await shardSource(source, { shard: 1, of: 5 });
+      const imported = [...source.matchAll(/^import \{ (\w+) \} from '\.\//gm)].map((m) => m[1]).filter((name) => /^(run|test)[A-Z]/.test(name));
+      assert(imported.length > 3, `${entry}: found ${imported.length} suite imports, the scan reads the wrong thing`);
+      for (const name of imported) assert(units.includes(name), `${entry}: ${name} is imported but not one of the calls the shards divide`);
+    }
+  });
+
+  await test('only-filter: --shard is read as i/n; a malformed or empty shard fails the run', () => {
+    const armed = process.env[ONLY_ENV];
+    assert(JSON.stringify(parseShard(['--shard', '2/5'])) === '{"shard":2,"of":5}' && parseShard([]) === null, 'i/n is read, absence is null');
+    if (armed === undefined) delete process.env[ONLY_ENV];
+    else process.env[ONLY_ENV] = armed;
+    for (const args of [['--shard'], ['--shard', '0/5'], ['--shard', '6/5'], ['--shard', '2'], ['--shard', '1/2', '--only', 'x']]) {
+      const r = runNode(['synthrun/test/run.mjs', ...args]);
+      assert(r.status === 2, `${args.join(' ')} exited ${r.status}: ${r.out}`);
+    }
+    const empty = runNode(['synthrun/test/run.mjs', '--shard', '99/99']);
+    assert(empty.status === 1 && empty.out.includes('nothing to run'), `a shard with no suite exited ${empty.status}: ${empty.out}`);
   });
 
   await test('only-filter: without --only the runner runs every test, as before', () => {

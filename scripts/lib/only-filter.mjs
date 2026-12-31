@@ -22,9 +22,16 @@
  * Tests that lean on state an earlier, filtered-out test left behind will fail; that is the price
  * of running one suite alone. The filter works on source text, so each runner's final report also
  * fails a `--only` run that executed no test (`only-ran.mjs`): `parseOnly` arms that backstop.
+ *
+ * `--shard <i>/<n>` uses the same walk to split an entry for the parallel gate
+ * (`scripts/gate-parallel.mjs`): shard i keeps every n-th suite call, counted from the i-th.
+ * Selection is by position, so together the n shards keep each call exactly once, and a statement
+ * the walk does not recognise as a suite call is never removed: it runs in every shard. Each shard prints
+ * a `SHARD_RECORD` line with the calls it saw and kept, which is what the gate checks.
  */
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { ONLY_ENV } from './only-ran.mjs';
 
 /** The `--only` patterns in `argv` (repeatable, comma-separated, `--only=x` too), or null. */
@@ -47,6 +54,19 @@ export function parseOnly(argv = process.argv.slice(2)) {
   }
   process.env[ONLY_ENV] = '1';
   return patterns;
+}
+
+/** `{ shard, of }` from `--shard <i>/<n>` in `argv` (1-based), or null. Anything else after `--shard` exits 2. */
+export function parseShard(argv = process.argv.slice(2)) {
+  const at = argv.indexOf('--shard');
+  if (at < 0) return null;
+  const [, shard, of] = (/^(\d+)\/(\d+)$/.exec(argv[at + 1] ?? '') ?? []).map(Number);
+  if (!(shard >= 1 && shard <= of) || argv.some((arg) => arg.startsWith('--only'))) {
+    console.error('--shard needs <i>/<n> with 1 <= i <= n, e.g. --shard 2/5, and no --only');
+    process.exit(2);
+  }
+  process.env[ONLY_ENV] = '1';
+  return { shard, of };
 }
 
 const squash = (text) => text.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -105,16 +125,13 @@ function findSuites(ts, sf) {
   return { suiteModule, localTitles };
 }
 
-/** `{ code, kept, dropped, unmatched }`: `source` with the unit statements that match no pattern removed,
- *  and the patterns that matched no unit at all. */
-export async function filterSource(source, patterns, fileName = 'entry.ts') {
+/** `{ code, units }`: `source` with every unit statement `keep(unit, index)` refuses removed, and all its units in order. */
+async function filterUnits(source, fileName, keep) {
   const ts = (await import('typescript')).default;
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const { suiteModule, localTitles } = findSuites(ts, sf);
 
-  const kept = [];
-  const dropped = [];
-  const matched = new Set();
+  const units = [];
   const edits = [];
   const unitName = (expression) => {
     let e = expression;
@@ -130,13 +147,9 @@ export async function filterSource(source, patterns, fileName = 'entry.ts') {
     if (ts.isExpressionStatement(node)) {
       const unit = unitName(node.expression);
       if (unit !== null) {
-        const hit = patterns.filter((p) => matchesOnly([p], unit.name, unit.fnName) || unit.titles.some((title) => matchesOnly([p], title)));
-        for (const p of hit) matched.add(p);
-        if (hit.length > 0) kept.push(unit.name);
-        else {
-          dropped.push(unit.name);
-          edits.push([node.getStart(sf), node.end]);
-        }
+        const kept = keep(unit, units.length);
+        units.push({ ...unit, kept });
+        if (!kept) edits.push([node.getStart(sf), node.end]);
         return;
       }
     }
@@ -147,24 +160,71 @@ export async function filterSource(source, patterns, fileName = 'entry.ts') {
 
   let code = source;
   for (const [start, end] of edits.toReversed()) code = `${code.slice(0, start)};${code.slice(end)}`;
-  return { code, kept, dropped, unmatched: patterns.filter((p) => !matched.has(p)) };
+  return { code, units };
+}
+
+/** `{ code, kept, dropped, unmatched }`: `source` with the unit statements that match no pattern removed,
+ *  and the patterns that matched no unit at all. */
+export async function filterSource(source, patterns, fileName = 'entry.ts') {
+  const matched = new Set();
+  const { code, units } = await filterUnits(source, fileName, (unit) => {
+    const hit = patterns.filter((p) => matchesOnly([p], unit.name, unit.fnName) || unit.titles.some((title) => matchesOnly([p], title)));
+    for (const p of hit) matched.add(p);
+    return hit.length > 0;
+  });
+  const names = (kept) => units.filter((unit) => unit.kept === kept).map((unit) => unit.name);
+  return { code, kept: names(true), dropped: names(false), unmatched: patterns.filter((p) => !matched.has(p)) };
+}
+
+/** `{ code, units, kept }`: shard `shard` of `of`. `units` names every suite call in order, `kept` indexes into it. */
+export async function shardSource(source, { shard, of }, fileName = 'entry.ts') {
+  const { code, units } = await filterUnits(source, fileName, (_unit, index) => index % of === shard - 1);
+  return { code, units: units.map((unit) => unit.fnName ?? unit.name), kept: units.flatMap((unit, index) => (unit.kept ? [index] : [])) };
+}
+
+/** What a shard's record line starts with; JSON `{ entry, shard, of, units, kept }` follows. */
+export const SHARD_RECORD = 'whim-shard ';
+
+/** An esbuild plugin that loads `entry` through `transform(source)`. */
+function entryPlugin(name, entry, transform) {
+  const realEntry = realpathSync(entry);
+  return {
+    name,
+    setup(build) {
+      build.onLoad({ filter: /\.tsx?$/ }, async (args) => {
+        if (realpathSync(args.path) !== realEntry) return undefined;
+        return { contents: await transform(await readFile(entry, 'utf8')), loader: entry.endsWith('x') ? 'tsx' : 'ts' };
+      });
+    },
+  };
+}
+
+/** `entryFilter`'s counterpart for a shard: `assertMatched` fails an empty shard and prints the record line. */
+export function entryShard(entry, { shard, of }) {
+  let result = null;
+  return {
+    plugin: entryPlugin('entry-shard', entry, async (source) => {
+      result = await shardSource(source, { shard, of }, entry);
+      return result.code;
+    }),
+    assertMatched() {
+      if (result === null || result.kept.length === 0) {
+        console.error(`--shard ${shard}/${of}: nothing to run (${result?.units.length ?? 0} suite call(s) in ${entry})`);
+        process.exit(1);
+      }
+      console.log(SHARD_RECORD + JSON.stringify({ entry: path.relative(process.cwd(), entry), shard, of, units: result.units, kept: result.kept }));
+    },
+  };
 }
 
 /** `{ plugin, assertMatched }` for an esbuild build whose entry is `entry`. */
 export function entryFilter(entry, patterns) {
   let result = null;
-  const realEntry = realpathSync(entry);
   return {
-    plugin: {
-      name: 'only-filter',
-      setup(build) {
-        build.onLoad({ filter: /\.tsx?$/ }, async (args) => {
-          if (realpathSync(args.path) !== realEntry) return undefined;
-          result = await filterSource(await readFile(entry, 'utf8'), patterns, entry);
-          return { contents: result.code, loader: entry.endsWith('x') ? 'tsx' : 'ts' };
-        });
-      },
-    },
+    plugin: entryPlugin('only-filter', entry, async (source) => {
+      result = await filterSource(source, patterns, entry);
+      return result.code;
+    }),
     assertMatched() {
       requireMatched(patterns, result?.kept ?? [], [...new Set(result?.dropped ?? [])], result?.unmatched ?? patterns);
     },

@@ -10,7 +10,8 @@
 # The subagent-vs-main signal is `agent_id`, which Claude Code fills in and the agent
 # cannot forge — present only inside a subagent. Requires `jq`.
 INPUT=$(cat)
-FILE=$(echo "$INPUT" | jq -r '.tool_input.file_path // empty')
+source "$(dirname "${BASH_SOURCE[0]}")/worktree-path.sh" || exit 2
+FILE=$(canonical_worktree_path "$(echo "$INPUT" | jq -r '.tool_input.file_path // empty')")
 AGENT_ID=$(echo "$INPUT" | jq -r '.agent_id // empty')
 
 # grant_allows <abs-file>: true (0) iff a per-worktree grant covers this file (docs/archive/parallel-fix-loop.md

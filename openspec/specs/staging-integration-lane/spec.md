@@ -10,17 +10,22 @@ Extended by the `automate-closure` change to remove human-in-the-loop steps that
 ## Requirements
 ### Requirement: Every harness run integrates on a per-run staging branch, never on main
 
-At run start the orchestrator SHALL cut a staging branch `integration/<run-id>` (run-id = the OpenSpec change id for the feature loop, the fix-batch id for the fix loop) from `main`'s current tip, record that tip SHA in the run ledger, and set it as the run's integration target (`FIXLOOP_INTEGRATION_BRANCH`). All chain/fix merges, post-merge regates, and the pre-merge `gate-full` for that run SHALL target the staging branch. Worktree BASE SHALL be recorded from the staging branch's tip and recovered as `git merge-base <branch> integration/<run-id>`. At most one staging branch SHALL be active at a time.
+At run start the orchestrator SHALL cut a staging branch `integration/<run-id>` (run-id = the OpenSpec change id for the feature loop, the fix-batch id for the fix loop) from `main`'s current tip, record that tip SHA in the run ledger, and set it as the run's integration target (`FIXLOOP_INTEGRATION_BRANCH`). All chain/fix merges, post-merge regates, and the pre-merge `gate-full` for that run SHALL target the staging branch. Worktree BASE SHALL be recorded from the staging branch's tip and recovered as `git merge-base <branch> integration/<run-id>`. Each run SHALL keep its staging branch checked out in a worktree of its own and merge and regate there, so that several runs can be active and none changes the primary checkout.
 
 #### Scenario: Chain merge lands on the staging branch
 
 - **WHEN** the dispatcher merges a completed chain during a run with staging branch `integration/x`
 - **THEN** the merge commit is created on `integration/x`, the regate runs on its new tip, and `main`'s tip is unchanged
 
-#### Scenario: Second concurrent run is refused
+#### Scenario: Two runs at once
 
 - **WHEN** a run is started while another run's staging branch is active
-- **THEN** the orchestrator halts and surfaces the active run instead of cutting a second staging branch
+- **THEN** it cuts its own staging branch in its own worktree, and neither run's merges, regates or full gates touch the other's
+
+#### Scenario: The same run is started twice
+
+- **WHEN** a run is started and its own `integration/<run-id>` already exists
+- **THEN** the orchestrator resumes that run instead of cutting the branch again
 
 ### Requirement: main receives only the final ratified merge
 

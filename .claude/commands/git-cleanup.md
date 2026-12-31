@@ -9,7 +9,7 @@ The model in one line: **freed path, gated outcome.** The cleaner may do anythin
 - **Legacy mode:** `main` itself — pre-existing history only; prefer never using it again.
 
 Derived lane names (`ID = TARGET with / → -`; the hooks derive the same names from the grant — do not vary them):
-- worktree: `.claude/worktrees/<ID>-squashed`
+- worktree: `<ID>-squashed` (`scripts/worktree.sh path <ID>-squashed` prints where)
 - branch: `cleanup/<ID>-squashed`
 - grant: `.claude/fixloop/grants/git-cleanup` (fixed path — one lane at a time)
 - backup ref: `backup/pre-cleanup-<ID>` (legacy `main` runs may still carry `backup/pre-cleanup`)
@@ -17,7 +17,7 @@ Derived lane names (`ID = TARGET with / → -`; the hooks derive the same names 
 
 ## Preconditions (check once, STOP and tell the user if any fail)
 
-1. **No fix-loop run is active**: `.claude/fixloop/owners/` must be empty (`ls`). History rewrite under a live pinned-BASE audit is the one forbidden interaction. A stale marker from a previous cleanup (`owners/<ID>-squashed`) must also be removed before dispatching a NEW agent, or `owners_claim` refuses it.
+1. **Nothing of this run is still being worked on**: every `fix/*` and `chain/*` branch cut from TARGET is merged or parked. History rewrite under a live pinned-BASE audit is the one forbidden interaction. A stale marker from a previous cleanup (`owners/<ID>-squashed`) must also be removed before dispatching a NEW agent, or `owners_claim` refuses it.
 2. **No leftover lane state** from a previous run: no `grants/git-cleanup`, no `<ID>-squashed` worktree, no `cleanup/*-squashed` or `backup/pre-cleanup*` branches. If present, a previous run wasn't torn down — show the user `scripts/git-cleanup-check.sh` output and finish THAT run first.
 3. Working tree clean on TARGET (`git status`), and `scripts/git-cleanup-check.sh` exists and is committed clean.
 
@@ -33,13 +33,13 @@ Derived lane names (`ID = TARGET with / → -`; the hooks derive the same names 
    ```
    The gate judges against these pins; they are recorded BEFORE the agent exists and the file is agent-unwritable (pinned-BASE philosophy). The bash-policy lane (`cleanup_lane()`) derives the lane worktree name from `target_branch` — grant and lane cannot drift apart.
 3. **Backup ref**: `git branch backup/pre-cleanup-<ID> <TARGET>` — the undo button. The agent cannot destroy it (`reflog`/`gc`/forced branch ops are tier-1 denied even in-lane).
-4. **Lane worktree**: `git worktree add <abs-repo-root>/.claude/worktrees/<ID>-squashed -b cleanup/<ID>-squashed <TARGET>`. (Plain `git worktree add`, not `scripts/worktree.sh create`: nothing is built or run in this lane, so it needs no `node_modules`.) **Run this with the sandbox disabled** — the checkout materializes `.claude/` copies inside the worktree and sandboxed bash gets "Operation not permitted" on them (verified 2026-07-06). This is the one expected sandbox override in the flow; it needs an attended session.
+4. **Lane worktree**: `scripts/worktree.sh create <ID>-squashed <TARGET> --branch cleanup/<ID>-squashed --no-install` (nothing is built or run in this lane, so it needs no `node_modules`). **Run this with the sandbox disabled** — the checkout materializes `.claude/` copies inside the worktree and sandboxed bash gets "Operation not permitted" on them (verified 2026-07-06). This is the one expected sandbox override in the flow; it needs an attended session.
 
 ## Dispatch
 
 Launch the `git-cleaner` subagent (foreground, so any unexpected prompt surfaces instead of silently stalling a background run). The dispatch message must contain: the absolute lane worktree path, TARGET, TARGET_SHA, TARGET_TREE, BEFORE_COUNT, and the grouping guidance from "$ARGUMENTS". The agent definition (`.claude/agents/git-cleaner.md`) carries the operating contract; two facts the dispatch must reinforce because they were learned live:
 
-- **cwd does not persist for subagents** (re-pinned to repo root on every Bash call), so every git command must be the verbatim form `git -C <abs-repo-root>/.claude/worktrees/<ID>-squashed <subcommand> ...` — `cleanup_lane()` in bash-policy accepts exactly that path as in-lane. `cd` is unreliable; don't build the flow on it.
+- **cwd does not persist for subagents** (re-pinned to repo root on every Bash call), so every git command must be the verbatim form `git -C <absolute lane path> <subcommand> ...` — `cleanup_lane()` in bash-policy accepts exactly that path as in-lane. `cd` is unreliable; don't build the flow on it.
 - **Index-only rebuild** (`git reset --soft <base>` once, then per group boundary: `git read-tree <B>` + `git commit -m "<title>"`): never `reset --hard` / `checkout -- <path>` / `read-tree -u` — they materialize historical `.claude/` copies into the worktree and die on the sandbox. The final boundary MUST be TARGET_SHA itself, which makes tree identity true by construction.
 - One simple command at a time; no `;` `&` `|` `>` `<` backticks `$(` or newlines anywhere, including inside quoted commit messages.
 
@@ -67,7 +67,7 @@ drops the ref but is denied the `.git/config` write and still exits `0`, strandi
 
 ```
 rm .claude/fixloop/grants/git-cleanup .claude/fixloop/owners/<ID>-squashed
-git worktree remove .claude/worktrees/<ID>-squashed
+scripts/worktree.sh remove <ID>-squashed
 git branch -D cleanup/<ID>-squashed                       # unsandboxed
 git branch -D backup/pre-cleanup-<ID>    # unsandboxed; ONLY after the human is confident — until then it is the rollback: git reset --hard backup/pre-cleanup-<ID>
 ```

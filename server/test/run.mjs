@@ -15,19 +15,17 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { serverBundleTarget } from '../build.mjs';
-import { parseOnly, entryFilter } from '../../scripts/lib/only-filter.mjs';
+import { parseOnly, parseShard, entryFilter, entryShard } from '../../scripts/lib/only-filter.mjs';
 import { nodeTarget } from '../../scripts/lib/node-major.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..');
-// Resolve tsc via Node module resolution so this runs from an in-repo git worktree
-// (no local node_modules — resolution walks up to the main repo's, exactly as
-// Node/esbuild/tsc already do). A hardcoded repoRoot/node_modules path breaks there.
 const tscBin = createRequire(import.meta.url).resolve('typescript/bin/tsc');
 const fixedPathEnv = { ...process.env, PATH: '/usr/bin:/bin' };
 
-// --- Type-check both workspaces first (SPEC §GS-8) ---
-for (const project of ['contract/tsconfig.json', 'server/tsconfig.json']) {
+// --- Type-check both workspaces first (SPEC §GS-8); of a sharded run, once, in the first shard ---
+const shard = parseShard();
+for (const project of shard && shard.shard > 1 ? [] : ['contract/tsconfig.json', 'server/tsconfig.json']) {
   console.log(`tsc --noEmit -p ${project}`);
   const tsc = spawnSync(process.execPath, [tscBin, '--noEmit', '-p', project], {
     cwd: repoRoot,
@@ -46,7 +44,7 @@ const serverDir = path.join(here, '..');
 // Inside the server workspace, where its externals resolve: server/node_modules, then the root's.
 const serverBundle = serverBundleTarget('server-acceptance', serverDir);
 const only = parseOnly();
-const filter = only && entryFilter(entry, only);
+const filter = shard ? entryShard(entry, shard) : only && entryFilter(entry, only);
 
 await build({
   entryPoints: [entry],

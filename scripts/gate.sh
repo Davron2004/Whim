@@ -28,6 +28,7 @@ CONFIG_SET=(
   scripts/gate.sh scripts/gate-full.sh scripts/fixloop.sh scripts/git-cleanup-check.sh scripts/sync-codex.mjs
   scripts/worktree.sh   # executed below (the node_modules precondition)
   scripts/removal-ratchet.mjs   # executed below (the removal ratchet)
+  scripts/lib/gate-check.sh scripts/gate-parallel.mjs scripts/lib/only-filter.mjs   # run the checks; split the long suites
   .claude/hooks .claude/settings.json .claude/agents .claude/commands .claude/fixloop/grants
   .codex   # Codex mirror — hook symlinks into .claude/hooks + generated agent TOMLs
   build   # the build harness is executed (npm run build, below) — refuse to run tampered build code
@@ -51,15 +52,7 @@ fi
 # The Node version decides more than syntax (its ICU data, node:sqlite), so every verdict names it.
 printf 'node %s (ICU %s, Unicode %s)\n' "$(node -v)" "$(node -p process.versions.icu)" "$(node -p process.versions.unicode)"
 
-FAILED=()
-
-section() { local name="$1"; printf '\n== %s\n' "$name"; return 0; }
-check() {
-  local name="$1"; shift
-  section "$name"
-  if "$@"; then echo "PASS: $name"; else echo "FAIL: $name"; FAILED+=("$name"); fi
-  return 0
-}
+source scripts/lib/gate-check.sh || exit 2
 
 # Removal ratchet (#159): verification code may grow freely; a deleted check file or a drop in a
 # file's assertion or test count fails unless a commit touching it carries `Check-removal: <reason>`.
@@ -71,8 +64,8 @@ check "removal ratchet"   node scripts/removal-ratchet.mjs
 # build first: ≈0.3s (esbuild), and it writes the gitignored src/runtime/generated/* that
 # typecheck imports (useMiniAppHost / LauncherRoot / DevProbeScreen) and that Metro + the
 # invariants read. A fresh worktree has none of these. Cheap enough to rerun every attempt,
-# which also keeps generated current with the fix.
-check "build"             npm run -s build
+# which also keeps generated current with the fix. check_now: the checks after it read its output.
+check_now "build"         npm run -s build
 check "typecheck"         npm run -s typecheck
 check "lint"              npm run -s lint -- --max-warnings 0
 check "version-store"     npm run -s vstore:test
@@ -84,6 +77,7 @@ check "SDK"               npm run -s sdk:test
 check "static-checks"     npm run -s checks:test
 check "corpus-eval"       npm run -s evals:test
 check "sonar ingestion"   node scripts/test/sonar-pr-issues.test.mjs
+check "gate parallel"     node scripts/test/gate-parallel.test.mjs
 check "tmp bundles"       node scripts/test/tmp-bundle.test.mjs
 check "removal ratchet suite" node scripts/test/removal-ratchet.test.mjs
 check "netdeny canary"    node scripts/netdeny/test/canary.test.mjs
@@ -108,9 +102,4 @@ else
   echo "PASS: scaffolding tripwires"
 fi
 
-if [[ ${#FAILED[@]} -gt 0 ]]; then
-  printf '\nFAST GATE FAILED: %s\n' "${FAILED[*]}"
-  exit 1
-fi
-printf '\nFAST GATE PASSED\n'
-exit 0
+gate_verdict "FAST GATE"
