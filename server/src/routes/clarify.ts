@@ -56,7 +56,7 @@ import {
 } from '../usage/resolve';
 import { buildClarifyMessages } from '../generation/prompts';
 import { parseJsonBlock } from '../generation/json-block';
-import type { ServerLogger } from '../logger';
+import { log as serverLog, type ServerLogger } from '../logger';
 import type { V1Env } from '../request-edge';
 import { consentPractice } from '../consent-practices';
 import { STUB_LIMIT, STUB_LIMIT_MARKER } from '../stub-markers';
@@ -477,7 +477,7 @@ export function makeClarifyRoute(
         clock,
         slots,
         providerBreaker,
-        credit: creditCheckOptions(creditTransport, config, clock),
+        credit: creditCheckOptions(creditTransport, config, clock, serverLog),
         policy,
         policyRoute: 'clarify',
         policyInput: buildClarifyPolicyInput(parsed.data),

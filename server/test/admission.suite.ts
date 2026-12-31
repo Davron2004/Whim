@@ -492,7 +492,7 @@ const keyBody = (limitRemaining: unknown): string =>
   JSON.stringify({ data: { label: 'sk-or-v1-abc...xyz', limit: 50, usage: 1, limit_remaining: limitRemaining } });
 
 /** The balance half of a check's options, at the configured defaults. */
-const BALANCE = { balanceFloorUsd: 1, balanceAlertUsd: 5 };
+const BALANCE = { balanceFloorUsd: 1, balanceAlertUsd: 5, logger: log };
 
 /** Answers every key lookup with `next()`; counts calls. */
 function answeringTransport(next: () => Promise<CreditLookupResponse>): CreditTransport & { calls: number } {

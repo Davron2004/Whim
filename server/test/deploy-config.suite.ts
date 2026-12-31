@@ -3755,7 +3755,7 @@ async function creditLowAlertTests(): Promise<void> {
     lookupKey: async () => ({ status: 200, bodyText: JSON.stringify({ data: { limit_remaining: null } }) }),
     lookupCredits: () => credits(),
   };
-  const checkOnce = (): Promise<unknown> => checkCredit({ transport, clock: () => now, ttlMs: 1, floorUsd: 0.5, balanceFloorUsd: 1, balanceAlertUsd: 5 });
+  const checkOnce = (): Promise<unknown> => checkCredit({ transport, clock: () => now, ttlMs: 1, floorUsd: 0.5, balanceFloorUsd: 1, balanceAlertUsd: 5, logger: serverLog });
   try {
     invalidateCreditCache();
     await checkOnce();

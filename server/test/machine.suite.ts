@@ -48,6 +48,7 @@ import type { PromptInputs } from '../src/generation/prompts/inputs';
 import { OpenRouterClient, OpenRouterCreditError, OpenRouterInFlightBudgetError, OpenRouterNetworkError, OpenRouterOutputLimitError, OpenRouterRateLimitError, type FetchFn } from '../src/openrouter';
 import { createModelSummariser, type SummariseResult, type Summariser } from '../src/generation/summarise';
 import { checkCredit, invalidateCreditCache, type CreditCheckOptions } from '../src/admission/credit';
+import { log } from '../src/logger';
 import { budgetExhaustedRefusal, serverBusyRefusal } from '../src/admission/refusals';
 import { createRunStage } from '../src/generation/stages/run';
 import { createCheckStage } from '../src/generation/stages/check';
@@ -1669,6 +1670,7 @@ function creditOptions(limits: readonly number[]): { options: CreditCheckOptions
       floorUsd: 0.5,
       balanceFloorUsd: 1,
       balanceAlertUsd: 5,
+      logger: log,
     },
     lookups: () => lookups,
   };

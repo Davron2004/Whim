@@ -20,7 +20,7 @@
  * the owner (`deploy/monitoring/policy-credit-low.json`).
  */
 import type { ServerConfig } from '../config';
-import { log, type ServerLogger } from '../logger';
+import type { ServerLogger } from '../logger';
 import type { FetchFn } from '../openrouter';
 
 const OPENROUTER_KEY_URL = 'https://openrouter.ai/api/v1/key';
@@ -34,8 +34,6 @@ export const BALANCE_UNREADABLE_MS = 15 * 60_000;
 
 export const BALANCE_LOW_MESSAGE = 'account balance low';
 export const BALANCE_UNREADABLE_MESSAGE = 'account balance unreadable';
-
-const creditLog = log.child({ scope: 'credit' });
 
 export interface CreditLookupResponse {
   readonly status: number;
@@ -89,6 +87,9 @@ export interface CreditCheckOptions {
   balanceFloorUsd: number;
   /** `ServerConfig.lowBalanceAlertUsd`: a balance below this is logged for the alert email. */
   balanceAlertUsd: number;
+  /** The server's logger. The balance lines are written under its `scope: 'credit'` child, which the
+   *  "credit running low" alert filters on. */
+  logger: ServerLogger;
 }
 
 /** The check a server with this configuration makes, or none without a transport. */
@@ -96,6 +97,7 @@ export function creditCheckOptions(
   transport: CreditTransport | undefined,
   config: Pick<ServerConfig, 'creditCacheTtlMs' | 'minCreditUsd' | 'minBalanceUsd' | 'lowBalanceAlertUsd'>,
   clock: () => number,
+  logger: ServerLogger,
 ): CreditCheckOptions | undefined {
   if (!transport) return undefined;
   return {
@@ -105,6 +107,7 @@ export function creditCheckOptions(
     floorUsd: config.minCreditUsd,
     balanceFloorUsd: config.minBalanceUsd,
     balanceAlertUsd: config.lowBalanceAlertUsd,
+    logger,
   };
 }
 
@@ -200,7 +203,8 @@ const accountBalance = new CachedReading();
 let balanceFailingSince: number | undefined;
 
 /** The two owner-facing log lines, once per lookup. */
-function reportBalance(result: Lookup, { clock, balanceAlertUsd }: CreditCheckOptions): void {
+function reportBalance(result: Lookup, { clock, balanceAlertUsd, logger }: CreditCheckOptions): void {
+  const creditLog = logger.child({ scope: 'credit' });
   if (!result.ok) {
     balanceFailingSince ??= clock();
     const failingForMs = clock() - balanceFailingSince;
