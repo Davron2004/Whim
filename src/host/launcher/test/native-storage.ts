@@ -46,6 +46,8 @@ export function createMMKV({ id }: { id: string }) {
 
 /** One in-memory SQLite database per op-sqlite name, surviving close/reopen like a file would. */
 const databases = new Map<string, DatabaseSync>();
+/** The databases with a rollback journal beside them, as a write that was killed or ran out of room leaves one. */
+const journals = new Set<string>();
 /** How many times each named database was closed — a leaked handle is one never closed. */
 export const closedDatabases = new Map<string, number>();
 
@@ -56,12 +58,23 @@ export function resetNativeStorage(): void {
   copyFailure = undefined;
   for (const db of databases.values()) db.close();
   databases.clear();
+  journals.clear();
   closedDatabases.clear();
 }
 
 /** Whether a database file named `name` exists, as a directory listing would say. */
 export function hasDatabase(name: string): boolean {
   return databases.has(name);
+}
+
+/** Leaves a journal beside the database file `name`, as a write cut short does. */
+export function leaveJournal(name: string): void {
+  journals.add(name);
+}
+
+/** The files stored for `name`, sidecars included, as a directory listing would say. */
+export function databaseFiles(name: string): string[] {
+  return [...(databases.has(name) ? [name] : []), ...(journals.has(name) ? [`${name}-journal`] : [])];
 }
 
 /** The value of the kv row `saveUserData` writes, or `undefined` when `appId`'s store holds none. */
@@ -125,7 +138,11 @@ export function open({ name, location }: { name: string; location?: string }) {
   return {
     executeSync(sql: string, params: unknown[] = []) {
       if (READS.test(sql)) {
-        return { rows: db.prepare(sql).all(...(params as never[])), insertId: 0, rowsAffected: 0 };
+        const rows = db.prepare(sql).all(...(params as never[]));
+        // SQLite removes the journal of a database with no pages the first time that is read; any
+        // other journal it finds no reason to replay is left where it is.
+        if (!inMemory && db.prepare('PRAGMA page_count').get()?.page_count === 0) journals.delete(name);
+        return { rows, insertId: 0, rowsAffected: 0 };
       }
       if (params.length === 0 && !/\?/.test(sql)) {
         db.exec(sql);
@@ -147,7 +164,8 @@ export function open({ name, location }: { name: string; location?: string }) {
       }
       closedDatabases.set(name, (closedDatabases.get(name) ?? 0) + 1);
     },
-    /** An in-memory database has no file, so deleting it never touches the persistent one of that name. */
+    /** Removes the `.db` file alone (`opsqlite_remove`): a journal beside it stays.
+     *  An in-memory database has no file, so deleting it never touches the persistent one of that name. */
     delete() {
       if (inMemory) return;
       databases.get(name)?.close();
