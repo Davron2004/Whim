@@ -1,21 +1,18 @@
 /**
- * whim-prose lexer — the four classes the DEVICE decides, with no model involvement
+ * whim-prose lexer — the three classes the DEVICE decides, with no model involvement
  * (docs/design/system.md §2.7):
  *
  *   `app`     — a mention of an installed app, matched against the installed-app list
  *   `measure` — anything counted or timed (a number, a duration, a version identifier)
  *   `yours`   — the user's own words, matched against the stored verbatim prompt
- *   `state`   — "ready" or "failed", never another status word
  *
  * A pure function of (text, installed apps, stored prompt): same input, same spans, every run.
- * `chg` and `hedge` are NOT lexed here — they come only from the producer's marks.
+ * `chg`, `hedge` and `state` are NOT lexed here — they come only from the producer's marks. An
+ * outcome word can deny an outcome ("nothing failed"), describe a future one ("when a plant is
+ * ready") or be in any language, and only the writer knows which.
  */
 
 import type { ProseApp, Span, WhimClass } from './types';
-
-/** The fixed status vocabulary: the two outcomes the product reports. Any other status word
- *  ("working", "building", "stopped") is NOT a `state`, so the colour never claims an outcome. */
-export const STATE_VOCABULARY = ['ready', 'failed'] as const;
 
 /**
  * Render priority, lowest number wins. Overlaps are resolved by dropping the LOWER-priority span
@@ -165,25 +162,6 @@ function lexMeasures(text: string): Span[] {
   return mergeAdjacentMeasures(text, spans);
 }
 
-// ── state ─────────────────────────────────────────────────────────────────────
-
-/** A hyphen joins a status word into a compound ("ready-made", "failed-over") that reports no
- *  outcome, so for `state` it is part of the word, not a boundary. */
-function isStateWord(text: string, start: number, end: number): boolean {
-  return isWholeWord(text, start, end) && text[start - 1] !== '-' && text[end] !== '-';
-}
-
-function lexStates(text: string): Span[] {
-  const spans: Span[] = [];
-  for (const word of STATE_VOCABULARY) {
-    for (const start of findAll(text, word, true)) {
-      const end = start + word.length;
-      if (isStateWord(text, start, end)) spans.push({ cls: 'state', start, end });
-    }
-  }
-  return spans;
-}
-
 // ── yours ─────────────────────────────────────────────────────────────────────
 
 // Typographic and straight double quotes. Scanned by index rather than matched by regex: a
@@ -286,6 +264,5 @@ export function lexProse(
     ...lexYours(text, storedPrompt),
     ...lexApps(text, apps),
     ...lexMeasures(text),
-    ...lexStates(text),
   ]);
 }

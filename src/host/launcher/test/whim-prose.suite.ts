@@ -16,7 +16,7 @@ import TestRenderer from 'react-test-renderer';
 import { Harness } from './harness';
 import WhimProse from '../../ui/whim-prose/WhimProse';
 import { renderScreen, textOf as screenText, unmountScreen, hostType } from './react-screen';
-import { lexProse, STATE_VOCABULARY } from '../../ui/whim-prose/lex';
+import { lexProse } from '../../ui/whim-prose/lex';
 import {
   flattenProse,
   isOffering,
@@ -24,7 +24,7 @@ import {
   MAX_SYSTEM_MARKS_PER_SENTENCE,
 } from '../../ui/whim-prose/render';
 import { proseStyle } from '../../ui/whim-prose/styles';
-import type { ProseSegment, WhimClass } from '../../ui/whim-prose/types';
+import type { Mark, ProseSegment, WhimClass } from '../../ui/whim-prose/types';
 import { COLORS, TINTS } from '../../../design/tokens';
 import { MapKVBackend, type KVBackend } from '../../version-store/fs/kv-fs';
 import { sweepRetiredKeys } from '../retired-keys';
@@ -79,6 +79,16 @@ function textOf(segments: readonly ProseSegment[], cls: WhimClass): string[] {
   return segments.filter((s) => s.cls === cls).map((s) => s.text);
 }
 
+/** A producer's `state` mark over the first `words` in `text`. */
+function stateMark(text: string, words: string, outcome: 'ready' | 'failed'): Mark {
+  const start = text.indexOf(words);
+  return { cls: 'state', outcome, start, end: start + words.length };
+}
+
+function stateOf(segments: readonly ProseSegment[]): Array<[string, string | undefined]> {
+  return segments.filter((s) => s.cls === 'state').map((s) => [s.text, s.color]);
+}
+
 /** Every string this table and its helpers can put on screen. */
 function everyCopyString(): string[] {
   return [
@@ -112,7 +122,7 @@ function everyCopyString(): string[] {
 }
 
 export async function runWhimProseTests(h: Harness): Promise<void> {
-  // ── the lexer: deterministic, four classes, nothing inferred ────────────────
+  // ── the lexer: deterministic, three classes, nothing inferred ────────────────
 
   await h.test('lexer: `app` matches the installed list, whole-word, in that app’s own hue', () => {
     const text = 'Pour Timer got faster.';
@@ -143,25 +153,18 @@ export async function runWhimProseTests(h: Harness): Promise<void> {
     }
   });
 
-  await h.test('lexer: `state` is only “ready” and “failed”, never another status word', () => {
-    h.eq([...STATE_VOCABULARY].sort((a, b) => a.localeCompare(b)), ['failed', 'ready'], 'the vocabulary is the two words');
-    for (const text of ['It is ready now.', 'Ready to open.', 'The last change failed.']) {
-      h.eq(lexProse(text).filter((s) => s.cls === 'state').length, 1, `"${text}" marks its status word`);
-    }
-    for (const word of ['working', 'broken', 'waiting', 'building', 'stopped', 'fine', 'pending', 'readying', 'unfailed']) {
-      const spans = lexProse(`It is ${word} now.`).filter((s) => s.cls === 'state');
-      h.eq(spans.length, 0, `"${word}" is not a state`);
+  await h.test('lexer: an outcome word is never coloured on the device — it can deny, promise or describe one (#325, #215)', () => {
+    for (const text of ['Shows when each plant is ready to water', 'It is ready now.', 'Nothing failed.', 'It is not ready.', 'The last change failed.']) {
+      const segments = renderProse(text);
+      h.eq(classesOf(segments), [], `"${text}" carries no class`);
+      h.ok(segments.every((s) => s.color === undefined), `"${text}" takes no colour`);
     }
   });
 
-  await h.test('lexer: `state` is a whole word — letters and hyphens join it, sentence punctuation ends it', () => {
-    for (const text of ['It is already open.', 'A ready-made list.', 'It failed-over twice.', 'It is unfailed.', 'It is readying.']) {
-      h.eq(lexProse(text).filter((s) => s.cls === 'state').length, 0, `"${text}" marks no status word`);
-    }
-    for (const [text, word] of [['It is ready.', 'ready'], ['It failed, then ran.', 'failed']] as const) {
-      const spans = lexProse(text).filter((s) => s.cls === 'state');
-      h.eq(spans.map((s) => text.slice(s.start, s.end)), [word], `"${text}" marks “${word}”`);
-    }
+  await h.test('renderer: `state` is the producer’s mark, coloured by the outcome it names and not by its words', () => {
+    h.eq(stateOf(renderProse('It is ready now.', { marks: [stateMark('It is ready now.', 'ready', 'ready')] })), [['ready', COLORS.light['positive-text']]], 'a marked “ready” takes `positive-text`');
+    h.eq(stateOf(renderProse('La modification a échoué.', { marks: [stateMark('La modification a échoué.', 'échoué', 'failed')] })), [['échoué', COLORS.light['danger-text']]], 'a marked outcome takes its colour in any language');
+    h.eq(stateOf(renderProse('It is not ready.', { marks: [stateMark('It is not ready.', 'not ready', 'failed')] })), [['not ready', COLORS.light['danger-text']]], 'the producer decides what a negated word reports');
   });
 
   await h.test('lexer: `yours` is matched verbatim, never reconstructed from a paraphrase', () => {
@@ -223,10 +226,10 @@ export async function runWhimProseTests(h: Harness): Promise<void> {
     h.eq(countOf(renderProse('Open Café Notes.', { apps: [{ name: 'Caf', color: TINTS.blue.light }] }), 'app'), 0, 'an app name ending before an accented letter is not a mention');
   });
 
-  await h.test('lexer: `chg` and `hedge` are never inferred on device', () => {
-    const text = 'The countdown changed, and it may be about 2 seconds off.';
+  await h.test('lexer: `chg`, `hedge` and `state` are never inferred on device', () => {
+    const text = 'The countdown changed, it is ready, and it may be about 2 seconds off.';
     const spans = lexProse(text, [POUR_TIMER], text);
-    h.eq(spans.filter((s) => s.cls === 'chg' || s.cls === 'hedge').length, 0, 'the lexer emits neither');
+    h.eq(spans.filter((s) => s.cls === 'chg' || s.cls === 'hedge' || s.cls === 'state').length, 0, 'the lexer emits none of them');
     const marked = renderProse(text, { marks: [{ cls: 'chg', start: 4, end: 13 }] });
     h.eq(textOf(marked, 'chg'), ['countdown'], 'they arrive only as producer marks');
   });
@@ -276,7 +279,7 @@ export async function runWhimProseTests(h: Harness): Promise<void> {
 
   await h.test('renderer: one colour per sentence — the second coloured span renders flat', () => {
     const text = 'Pour Timer is ready again.';
-    const segments = renderProse(text, { apps: [POUR_TIMER] });
+    const segments = renderProse(text, { apps: [POUR_TIMER], marks: [stateMark(text, 'ready', 'ready')] });
     h.eq(countOf(segments, 'app'), 1, 'the app mention keeps the sentence’s one colour');
     h.eq(countOf(segments, 'state'), 0, 'a second hue in the same sentence renders flat');
     h.eq(flattenProse(segments), text, 'and keeps its words');
@@ -298,7 +301,8 @@ export async function runWhimProseTests(h: Harness): Promise<void> {
     h.eq(textOf(withApp, 'yours'), ['go faster'], 'the person’s words are marked');
     h.eq(textOf(withApp, 'app'), ['Pour Timer'], 'and the app mention keeps its hue beside them');
 
-    const withState = renderProse('You said “go faster” and it failed.', { storedPrompt: 'go faster' });
+    const failedText = 'You said “go faster” and it failed.';
+    const withState = renderProse(failedText, { storedPrompt: 'go faster', marks: [stateMark(failedText, 'failed', 'failed')] });
     h.eq(textOf(withState, 'yours'), ['go faster'], 'the person’s words are marked');
     h.eq(textOf(withState, 'state'), ['failed'], 'and “failed” keeps its colour beside them');
   });
@@ -326,16 +330,17 @@ export async function runWhimProseTests(h: Harness): Promise<void> {
     h.eq(countOf(chgOverMeasure, 'measure'), 0, 'the measure span is dropped whole');
 
     const stateOverHedge = renderProse('Nothing has failed now.', {
-      marks: [{ cls: 'hedge', start: 12, end: 18 }],
+      marks: [{ cls: 'hedge', start: 12, end: 18 }, stateMark('Nothing has failed now.', 'failed', 'failed')],
     });
-    h.eq(textOf(stateOverHedge, 'state'), ['failed'], 'a status word outranks a hedge over it');
+    h.eq(textOf(stateOverHedge, 'state'), ['failed'], 'a marked outcome outranks a hedge over it');
   });
 
   await h.test('renderer: `state` is suppressed when a status indicator is already adjacent', () => {
     const text = 'The timer failed.';
-    h.eq(countOf(renderProse(text), 'state'), 1, 'marked on its own');
+    const marks = [stateMark(text, 'failed', 'failed')];
+    h.eq(countOf(renderProse(text, { marks }), 'state'), 1, 'marked on its own');
     h.eq(
-      countOf(renderProse(text, { statusIndicatorAdjacent: true }), 'state'),
+      countOf(renderProse(text, { marks, statusIndicatorAdjacent: true }), 'state'),
       0,
       'not marked beside a status indicator',
     );
@@ -349,6 +354,7 @@ export async function runWhimProseTests(h: Harness): Promise<void> {
         { cls: 'hedge', start: 0, end: 0 },
         { cls: 'chg', start: 3, end: 999 },
         { cls: 'hedge', start: -2, end: 4 },
+        { cls: 'state', outcome: 'failed', start: 3, end: 999 },
       ],
     });
     h.eq(classesOf(bad).length, 0, 'inverted, empty and out-of-range marks are dropped');
@@ -406,12 +412,12 @@ export async function runWhimProseTests(h: Harness): Promise<void> {
     for (const scheme of ['light', 'dark'] as const) {
       const colors = COLORS[scheme];
       const colourOf = (text: string, cls: WhimClass, options = {}) => renderProse(text, { colors, ...options }).find((s) => s.cls === cls)?.color;
-      h.eq(colourOf('It is ready now.', 'state'), colors['positive-text'], `${scheme}: “ready” in \`positive-text\``);
-      h.eq(colourOf('The change failed.', 'state'), colors['danger-text'], `${scheme}: “failed” in \`danger-text\``);
+      h.eq(colourOf('It is ready now.', 'state', { marks: [stateMark('It is ready now.', 'ready', 'ready')] }), colors['positive-text'], `${scheme}: “ready” in \`positive-text\``);
+      h.eq(colourOf('The change failed.', 'state', { marks: [stateMark('The change failed.', 'failed', 'failed')] }), colors['danger-text'], `${scheme}: “failed” in \`danger-text\``);
       h.eq(colourOf('You said “go faster”.', 'yours', { storedPrompt: 'go faster' }), colors.text, `${scheme}: the person’s words in \`text\`, never a brown`);
       h.eq(colourOf('It may be off.', 'hedge', { marks: [{ cls: 'hedge', start: 3, end: 13 }] }), colors['text-2'], `${scheme}: a hedge in \`text-2\``);
     }
-    h.eq(renderProse('It is ready now.').find((s) => s.cls === 'state')?.color, COLORS.light['positive-text'], 'with no colours given, the light roles');
+    h.eq(stateOf(renderProse('It is ready now.', { marks: [stateMark('It is ready now.', 'ready', 'ready')] }))[0]?.[1], COLORS.light['positive-text'], 'with no colours given, the light roles');
   });
 
   // ── placement (design D7): shell-side, one renderer ─────────────────────────
@@ -431,7 +437,7 @@ export async function runWhimProseTests(h: Harness): Promise<void> {
       ], 'the app name in its tint and the count in tabular figures (the sentence’s one colour is the app’s)');
       h.eq(screenText(light.root), text, 'and the words are unchanged');
       await TestRenderer.act(async () => setColorScheme('dark'));
-      dark = await renderScreen(React.createElement(WhimProse, { text: 'It failed.' }));
+      dark = await renderScreen(React.createElement(WhimProse, { text: 'It failed.', marks: [stateMark('It failed.', 'failed', 'failed')] }));
       h.eq(spans(dark), [{ text: 'failed', style: { color: COLORS.dark['danger-text'] } }], 'in dark, “failed” takes the dark `danger-text`');
     } finally {
       await TestRenderer.act(async () => setColorScheme('light'));
