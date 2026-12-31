@@ -275,6 +275,12 @@ the map is missing or the upload fails, the lane stops before the store upload, 
 without its map. Fix the cause (usually `gcloud auth login`) and rerun the lane with the same
 `build:<n>`; the retry overwrites the earlier map.
 
+## Network-deny evidence
+
+`node scripts/netdeny/run.mjs canary --expect leak|zero` sees the connections a mini-app makes.
+`node scripts/netdeny/dns.mjs` sees the names it looks up; it exits non-zero unless the device's
+positive-control lookup reached it. Its header has the Android emulator setup.
+
 ## Reading a device stack
 
 A device record's `stack` names bytecode offsets in the release bundle
