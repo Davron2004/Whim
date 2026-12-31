@@ -45,7 +45,7 @@ async function seed(dataDir: string, now: number, ages: readonly number[]): Prom
       if (!admitted.ok) throw new Error(`setup: ledger row ${age}d was not admitted`);
       clock = at;
       await stores.usage.credit(`usage-${age}d`, { promptTokens: 1, completionTokens: 1, totalTokens: 2 });
-      await stores.waitlist.upsert({ email: `waitlist-${age}d@example.com`, platform: 'android', updatesOptIn: false, noticeId: 'beta-1', now: at });
+      await stores.waitlist.upsert({ email: `waitlist-${age}d@example.com`, platform: 'android', updatesOptIn: true, noticeId: 'beta-1', now: at });
       await stores.waitlist.remove(`removed-${age}d@example.com`, at);
     }
   } finally {

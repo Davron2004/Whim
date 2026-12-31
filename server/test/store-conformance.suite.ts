@@ -113,8 +113,8 @@ function report(deviceId: string, now: number, extra: Partial<InsertReportParams
   return { deviceId, reason: 'broken', now, ...extra };
 }
 
-/** A signup with the news box unticked, or ticked (`updatesOptIn`). */
-function signup(email: string, platform: WaitlistPlatform, now: number, updatesOptIn = false): WaitlistSignup {
+/** A signup with the news box ticked, or not (`updatesOptIn`: only a withdrawal writes then). */
+function signup(email: string, platform: WaitlistPlatform, now: number, updatesOptIn = true): WaitlistSignup {
   return { email, platform, updatesOptIn, noticeId: 'notice-1', now };
 }
 
@@ -460,7 +460,7 @@ const waitlistRows: StoreConformanceCase = {
   name: 'the waitlist keeps one row per normalized email, oldest first, removable in any casing',
   async run({ waitlist }) {
     nodeAssert.strictEqual(await waitlist.upsert(signup('  Person@Example.COM ', 'android', T0)), 'stored');
-    nodeAssert.strictEqual(await waitlist.upsert({ ...signup('person@example.com', 'ios', T0 + DAY_MS, true), noticeId: 'notice-2' }), 'updated');
+    nodeAssert.strictEqual(await waitlist.upsert({ ...signup('person@example.com', 'ios', T0 + DAY_MS), noticeId: 'notice-2' }), 'updated');
     nodeAssert.deepStrictEqual(
       await waitlist.export(),
       [
@@ -471,18 +471,19 @@ const waitlistRows: StoreConformanceCase = {
           createdAt: T0,
           updatedAt: T0 + DAY_MS,
           updatesOptIn: true,
-          updatesConsentAt: T0 + DAY_MS,
-          updatesConsentNoticeId: 'notice-2',
+          updatesConsentAt: T0,
+          updatesConsentNoticeId: 'notice-1',
           updatesWithdrawnAt: null,
         },
       ],
-      'a repeat signup updates platform and notice, records news consent at the ticked signup under its notice, and keeps created_at',
+      'a repeat signup updates platform and notice, and keeps created_at and the first news consent under its notice',
     );
 
-    await waitlist.upsert(signup('zed@example.com', 'android', T0 - 2, true));
-    await waitlist.upsert(signup('bea@example.com', 'android', T0 - 1, true));
-    await waitlist.upsert(signup('amy@example.com', 'android', T0 - 1, true));
+    await waitlist.upsert(signup('zed@example.com', 'android', T0 - 2));
+    await waitlist.upsert(signup('bea@example.com', 'android', T0 - 1));
+    await waitlist.upsert(signup('amy@example.com', 'android', T0 - 1));
     await waitlist.upsert(signup('out@example.com', 'other', T0 + 5));
+    await waitlist.setUpdates('out@example.com', false, T0 + 5);
     const emails = async (filter?: Parameters<OpenedStores['waitlist']['export']>[0]): Promise<string[]> => (await waitlist.export(filter)).map((row) => row.email);
     nodeAssert.deepStrictEqual(await emails(), ['zed@example.com', 'amy@example.com', 'bea@example.com', 'person@example.com', 'out@example.com'], 'oldest signup first, ties by email');
     nodeAssert.deepStrictEqual(await emails({ platform: 'android' }), ['zed@example.com', 'amy@example.com', 'bea@example.com']);
@@ -513,24 +514,27 @@ async function consentOf(waitlist: WaitlistStore, email: string): Promise<Pick<W
 }
 
 const waitlistConsentRules: StoreConformanceCase = {
-  name: 'news consent comes only from a ticked box or the operator, and no signup undoes a withdrawal',
-  async run({ waitlist }) {
-    const ticked = (email: string, at: number, noticeId = 'notice-1'): WaitlistSignup => ({ ...signup(email, 'ios', at, true), noticeId });
-    const unticked = (email: string, at: number): WaitlistSignup => signup(email, 'ios', at);
+  name: 'news consent comes only from a ticked box or the operator, no row starts without it, and no signup undoes a withdrawal',
+  async run({ waitlist }, _clock, backdoor) {
+    const ticked = (email: string, at: number, noticeId = 'notice-1'): WaitlistSignup => ({ ...signup(email, 'ios', at), noticeId });
+    const unticked = (email: string, at: number): WaitlistSignup => signup(email, 'ios', at, false);
 
     await waitlist.upsert(ticked('a@example.com', T0));
     nodeAssert.deepStrictEqual(await consentOf(waitlist, 'a@example.com'), { updatesOptIn: true, updatesConsentAt: T0, updatesConsentNoticeId: 'notice-1', updatesWithdrawnAt: null }, 'a new ticked signup records consent now, under its notice');
-    await waitlist.upsert(unticked('b@example.com', T0));
-    nodeAssert.deepStrictEqual(await consentOf(waitlist, 'b@example.com'), { updatesOptIn: false, updatesConsentAt: null, updatesConsentNoticeId: null, updatesWithdrawnAt: null }, 'a new unticked signup records no consent');
+    nodeAssert.strictEqual(await waitlist.upsert(unticked('none@example.com', T0)), 'unticked');
+    nodeAssert.strictEqual(await consentOf(waitlist, 'none@example.com'), undefined, 'a new unticked signup stores no row');
+    // Rows from before the box was required can have no consent.
+    for (const email of ['b@example.com', 'c@example.com']) await backdoor.legacyUpsert({ email, platform: 'ios', updatesOptOut: false, noticeId: 'notice-1', now: T0 });
 
     await waitlist.upsert(ticked('A@example.com', T0 + 1, 'notice-2'));
     nodeAssert.deepStrictEqual(await consentOf(waitlist, 'a@example.com'), { updatesOptIn: true, updatesConsentAt: T0, updatesConsentNoticeId: 'notice-1', updatesWithdrawnAt: null }, 'ticked with consent recorded: the earlier record is kept');
-    await waitlist.upsert(unticked('b@example.com', T0 + 1));
-    nodeAssert.deepStrictEqual(await consentOf(waitlist, 'b@example.com'), { updatesOptIn: false, updatesConsentAt: null, updatesConsentNoticeId: null, updatesWithdrawnAt: null }, 'unticked with no consent: nothing changes');
+    const before = await waitlist.export();
+    nodeAssert.strictEqual(await waitlist.upsert({ ...unticked('b@example.com', T0 + 1), platform: 'android' }), 'unticked');
+    nodeAssert.deepStrictEqual(await waitlist.export(), before, 'unticked with no consent: nothing changes, the platform and updated_at included');
     await waitlist.upsert(ticked('b@example.com', T0 + 2, 'notice-2'));
     nodeAssert.deepStrictEqual(await consentOf(waitlist, 'b@example.com'), { updatesOptIn: true, updatesConsentAt: T0 + 2, updatesConsentNoticeId: 'notice-2', updatesWithdrawnAt: null }, 'ticked, never withdrawn, no consent: consent is recorded now');
 
-    await waitlist.upsert(unticked('a@example.com', T0 + 3));
+    nodeAssert.strictEqual(await waitlist.upsert(unticked('a@example.com', T0 + 3)), 'updated');
     nodeAssert.deepStrictEqual(await consentOf(waitlist, 'a@example.com'), { updatesOptIn: false, updatesConsentAt: T0, updatesConsentNoticeId: 'notice-1', updatesWithdrawnAt: T0 + 3 }, 'unticked with consent: withdrawn now, the consent it withdrew kept as its record');
     await waitlist.upsert(ticked('a@example.com', T0 + 4, 'notice-3'));
     nodeAssert.deepStrictEqual(await consentOf(waitlist, 'a@example.com'), { updatesOptIn: false, updatesConsentAt: T0, updatesConsentNoticeId: 'notice-1', updatesWithdrawnAt: T0 + 3 }, 'ticked after a withdrawal: nothing about consent changes');
@@ -539,7 +543,6 @@ const waitlistConsentRules: StoreConformanceCase = {
     nodeAssert.strictEqual(await waitlist.setUpdates('A@Example.com ', true, T0 + 5), true);
     nodeAssert.deepStrictEqual(await consentOf(waitlist, 'a@example.com'), { updatesOptIn: true, updatesConsentAt: T0 + 5, updatesConsentNoticeId: WRITTEN_REQUEST_NOTICE_ID, updatesWithdrawnAt: null }, 'a written request restores consent under written-request');
 
-    await waitlist.upsert(unticked('c@example.com', T0));
     nodeAssert.strictEqual(await waitlist.setUpdates('c@example.com', false, T0 + 6), true);
     await waitlist.upsert(ticked('c@example.com', T0 + 7));
     nodeAssert.deepStrictEqual(await consentOf(waitlist, 'c@example.com'), { updatesOptIn: false, updatesConsentAt: null, updatesConsentNoticeId: null, updatesWithdrawnAt: T0 + 6 }, 'an operator stop on a row that never consented is a withdrawal no signup undoes');
@@ -556,10 +559,10 @@ const waitlistConsentRules: StoreConformanceCase = {
 const waitlistFingerprints: StoreConformanceCase = {
   name: 'a removal keeps a keyed fingerprint that refuses a later signup until restore, and keeps no address',
   async run({ waitlist }, _clock, backdoor) {
-    await waitlist.upsert(signup('gone@example.com', 'ios', T0, true));
+    await waitlist.upsert(signup('gone@example.com', 'ios', T0));
     await waitlist.upsert(signup('stays@example.com', 'ios', T0));
     nodeAssert.strictEqual(await waitlist.remove(' Gone@Example.com', T0 + 1), true, 'the removal found the row');
-    nodeAssert.strictEqual(await waitlist.upsert(signup('GONE@example.com ', 'android', T0 + 2, true)), 'suppressed', 'a later signup in any casing is refused as suppressed');
+    nodeAssert.strictEqual(await waitlist.upsert(signup('GONE@example.com ', 'android', T0 + 2)), 'suppressed', 'a later signup in any casing is refused as suppressed');
     nodeAssert.deepStrictEqual((await waitlist.export()).map((row) => row.email), ['stays@example.com'], '  ... storing nothing');
 
     const stored = await backdoor.dump();
@@ -577,7 +580,7 @@ const waitlistFingerprints: StoreConformanceCase = {
 
     nodeAssert.strictEqual(await waitlist.restore('GONE@example.com'), true, 'restore lifts the fingerprint');
     nodeAssert.strictEqual(await waitlist.restore('gone@example.com'), false, '  ... once');
-    nodeAssert.strictEqual(await waitlist.upsert(signup('gone@example.com', 'android', T0 + 3, true)), 'stored', 'after restore, a signup is stored');
+    nodeAssert.strictEqual(await waitlist.upsert(signup('gone@example.com', 'android', T0 + 3)), 'stored', 'after restore, a signup is stored');
     nodeAssert.deepStrictEqual(await consentOf(waitlist, 'gone@example.com'), { updatesOptIn: true, updatesConsentAt: T0 + 3, updatesConsentNoticeId: 'notice-1', updatesWithdrawnAt: null });
   },
 };
@@ -594,9 +597,9 @@ const waitlistLegacyRows: StoreConformanceCase = {
     nodeAssert.deepStrictEqual(await waitlist.export({ updatesOk: true }), [], 'updatesOk lists none of them');
 
     const now = T0 + 1000;
-    await waitlist.upsert({ ...signup('tick@example.com', 'android', now, true), noticeId: 'notice-2' });
+    await waitlist.upsert({ ...signup('tick@example.com', 'android', now), noticeId: 'notice-2' });
     nodeAssert.deepStrictEqual(await consentOf(waitlist, 'tick@example.com'), { updatesOptIn: false, updatesConsentAt: null, updatesConsentNoticeId: null, updatesWithdrawnAt: LEGACY_ROWS[1].updatedAt }, 'a legacy opt-out stays respected: a ticked signup gains no consent');
-    await waitlist.upsert({ ...signup('una@example.com', 'android', now, true), noticeId: 'notice-2' });
+    await waitlist.upsert({ ...signup('una@example.com', 'android', now), noticeId: 'notice-2' });
     nodeAssert.deepStrictEqual(await consentOf(waitlist, 'una@example.com'), { updatesOptIn: true, updatesConsentAt: now, updatesConsentNoticeId: 'notice-2', updatesWithdrawnAt: null }, 'a legacy row without the opt-out gains consent from a ticked signup');
     await waitlist.upsert(signup('untick@example.com', 'ios', now));
     const rows = new Map((await waitlist.export()).map((row) => [row.email, row]));
@@ -607,8 +610,8 @@ const waitlistLegacyRows: StoreConformanceCase = {
     );
     nodeAssert.strictEqual(await waitlist.setUpdates('last@example.com', false, now), true);
     nodeAssert.strictEqual(await waitlist.remove('later-tick@example.com', now), true, 'a legacy row can be removed');
-    nodeAssert.strictEqual(await waitlist.upsert(signup('later-tick@example.com', 'ios', now + 1, true)), 'suppressed', '  ... and stays removed');
-    nodeAssert.deepStrictEqual((await waitlist.export({ updatesOk: true })).map((row) => row.email), ['una@example.com']);
+    nodeAssert.strictEqual(await waitlist.upsert(signup('later-tick@example.com', 'ios', now + 1)), 'suppressed', '  ... and stays removed');
+    nodeAssert.deepStrictEqual((await waitlist.export({ updatesOk: true })).map((row) => row.email), ['una@example.com', 'untick@example.com']);
   },
 };
 
@@ -618,7 +621,7 @@ const waitlistSignupRacesRemoval: StoreConformanceCase = {
     await waitlist.upsert(signup('race-0@example.com', 'ios', T0));
     const emails = Array.from({ length: 6 }, (_, i) => `race-${i}@example.com`);
     const outcomes = await Promise.all(emails.map(async (email, i) => {
-      const [upserted] = await Promise.all([waitlist.upsert(signup(i % 2 === 0 ? email.toUpperCase() : email, 'android', T0 + 1, true)), waitlist.remove(email, T0 + 1)]);
+      const [upserted] = await Promise.all([waitlist.upsert(signup(i % 2 === 0 ? email.toUpperCase() : email, 'android', T0 + 1)), waitlist.remove(email, T0 + 1)]);
       return upserted;
     }));
     nodeAssert.ok(outcomes.every((outcome) => outcome === 'stored' || outcome === 'updated' || outcome === 'suppressed'), outcomes.join(', '));
@@ -1111,9 +1114,9 @@ async function waitlistStorageTests(): Promise<void> {
     const file = path.join(dir, 'waitlist.db');
     const store = new NodeSqliteWaitlistStore(file, { fingerprintKey: keyA });
     const shadow = (): unknown => rawRows(file)[0]?.updates_opt_out;
-    await store.upsert(signup('shadow@example.com', 'ios', T0, true));
+    await store.upsert(signup('shadow@example.com', 'ios', T0));
     const consented = shadow();
-    await store.upsert(signup('shadow@example.com', 'ios', T0 + 1));
+    await store.upsert(signup('shadow@example.com', 'ios', T0 + 1, false));
     const withdrawn = shadow();
     await store.setUpdates('shadow@example.com', true, T0 + 2);
     const restored = shadow();

@@ -15,20 +15,23 @@
  * asked to leave. Each request logs one line carrying its outcome code and its request id: never
  * the email, the platform or the client address.
  *
- * News consent comes only from a ticked `updates_opt_in` box (CASL express consent). The box is
- * unticked by default, so an absent field is no consent; a stale page's `updates_opt_out` field is
- * ignored. The store applies the sticky-withdrawal rules (`consentAfterSignup`).
+ * The list is for news only, and consent to it comes only from a ticked `updates_opt_in` box (CASL
+ * express consent). The page requires the box, so a post without it is a stale page or a client that
+ * skips the check: an incomplete form, sent to retry. It stores nothing, except that it still
+ * withdraws the consent of a person already on the list; the answer is the same either way, so the
+ * page never reveals who is on it. The store applies those rules. A stale page's `updates_opt_out`
+ * field is ignored.
  */
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { ServerConfig } from '../config';
 import { assignRequestId, type EdgeEnv } from '../request-edge';
 import { log } from '../logger';
-import { isWaitlistPlatform, type WaitlistPlatform, type WaitlistStore } from '../waitlist/store';
+import { isWaitlistPlatform, type UpsertOutcome, type WaitlistPlatform, type WaitlistStore } from '../waitlist/store';
 import type { SignupLimiter } from '../waitlist/limiter';
 
 /** The closed set of outcome codes a signup log line carries. */
-export type SignupOutcome = 'stored' | 'updated' | 'suppressed' | 'invalid' | 'origin' | 'limited' | 'trap' | 'error';
+export type SignupOutcome = UpsertOutcome | 'invalid' | 'origin' | 'limited' | 'trap' | 'error';
 
 /** The bot trap: a field people never see or fill. Its name matches no browser autofill heuristic
  *  (a `company` field gets a person's organization autofilled, and their signup dropped). */
@@ -116,7 +119,8 @@ export function makeBetaSignupRoute(deps: BetaSignupDeps): Hono<EdgeEnv> {
       const now = clock();
       if (!limiter.admit(c.req.header('x-forwarded-for'), now)) return answer('limited', retry);
       try {
-        return answer(await store.upsert({ email: form.email, platform: form.platform, updatesOptIn: form.updatesOptIn, noticeId, now }), thanks);
+        const outcome = await store.upsert({ email: form.email, platform: form.platform, updatesOptIn: form.updatesOptIn, noticeId, now });
+        return answer(outcome, form.updatesOptIn ? thanks : retry);
       } catch (err) {
         signupLog.error({ outcome: 'error' satisfies SignupOutcome, errorClass: err instanceof Error ? err.constructor.name : typeof err }, 'beta signup');
         return c.redirect(retry, 303);

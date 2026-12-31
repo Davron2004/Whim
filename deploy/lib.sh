@@ -561,7 +561,7 @@ whim_smoke_stream_probe() {
 # A filled trap field answers thanks and stores nothing, so this post is safe against production.
 whim_smoke_beta_signup_trap() {
   local url="https://$WHIM_API_HOST/beta/signup" thanks="https://$WHIM_WEB_HOST/beta/thanks"
-  whim_smoke_probe "$url" -H 'content-type: application/x-www-form-urlencoded' --data 'email=smoke%40example.com&platform=other&hp_ref=smoke'
+  whim_smoke_probe "$url" -H 'content-type: application/x-www-form-urlencoded' --data 'email=smoke%40example.com&platform=other&updates_opt_in=1&hp_ref=smoke'
   if [[ "$PROBE_STATUS" = 303 ]] && [[ "$PROBE_LOCATION" = "$thanks" ]]; then
     whim_smoke_pass "api $url with the trap field filled -> 303 $thanks"
   else

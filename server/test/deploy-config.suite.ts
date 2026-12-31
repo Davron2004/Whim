@@ -2874,7 +2874,7 @@ async function smokeBetaTests(): Promise<void> {
   eq('  ... which the real route answers 303 to /beta/thanks, storing nothing', await realSignupAnswer(form), [303, thanks, 0]);
   const person = new URLSearchParams(form);
   person.delete(TRAP_FIELD);
-  eq('  ... carrying a valid email and platform (without the trap field, the real route stores it)', await realSignupAnswer(person.toString()), [303, thanks, 1]);
+  eq('  ... carrying a valid email, platform and news box (without the trap field, the real route stores it)', await realSignupAnswer(person.toString()), [303, thanks, 1]);
 
   const noFontCsp = smokeWith([[`*https://${WEB_HOST}/beta`, 0, `200|${HTML}||${PAGES_CSP.replace("; font-src 'self'", '')}`, '<html>'], ...API_UP, ...PAGES_UP]);
   check('smoke fails when /beta\'s CSP lacks font-src \'self\', naming /beta', noFontCsp.run.status === 1 && noFontCsp.run.stderr.includes(`https://${WEB_HOST}/beta answered 200`) && noFontCsp.run.stderr.includes('1 smoke check(s) failed'), noFontCsp.run.stderr);

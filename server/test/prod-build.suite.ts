@@ -337,8 +337,8 @@ async function testStubTreeServes(fixture: Fixture): Promise<void> {
   // the privacy policy publishes and one inside it: boot's scheduled purge must take only the first.
   const dayMs = 86_400_000;
   const seed = new NodeSqliteWaitlistStore(path.join(dataDir, 'waitlist.db'), { fingerprintKey: DEV_WAITLIST_FINGERPRINT_KEY });
-  await seed.upsert({ email: 'expired@example.com', platform: 'ios', updatesOptIn: false, noticeId: CURRENT_NOTICE_ID, now: Date.now() - (WAITLIST_RETENTION_DAYS + 1) * dayMs });
-  await seed.upsert({ email: 'kept@example.com', platform: 'ios', updatesOptIn: false, noticeId: CURRENT_NOTICE_ID, now: Date.now() - (WAITLIST_RETENTION_DAYS - 1) * dayMs });
+  await seed.upsert({ email: 'expired@example.com', platform: 'ios', updatesOptIn: true, noticeId: CURRENT_NOTICE_ID, now: Date.now() - (WAITLIST_RETENTION_DAYS + 1) * dayMs });
+  await seed.upsert({ email: 'kept@example.com', platform: 'ios', updatesOptIn: true, noticeId: CURRENT_NOTICE_ID, now: Date.now() - (WAITLIST_RETENTION_DAYS - 1) * dayMs });
   await seed.close();
   const waitlistWal = path.join(dataDir, 'waitlist.db-wal');
   const proc = new TreeProcess(fixture.tree, {
@@ -365,7 +365,7 @@ async function testStubTreeServes(fixture: Fixture): Promise<void> {
         method: 'POST',
         redirect: 'manual',
         headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': '203.0.113.5' },
-        body: 'email=Tree.Person%40example.com&platform=android',
+        body: 'email=Tree.Person%40example.com&platform=android&updates_opt_in=1',
       }),
       PROCESS_WAIT_MS,
     );
@@ -398,7 +398,7 @@ async function testStubTreeServes(fixture: Fixture): Promise<void> {
     timeout: PROCESS_WAIT_MS,
     env: { PATH: process.env.PATH ?? '', WHIM_DATA_DIR: dataDir },
   });
-  eq('the tree\'s whim-waitlist.mjs exports the signup the server stored, with no news consent', [exported.status, exported.stdout.split('\n')[1]?.split(',').slice(0, 3)], [0, ['tree.person@example.com', 'android', 'false']]);
+  eq('the tree\'s whim-waitlist.mjs exports the signup the server stored, with its news consent', [exported.status, exported.stdout.split('\n')[1]?.split(',').slice(0, 3)], [0, ['tree.person@example.com', 'android', 'true']]);
 }
 
 /** A loopback stand-in for a Firestore the server's credentials cannot read: every call is answered

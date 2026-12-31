@@ -10,9 +10,11 @@
  *
  * One row per normalized email (trimmed, lowercased). A repeat signup updates platform, notice id
  * and `updated_at`, applies the news-consent rules (`consentAfterSignup`) and keeps `created_at`.
- * News consent comes only from a ticked box or an operator `setUpdates(…, true)`; once withdrawn, no
- * signup turns it back on. Rows go `WAITLIST_RETENTION_DAYS` after `updated_at`; the privacy policy
- * states the same number (the site suite holds the two together).
+ * The list is for news only, so a signup with the box unticked writes nothing, except that it
+ * withdraws the consent of a person who has it. News consent comes only from a ticked box or an
+ * operator `setUpdates(…, true)`; once withdrawn, no signup turns it back on. Rows go
+ * `WAITLIST_RETENTION_DAYS` after `updated_at`; the privacy policy states the same number (the site
+ * suite holds the two together).
  *
  * Removing an address deletes its row and keeps its fingerprint, the HMAC-SHA-256 of the
  * normalized email under a server key the store is given and never stores, logs or exports. A
@@ -131,13 +133,13 @@ function consentOf(row: WaitlistConsent): WaitlistConsent {
   return { updatesOptIn: row.updatesOptIn, updatesConsentAt: row.updatesConsentAt, updatesConsentNoticeId: row.updatesConsentNoticeId, updatesWithdrawnAt: row.updatesWithdrawnAt };
 }
 
-/** The consent a signup leaves on a row whose consent was `current` (`undefined`: a new row). */
-export function consentAfterSignup(current: WaitlistConsent | undefined, signup: Pick<WaitlistSignup, 'updatesOptIn' | 'noticeId' | 'now'>): WaitlistConsent {
-  const consented: WaitlistConsent = { updatesOptIn: true, updatesConsentAt: signup.now, updatesConsentNoticeId: signup.noticeId, updatesWithdrawnAt: null };
-  if (current === undefined) return signup.updatesOptIn ? consented : NO_CONSENT;
-  const kept = consentOf(current);
-  if (signup.updatesOptIn) return kept.updatesOptIn || kept.updatesWithdrawnAt !== null ? kept : consented;
-  return kept.updatesOptIn ? { ...kept, updatesOptIn: false, updatesWithdrawnAt: signup.now } : kept;
+/** The consent a signup leaves on a row whose consent was `current` (`undefined`: a new row), or
+ *  `undefined` when the signup writes nothing: the box is unticked and there is no consent to
+ *  withdraw. */
+function consentAfterSignup(current: WaitlistConsent | undefined, signup: Pick<WaitlistSignup, 'updatesOptIn' | 'noticeId' | 'now'>): WaitlistConsent | undefined {
+  if (!signup.updatesOptIn) return current?.updatesOptIn ? { ...consentOf(current), updatesOptIn: false, updatesWithdrawnAt: signup.now } : undefined;
+  if (current !== undefined && (current.updatesOptIn || current.updatesWithdrawnAt !== null)) return consentOf(current);
+  return { updatesOptIn: true, updatesConsentAt: signup.now, updatesConsentNoticeId: signup.noticeId, updatesWithdrawnAt: null };
 }
 
 /** The consent an operator change leaves: `on` records consent now under `written-request` and
@@ -154,9 +156,11 @@ export interface WaitlistFilter {
   readonly updatesOk?: boolean;
 }
 
-/** `stored`: a new row. `updated`: an existing row was signed up again. `suppressed`: the address
- *  was removed (its fingerprint is kept), so nothing was stored. */
-export type UpsertOutcome = 'stored' | 'updated' | 'suppressed';
+/** `stored`: a new row. `updated`: an existing row was signed up again, or had its consent withdrawn.
+ *  `suppressed`: the address was removed (its fingerprint is kept), so nothing was stored.
+ *  `unticked`: the news box was unticked and there was no consent to withdraw, so nothing was
+ *  written. */
+export type UpsertOutcome = 'stored' | 'updated' | 'suppressed' | 'unticked';
 
 /** What one purge deleted. */
 export interface WaitlistPurgeCounts {
@@ -206,15 +210,18 @@ export function byCreated(a: WaitlistRow, b: WaitlistRow): number {
   return a.createdAt - b.createdAt || byUtf8Bytes(a.email, b.email);
 }
 
-/** The row a signup leaves, given the row it found (`undefined`: none). */
-export function rowAfterSignup(existing: WaitlistRow | undefined, signup: WaitlistSignup): WaitlistRow {
+/** The row a signup leaves, given the row it found (`undefined`: none); `undefined` when the signup
+ *  writes nothing (`consentAfterSignup`). */
+export function rowAfterSignup(existing: WaitlistRow | undefined, signup: WaitlistSignup): WaitlistRow | undefined {
+  const consent = consentAfterSignup(existing, signup);
+  if (consent === undefined) return undefined;
   return {
     email: normalizeEmail(signup.email),
     platform: signup.platform,
     noticeId: signup.noticeId,
     createdAt: existing?.createdAt ?? signup.now,
     updatedAt: signup.now,
-    ...consentAfterSignup(existing, signup),
+    ...consent,
   };
 }
 
@@ -250,7 +257,9 @@ export class InMemoryWaitlistStore implements WaitlistStore {
       if (this.fingerprints.has(this.fingerprint(signup.email))) return 'suppressed';
       const email = normalizeEmail(signup.email);
       const existing = this.row(email);
-      this.rows.set(email, rowAfterSignup(existing, signup));
+      const next = rowAfterSignup(existing, signup);
+      if (next === undefined) return 'unticked';
+      this.rows.set(email, next);
       return existing === undefined ? 'stored' : 'updated';
     });
   }
@@ -450,6 +459,7 @@ export class NodeSqliteWaitlistStore implements WaitlistStore {
         if (this.db.prepare(`SELECT 1 FROM ${WAITLIST_SUPPRESSED_TABLE} WHERE fingerprint = ?`).get(this.fingerprint(signup.email)) !== undefined) return 'suppressed';
         const existing = this.row(normalizeEmail(signup.email));
         const next = rowAfterSignup(existing, signup);
+        if (next === undefined) return 'unticked';
         this.db
           .prepare(`
             INSERT INTO waitlist (email, platform, notice_id, created_at, updated_at,
