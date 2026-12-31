@@ -400,6 +400,28 @@ async function testRewriteClarificationsAndPlan(): Promise<void> {
   }
 }
 
+/** proposed-app-name: the name the plan proposes for a new app, and only for one. */
+async function testRewriteName(): Promise<void> {
+  section('Wire v2 — POST /v1/rewrite names a new app, never a changed one, and never asks again over a name');
+
+  const plan = [{ label: 'Timer', text: 'Counts down from the brew time.' }];
+  const nameFor = async (reply: Record<string, unknown>, body: Record<string, unknown> = {}): Promise<{ name: unknown; rows: number; calls: number }> => {
+    const deltas = [JSON.stringify({ rewrittenPrompt: 'A timer for pour over coffee.', plan, ...reply })];
+    const { app, model } = appWithModel([{ role: 'rewrite', deltas, usage: TURN_USAGE }, { role: 'rewrite', deltas, usage: TURN_USAGE }]);
+    const res = await post(app, '/v1/rewrite', { prompt: 'a timer for my pour over', ...body }, DEVICE_HEADER);
+    // Read as sent, not through the contract, which would clean the name itself.
+    const sent = (await res.json()) as { name?: unknown; plan?: unknown[] };
+    return { name: 'name' in sent ? sent.name : 'absent', rows: sent.plan?.length ?? 0, calls: model.requests.length };
+  };
+
+  eq('a name comes back beside the plan', await nameFor({ name: 'Pour Timer' }), { name: 'Pour Timer', rows: 1, calls: 1 });
+  eq('trimmed to one line, without quotes', (await nameFor({ name: ' “Pour\n Timer” ' })).name, 'Pour Timer');
+  for (const junk of [undefined, null, '', '—', 12, ['Pour Timer'], 'A timer for my pour over coffee']) {
+    eq(`${JSON.stringify(junk)} is left out, and costs no second call`, await nameFor({ name: junk }), { name: 'absent', rows: 1, calls: 1 });
+  }
+  eq('a change gets none, whatever the model says', (await nameFor({ name: 'Pour Timer' }, { app: { name: 'Coffee' } })).name, 'absent');
+}
+
 // ── §4a Rewrite: answer modes, delegated questions and typed answers (beta-1 D18) ────────────
 
 async function testRewriteAnswerModes(): Promise<void> {
@@ -1088,6 +1110,7 @@ export async function runWireV2Tests(): Promise<void> {
   await testSubstitutedVerifier();
   await testClarifyEndpoint();
   await testRewriteClarificationsAndPlan();
+  await testRewriteName();
   await testRewriteAnswerModes();
   await testRewriteRetry();
   testTileIdentityExtraction();

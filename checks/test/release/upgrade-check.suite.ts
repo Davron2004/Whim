@@ -599,10 +599,16 @@ async function runCases(): Promise<void> {
     }
   });
 
-  await test("flows: the seed's generated-app name is the one the stub pipeline gives every app", () => {
+  await test("flows: the seed's generated-app name finds an app under the name the stub's plan proposes, and under the one it has when the app sends none", () => {
     const name = flowEnv(fs.readFileSync(path.join(FLOWS, 'seed.yaml'), 'utf8')).get('GENERATED_APP')?.fallback;
     nodeAssert.ok(name !== undefined, 'seed.yaml declares GENERATED_APP with a default');
-    nodeAssert.ok(fs.readFileSync(path.join(REPO_ROOT, 'server/src/pipeline.ts'), 'utf8').includes(`name: '${name}'`), `the stub names its app "${name}"`);
+    const stubName = (file: string, pattern: RegExp): string => {
+      const found = pattern.exec(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8'))?.[1];
+      nodeAssert.ok(found !== undefined, `${file} names the stub app`);
+      return found;
+    };
+    const names = [stubName('server/src/routes/rewrite.ts', /const STUB_NAME = '([^']+)'/), stubName('server/src/pipeline.ts', /defineApp\(\{ name: '([^']+)'/)];
+    nodeAssert.deepStrictEqual(names.filter((made) => !new RegExp(`^${name}$`).test(made)), [], `"${name}" finds them both`);
   });
 
   await test('flows: every -e value upgrade-check.sh passes reaches its flow, since a plain env default would override it', () => {

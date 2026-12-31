@@ -67,7 +67,7 @@ function Flow() {
   const node = making ? (
     <MakingPage name={NAME} changing={false} words={WORDS} stage={null} delivering={false} signals={null} now={0} activity={0} onStop={() => {}} />
   ) : (
-    <PlanPage screen={SCREEN} onBack={() => {}} onAnswer={() => {}} onChangeRow={() => {}} onMake={() => setMaking(true)} onTryAgain={() => {}} onMakeInstead={() => {}} />
+    <PlanPage screen={SCREEN} onBack={() => {}} onAnswer={() => {}} onChangeName={() => {}} onChangeRow={() => {}} onMake={() => setMaking(true)} onTryAgain={() => {}} onMakeInstead={() => {}} />
   );
   return <MakingSheet content={open ? { key: 'run:tea', node } : null} onClose={() => setOpen(false)} />;
 }

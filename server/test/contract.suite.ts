@@ -316,6 +316,22 @@ function runForwardCompatibilityTests(): void {
   check('a rewrite carries the same clarification shape', RewriteRequest.safeParse({ prompt: 'p', clarifications: [{ ...answer, choices: [], decide: true }] }).success);
 }
 
+function testProposedName(): void {
+  section('A new app’s proposed name');
+  // A new app's name, out on the rewrite and back on the request: one rule on both, and a name nobody
+  // can use never refuses the message it is on.
+  for (const [what, read] of [
+    ['RewriteResponse', (name: unknown) => RewriteResponse.safeParse({ rewrittenPrompt: 'r', name })],
+    ['GenerateRequest', (name: unknown) => GenerateRequest.safeParse({ prompt: 'p', name })],
+  ] as const) {
+    const cases: readonly (readonly [unknown, string | undefined])[] = [
+      ['Pour Timer', 'Pour Timer'], [' "Pour\nTimer" ', 'Pour Timer'], ['N'.repeat(24), 'N'.repeat(24)],
+      ['N'.repeat(25), undefined], ['', undefined], [null, undefined], [7, undefined], [undefined, undefined],
+    ];
+    eq(`${what} reads a proposed name by one rule`, cases.map(([raw]) => read(raw)).map((r) => (r.success ? r.data.name : 'refused')), cases.map(([, name]) => name));
+  }
+}
+
 export function runContractTests(): void {
   section('Contract round-trips (SPEC §1)');
 
@@ -492,6 +508,7 @@ export function runContractTests(): void {
   check('a pre-release app version still parses', ClientEnvelope.safeParse({ ...envelopeHeaders, appVersion: '1.1.0-beta.2' }).success);
 
   runDiagnosticsBatchTests();
+  testProposedName();
   runForwardCompatibilityTests();
 
   // §2 — dependency budget (read package.json at test time; cwd is repo root under `npm run`).

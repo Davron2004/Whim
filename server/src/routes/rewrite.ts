@@ -43,6 +43,7 @@ import type { V1Env } from '../request-edge';
 import { consentPractice } from '../consent-practices';
 import { log as serverLog } from '../logger';
 import { carriesStubPipelineMarker } from '../stub-markers';
+import { proposedNameFrom } from '../../../src/host/launcher/proposed-name';
 
 export const NOT_CONFIGURED: ApiError = {
   error: 'rewrite_not_configured',
@@ -66,6 +67,10 @@ const STUB_PLAN: readonly PlanRow[] = [
   { label: 'Clearing', text: 'A button at the bottom clears every ticked task.' },
 ];
 
+/** The name the stub proposes for a new app. Not the name the stub app declares, so a tile that keeps it
+ *  shows that it went all the way round. */
+const STUB_NAME = 'Day Checklist';
+
 /** A clarify answer as a line of the rewritten prompt: the question, then every picked choice and the
  *  user's own words. */
 function stubAnswerLine(c: Clarification): string {
@@ -75,19 +80,21 @@ function stubAnswerLine(c: Clarification): string {
 
 /** What the stub rewrite answers, by the real prompt's rules: the canned rows alone, since every
  *  question is on the page beside the plan already, and a rewritten prompt that also honours each
- *  answered question and leaves a delegated one open. */
+ *  answered question and leaves a delegated one open. A new app gets a name, a change none. */
 function stubRewriteResponse(request: RewriteRequest): RewriteResponse {
   const answered = (request.clarifications ?? []).filter((c) => c.decide !== true);
   const lines = [...STUB_PLAN.map((row) => `${row.label}: ${row.text}`), ...answered.map(stubAnswerLine)];
-  return { rewrittenPrompt: lines.join('\n'), plan: [...STUB_PLAN] };
+  return { rewrittenPrompt: lines.join('\n'), ...(request.app ? {} : { name: STUB_NAME }), plan: [...STUB_PLAN] };
 }
 
 /**
- * The model is asked for `{ rewrittenPrompt, plan: [{label, text}] }` (design D10). A model that
+ * The model is asked for `{ rewrittenPrompt, name, plan: [{label, text}] }` (design D10), without the
+ * `name` for a change. A model that
  * answers with plain prose instead is NOT a failure: its whole reply becomes `rewrittenPrompt` with
  * no plan, and the device renders that single row. Rows are kept only when both fields are
  * non-empty strings; an empty row list is dropped entirely, since "no rows" and "zero rows" mean
- * the same thing to the device and the contract prefers the absent form.
+ * the same thing to the device and the contract prefers the absent form. The same goes for a name that
+ * can't be used (`proposedNameFrom`): no reply is asked for again over its name.
  */
 function shapeRewrite(text: string): RewriteResponse {
   const parsed = parseJsonBlock(text);
@@ -106,7 +113,14 @@ function shapeRewrite(text: string): RewriteResponse {
         .filter((row) => row.label.length > 0 && row.text.length > 0)
     : [];
 
-  return rows.length > 0 ? { rewrittenPrompt, plan: rows } : { rewrittenPrompt };
+  const name = proposedNameFrom(v.name);
+  return { rewrittenPrompt, ...(name === undefined ? {} : { name }), ...(rows.length > 0 ? { plan: rows } : {}) };
+}
+
+/** The reply as `request` may have it: a change is asked for no name, and one the model gives anyway
+ *  must not reach the device. */
+function responseFor(request: RewriteRequest, shaped: RewriteResponse): RewriteResponse {
+  return request.app ? { ...shaped, name: undefined } : shaped;
 }
 
 /** What a rewrite's attempts have come to so far. Every completed one is counted here, so its usage
@@ -368,7 +382,7 @@ export function makeRewriteRoute(
         }
 
         await finish('ok', result.generationIds, result.creditedGenerationIds, result.usage);
-        return c.json(result.response, 200);
+        return c.json(responseFor(parsed.data, result.response), 200);
       } catch (err) {
         await settleFailedUnaryRequest(usageStore, requestId, clock, err, requestLog, settlementUsage);
         throw err;

@@ -697,6 +697,27 @@ async function testStubRewriteCannedPlan(): Promise<void> {
   check('  ... where a delegated question stays open', answered?.rewrittenPrompt.includes(delegated.question) === false, answered?.rewrittenPrompt);
 }
 
+/** proposed-app-name: the stub proposes a name as the real plan does and its app keeps it, so a device
+ *  test sees one name from the plan to the finished app. */
+async function testStubNamesItsApp(): Promise<void> {
+  section('Stub: a new app is made under the name its plan proposes, a change under its own');
+
+  const app = createApp({ pipeline: createStubPipeline(0), usageStore: new InMemoryUsageStore(), stub: true });
+  const rewrite = async (body: unknown): Promise<RewriteResponse> => RewriteResponse.parse(await (await post(app, '/v1/rewrite', body, DEVICE_HEADER)).json());
+  const deliveredName = async (body: unknown): Promise<unknown> => {
+    const terminal = (await sseData(await post(app, '/v1/generate', body, DEVICE_HEADER))).at(-1);
+    return (terminal?.app as { name?: string } | undefined)?.name;
+  };
+  const { rewrittenPrompt: prompt, name } = await rewrite({ prompt: 'something for my day' });
+  check('the rewrite proposes a name', name !== undefined);
+  eq('the app is delivered under it', await deliveredName({ prompt, name }), name);
+  eq('or under the one the person wrote', await deliveredName({ prompt, name: 'My Morning' }), 'My Morning');
+  const declared = await deliveredName({ prompt });
+  check('a request without one, as an older app sends, gets the name the stub app declares', typeof declared === 'string' && declared !== name, String(declared));
+  const change = { app: { manifest: {}, schema: {} } };
+  eq('a change is offered no name and is not renamed', [(await rewrite({ prompt: 'bigger text', app: { name: 'Hello' } })).name, await deliveredName({ prompt, name: 'My Morning', ...change })], [undefined, declared]);
+}
+
 /** Every `data:` payload of an SSE response, read to its end and parsed as plain JSON — unlike
  *  `readSseResponse`, it keeps frames outside `GenerationEvent`, which is the point below. */
 async function sseData(response: Response): Promise<Record<string, unknown>[]> {
@@ -793,5 +814,6 @@ export async function runServerCoreTests(): Promise<void> {
   await testStubAppPassesTheCheckStage();
   await testStubRewritePreservesFailMarker();
   await testStubRewriteCannedPlan();
+  await testStubNamesItsApp();
   await testStubFlowMarkers();
 }

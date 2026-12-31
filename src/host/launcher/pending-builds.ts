@@ -59,6 +59,10 @@ export interface PendingBuildRecord {
   /** First ~28 chars of `prompt`, word-boundary truncated — computed once at creation by
    *  `prompt-flow.ts#workingTitleFromPrompt`. */
   workingTitle: string;
+  /** The name on the plan of a new app, as proposed or as the person changed it. Its tile has it while
+   *  the app is made, Try again asks for it again, and the delivered app keeps it. Absent when the
+   *  plan had none, for a change or a copy, and on records from before the field. */
+  proposedName?: string;
   state: PendingBuildState;
   /** Epoch ms, set once at `create`. */
   createdAt: number;
@@ -105,6 +109,7 @@ export interface CreatePendingBuildInput {
   id: string;
   prompt: string;
   workingTitle: string;
+  proposedName?: string;
   editingAppId?: string;
   baseVersionId?: string;
   copyOf?: NonNullable<PendingBuildRecord['copyOf']>;
@@ -182,6 +187,7 @@ export class PendingBuildStore {
       id: input.id,
       prompt: input.prompt,
       workingTitle: input.workingTitle,
+      ...(input.proposedName ? { proposedName: input.proposedName } : {}),
       state: 'building',
       createdAt: now,
       updatedAt: now,

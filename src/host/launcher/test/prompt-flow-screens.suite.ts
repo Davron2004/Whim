@@ -31,6 +31,7 @@ import {
   readyStep,
   retrying,
   showsChips,
+  updatePlanName,
   updatePlanRow,
   withAnswer,
   withDelivering,
@@ -299,6 +300,44 @@ export async function runPromptFlowScreensTests(h: Harness): Promise<void> {
       [{ label: 'The screen', text: 'A big countdown.' }],
       'structured rows render one row per entry, with its label',
     );
+  });
+
+  await h.test('name: the plan’s proposed name is read as untrusted text, and one that can’t be used is no name', () => {
+    const nameOf = (name: unknown) => withPlan(planStep(describeStep(undefined, 'a timer')), { rewrittenPrompt: 'a timer', name: name as string }).name?.text;
+    const used: readonly (readonly [string, string])[] = [
+      ['Pour Timer', 'Pour Timer'],
+      ['  Pour \n\t Timer  ', 'Pour Timer'],
+      ['“Pour Timer”', 'Pour Timer'],
+      ["'Pour Timer'", 'Pour Timer'],
+      ['`Pour` "Timer"', 'Pour Timer'],
+      ['Mom’s List', 'Mom’s List'],
+      ["Mom's List", "Mom's List"],
+      ['Pour\u202E Timer\u200F\u200B\u0000', 'Pour Timer'],
+      ['Pour\uD800 Timer', 'Pour Timer'],
+      ['Таймер для кофе', 'Таймер для кофе'],
+      ['مؤقت القهوة', 'مؤقت القهوة'],
+      ['Family 👨‍👩‍👧', 'Family 👨‍👩‍👧'],
+      ['2048', '2048'],
+      ['N'.repeat(24), 'N'.repeat(24)],
+    ];
+    for (const [raw, name] of used) h.eq(nameOf(raw), name, JSON.stringify(raw));
+    const unusable: readonly unknown[] = [undefined, null, 5, {}, '', '   ', '""', '…', '☕️', '\u200B\u200E', 'N'.repeat(25), 'The first words of what the person typed'];
+    for (const raw of unusable) h.eq(nameOf(raw), undefined, `${JSON.stringify(raw)?.slice(0, 40)} is no name`);
+  });
+
+  await h.test('name: a change of an app takes no name from its plan', () => {
+    const change = withPlan(askedFlow(), { rewrittenPrompt: 'a brew timer', name: 'Another Name' });
+    h.eq([change.editing?.id, change.name, makingStep(change).name], [EDITED.id, undefined, undefined], 'the app keeps the one it has');
+  });
+
+  await h.test('name: the person’s own name goes through the same rule, travels to making, and leaves the build prompt as it was', () => {
+    const plan = withPlan(planStep(describeStep(undefined, 'a timer')), { rewrittenPrompt: 'a timer', name: 'Pour Timer', plan: [{ label: 'Screen', text: 'A countdown.' }] });
+    h.eq(makingStep(plan).name, 'Pour Timer', 'untouched, the proposed one is made');
+    const named = updatePlanName({ ...plan, notice: DANGER_NOTICE }, ' “Brew\nBuddy” ');
+    h.eq(named.name, { text: 'Brew Buddy', edited: true }, 'one line, no quotes, marked as theirs');
+    h.eq(named.notice, undefined, 'a refusal about the words is cleared, as an edited row clears it');
+    h.eq([makingStep(named).name, makingStep(named).rewritten], ['Brew Buddy', 'a timer'], 'making gets the new name and the rewrite’s own prompt');
+    h.ok(updatePlanName(named, '!!!') === named, 'text that is no name changes nothing');
   });
 
   await h.test('plan: editing a row inline replaces only that row, everything else intact', () => {

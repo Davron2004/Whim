@@ -124,6 +124,7 @@ import {
   planStep,
   readyStep,
   retrying,
+  updatePlanName,
   updatePlanRow,
   withAnswer,
   withDelivering,
@@ -3081,7 +3082,7 @@ function LauncherShell({
         journal: kv.getString(JOURNAL_KEY(reuseId)),
       };
       snapshotAvailable = true;
-      attemptId = startPendingBuild(pending, { change: changeOf(building), text: building.text, reuseId });
+      attemptId = startPendingBuild(pending, { change: changeOf(building), text: building.text, name: building.name, reuseId });
       if (pending.get(attemptId)?.journalUnavailable !== true) throw new Error('pending journal guard did not verify');
       // The journal is created at the SAME moment as the record it is a sibling of
       // (`generation-run-journal` "A run journal is created alongside its pending-build record"),
@@ -3160,6 +3161,7 @@ function LauncherShell({
       changeOf(building),
       building.rewritten,
       clarificationsFrom(building.questions, building.answers),
+      building.name,
     );
     if (request.app && pending.isCurrentAttempt(lease)) pending.setKnownSchema(lease.id, knownSchemaOf(request.app));
     return request;
@@ -3305,6 +3307,7 @@ function LauncherShell({
         change,
         knownSchema: run?.knownSchema,
         text: building.text,
+        name: building.name,
         wire: terminal.app,
         summary: terminal.summary,
       }, () => pending.isCurrentAttempt(lease));
@@ -3907,6 +3910,7 @@ function LauncherShell({
             editing={from.editing}
             onBack={() => backToDescribePage(from)}
             onAnswer={(id, change) => setScreen(onlyOnStep<Screen, 'plan'>('plan', (s) => withAnswer(s, id, change)))}
+            onChangeName={(text) => setScreen(onlyOnStep<Screen, 'plan'>('plan', (s) => updatePlanName(s, text)))}
             onChangeRow={(rowIndex, text) => setScreen(onlyOnStep<Screen, 'plan'>('plan', (s) => updatePlanRow(s, rowIndex, text)))}
             onMake={() => onBuildIt(from)}
             onTryAgain={() => onPlanTryAgain(from)}
@@ -3928,7 +3932,7 @@ function LauncherShell({
    *  reads only that run's state: its screen, its signals, its sampled activity, its journal. */
   const renderRunPage = (from: MakingScreen | Extract<Screen, { kind: 'ready' | 'failure' }>): React.ReactNode => {
     if (from.kind === 'making') {
-      const name = from.editing?.name ?? null;
+      const name = from.editing?.name ?? from.name ?? null;
       return (
         <MakingPage
           name={name !== null && onCopy(from) ? copyOfName(name) : name}

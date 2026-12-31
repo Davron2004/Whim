@@ -103,7 +103,7 @@ async function testFlowAndReport(): Promise<void> {
     if (request.path === '/v1/clarify') {
       response(res, 200, { questions: [QUESTION, { id: 'color', question: 'What color?', options: ['Blue', 'Red'] }] });
     } else if (request.path === '/v1/rewrite') {
-      response(res, 200, { rewrittenPrompt: 'rewritten make one', plan: [] });
+      response(res, 200, { rewrittenPrompt: 'rewritten make one', name: 'One Maker', plan: [] });
     } else if (request.path === '/v1/generate') {
       sse(res, [
         { type: 'stage', stage: 'plan', status: 'start' },
@@ -130,7 +130,8 @@ async function testFlowAndReport(): Promise<void> {
       { id: 'color', question: 'What color?', choices: ['Blue'] },
     ]);
     eq('rewrite received the original prompt and answers', fake.requests[1]?.body, { prompt: 'make one', clarifications: item.clarifications });
-    eq('generate received the rewritten prompt and same answers', fake.requests[2]?.body, { prompt: 'rewritten make one', clarifications: item.clarifications });
+    eq('generate received the rewritten prompt, the same answers and the proposed name', fake.requests[2]?.body, { prompt: 'rewritten make one', clarifications: item.clarifications, name: 'One Maker' });
+    eq('the report says what name was proposed', item.name, 'One Maker');
     check('all three requests used one valid UUID-shaped device id', new Set(fake.requests.map((request) => request.device)).size === 1 && /^[0-9a-f-]{36}$/.test(fake.requests[0]?.device ?? ''));
     // Read by the server's own envelope parser: a legacy (header-free) or half envelope fails here.
     const platforms = fake.requests.map((request) => {
@@ -427,7 +428,7 @@ async function testReplayedInputs(): Promise<void> {
       else response(res, 200, { questions: prompt === 'make asked' ? [QUESTION] : [] });
     } else if (request.path === '/v1/rewrite') {
       rewrites += 1;
-      response(res, 200, { rewrittenPrompt: `${prompt}, take ${rewrites}`, plan: [] });
+      response(res, 200, { rewrittenPrompt: `${prompt}, take ${rewrites}`, ...(prompt === 'make asked' ? { name: 'Asked' } : {}), plan: [] });
     } else {
       sse(res, [{ type: 'result', app: { name: 'one', source: SOURCE, bundle: '', manifest: {}, schema: {} } }]);
     }
@@ -440,7 +441,7 @@ async function testReplayedInputs(): Promise<void> {
     eq('setup: the first configuration runs the whole flow', (await run([caseOf('asked'), caseOf('plain'), caseOf('limited')], ['--json', jsonPath])).exitCode, 0);
     const recorded = builds(0);
     eq('setup: its builds carry the answers and the rewritten prompts', recorded, [
-      { prompt: 'make asked, take 1', clarifications: [{ id: 'layout', question: 'How should it look?', choices: ['Cards'] }] },
+      { prompt: 'make asked, take 1', clarifications: [{ id: 'layout', question: 'How should it look?', choices: ['Cards'] }], name: 'Asked' },
       { prompt: 'make plain, take 2' },
     ]);
 

@@ -64,14 +64,14 @@ export function buildRewritePolicyInput(request: RewriteRequest): string {
   });
 }
 
-/** `/v1/generate`: the prompt and every clarification's question and answers. `GenerateRequest.app`
- *  carries no display names (only `source`/`manifest`/`schema`, all excluded on purpose), so there
- *  is nothing else to add. */
+/** `/v1/generate`: the prompt, every clarification's question and answers, and a new app's name, which
+ *  the user can have typed. Beside `app` the name is not used, and `GenerateRequest.app` carries no
+ *  display names (only `source`/`manifest`/`schema`, all excluded on purpose). */
 export function buildGeneratePolicyInput(request: GenerateRequest): string {
   return canonicalize({
     prompt: request.prompt,
     clarifications: (request.clarifications ?? []).map(canonicalClarification),
-    appName: null,
+    appName: (request.app === undefined ? request.name : undefined) ?? null,
     fields: [],
   });
 }

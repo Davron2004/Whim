@@ -56,7 +56,8 @@ export const DECLARED_FIELDS_MAX = 512;
  *
  * `clarifications` carries the clarify exchange's answers by value (the server holds no state
  * between that exchange and the request that follows it). An empty list is sent as no field at
- * all: absent and empty both mean "the user answered nothing", which is the common case.
+ * all: absent and empty both mean "the user answered nothing", which is the common case. `name` is a new
+ * app's, from its plan; a change sends none, because the app keeps its own.
  */
 export async function buildGenerateRequest(
   access: StoreAccess,
@@ -64,9 +65,10 @@ export async function buildGenerateRequest(
   change: Change | undefined,
   prompt: string,
   clarifications: readonly Clarification[] = [],
+  name?: string,
 ): Promise<GenerateRequest> {
   const answers = clarifications.length > 0 ? { clarifications: [...clarifications] } : {};
-  if (!change) return { prompt, ...answers };
+  if (!change) return { prompt, ...answers, ...(name === undefined ? {} : { name }) };
   const { versionId, copy } = change.base;
   const fresh = copy === 'fresh';
   const { app, source } = await access.versionEdit(change.app, versionId);

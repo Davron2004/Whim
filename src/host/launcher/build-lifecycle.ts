@@ -89,6 +89,8 @@ export interface AttemptStart {
   change?: Change;
   /** The user's VERBATIM prompt (never the rewritten one) — what the record persists. */
   text: string;
+  /** The name on the plan of a new app. A change has none: its app is already named. */
+  name?: string;
   /** Reuse an already-allocated id instead of deciding one: Retry on a `failed`/`interrupted`
    *  record, which by spec starts a new generation under the SAME launcher id. */
   reuseId?: string;
@@ -114,6 +116,7 @@ export function startPendingBuild(pending: PendingBuildStore, start: AttemptStar
     id,
     prompt: start.text,
     workingTitle: change && copy ? change.app.name : workingTitleFromPrompt(start.text),
+    proposedName: change ? undefined : start.name,
     editingAppId: rebuilds,
     baseVersionId: change?.base.versionId,
     ...(change && copy ? { copyOf: { id: change.app.id, data: copy } } : {}),
@@ -206,6 +209,9 @@ export interface DeliverSpec {
   /** What the change's request said is stored and declared (`PendingBuildRecord.knownSchema`). */
   knownSchema?: AppliedSchema;
   text: string;
+  /** The name a new app has been shown under since its plan (`PendingBuildRecord.proposedName`): it is
+   *  installed under it, whatever name the record came back with. */
+  name?: string;
   wire: WireAppRecord;
   summary?: RunSummary;
 }
@@ -227,8 +233,9 @@ export async function deliverResult(spec: DeliverSpec): Promise<InstalledApp> {
     // The tile comes from the wire's declaration; `install` assigns the tint against the apps
     // installed at the moment it writes.
     const record = mapWireRecord(spec.appId, wire);
-    const tile = { kind: 'assign', declared: declaredTile(wire.manifest, spec.appId, wire.name) } as const;
-    return access.install({ id: spec.appId, name: record.name, record, bundleSource: wire.bundle, source: wire.source, prompt, example: false, tile });
+    const name = spec.name ?? record.name;
+    const tile = { kind: 'assign', declared: declaredTile(wire.manifest, spec.appId, name) } as const;
+    return access.install({ id: spec.appId, name, record, bundleSource: wire.bundle, source: wire.source, prompt, example: false, tile });
   }
 
   // The tile (tint, glyph, override) needs nothing here: `landChange` carries it forward from the
@@ -411,15 +418,16 @@ export function dropPendingBuild(pending: PendingBuildStore, id: string): void {
  * The build screen a Retry opens. The record persists the user's own words, not the rewritten
  * prompt the original attempt approved (`handoff/pending-store.md`: `prompt` is verbatim), so the
  * stored prompt is both the text tracked into the delivered snapshot and the prompt generation
- * runs against — there is nothing else on the record to honestly build from. The clarify exchange
- * is not replayed: its answers were never persisted either, and inventing them would put words in
- * the user's mouth.
+ * runs against, under the name its tile already has — there is nothing else on the record to honestly
+ * build from. The clarify exchange is not replayed: its answers were never persisted either, and
+ * inventing them would put words in the user's mouth.
  */
 export function retryBuildScreen(rec: PendingBuildRecord, change?: Change): MakingScreen {
   return {
     kind: 'making',
     ...(change ? { editing: change.app, base: change.base } : {}),
     text: rec.prompt,
+    ...(!change && rec.proposedName ? { name: rec.proposedName } : {}),
     rewritten: rec.prompt,
     answers: {},
     questions: [],

@@ -897,6 +897,11 @@ async function testTypedAnswerIsCheckedLikeThePrompt(): Promise<void> {
     const benign = await refusalOf(route, { prompt: 'a converter', clarifications: typed('stones and pounds') });
     check(`${route}: a benign typed answer is not a content refusal`, benign.status !== 422, JSON.stringify(benign));
   }
+
+  const inPrompt = await refusalOf('/v1/generate', { prompt: `a converter ${HARMFUL}` });
+  eq('/v1/generate: a new app’s name, which the person can type, is refused the same way', await refusalOf('/v1/generate', { prompt: 'a converter', name: '[[refuse]] words' }), inPrompt);
+  const ordinary = await refusalOf('/v1/generate', { prompt: 'a converter', name: 'Stones & Pounds' });
+  eq('/v1/generate: an ordinary name is not a content refusal', ordinary.status, 200);
 }
 
 /**

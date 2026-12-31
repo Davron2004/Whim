@@ -41,7 +41,7 @@ const whimSheet = (onSend: () => void) => (
 );
 const changePlan = (onMake: () => void) => {
   const screen = withPlan(withQuestions(planStep(describeStep(APP, 'Make it blue')), []), { rewrittenPrompt: 'Make it blue', plan: [{ label: 'Colour', text: 'Blue' }] });
-  return <PlanPage screen={screen} editing={APP} onBack={() => {}} onAnswer={() => {}} onChangeRow={() => {}} onMake={onMake} onTryAgain={() => {}} onMakeInstead={() => {}} />;
+  return <PlanPage screen={screen} editing={APP} onBack={() => {}} onAnswer={() => {}} onChangeName={() => {}} onChangeRow={() => {}} onMake={onMake} onTryAgain={() => {}} onMakeInstead={() => {}} />;
 };
 
 const on = (tree: Tree, type: Parameters<Tree['root']['findAllByType']>[0]) => tree.root.findAllByType(type).length === 1;

@@ -62,7 +62,7 @@ import { TINT_NAMES } from '../../src/design/tokens';
 import { CHROME_NAMES, GLYPH_GROUPS, GLYPH_NAMES } from '../../src/design/icons/names';
 import { HAPTIC_KINDS, SOUND_NAMES } from '../../src/host/bridge/contract';
 import { createBuildStage } from '../src/generation/stages/build';
-import { ClarifyLimit, ClarifyQuestion, type Clarification, type GenerateRequest, type Diagnostic, type GenerationEvent } from '@whim/contract';
+import { ClarifyLimit, ClarifyQuestion, type Clarification, type GenerateRequest, type RewriteRequest, type Diagnostic, type GenerationEvent } from '@whim/contract';
 
 const repoRoot = path.resolve(process.cwd());
 
@@ -234,6 +234,23 @@ function assertNonEmptyMessages(label: string, messages: { role: string; content
   for (const m of messages) {
     check(`${label}: ${m.role} message is non-empty`, m.content.trim().length > 0);
   }
+}
+
+/** proposed-app-name: the rewrite turn proposes a new app's name, the generate turn uses it. */
+function testAppNameInPrompts(): void {
+  section('Prompts — a new app is named on its plan, and the generator is held to that name');
+
+  const inputs = loadPromptInputs(repoRoot);
+  const all = (messages: { content: string }[]): string => messages.map((m) => m.content).join('\n');
+  const asksForName = (app?: RewriteRequest['app']): boolean => all(buildRewriteMessages({ request: { prompt: 'a timer', app } })).includes('"name": string');
+  eq('a new app’s rewrite is asked for a name, a change’s is not', [asksForName(), asksForName({ name: 'Tea' })], [true, false]);
+  check('  ... of at most 24 characters', all(buildRewriteMessages({ request: { prompt: 'a timer' } })).includes('24 characters'));
+
+  const NAME = 'Pour "Timer"';
+  const told = (request: GenerateRequest): boolean => all(buildGenerateMessages({ request, plan: PLAN, schemaContext: '' }, inputs)).includes(`called ${JSON.stringify(NAME)}`);
+  const app = { manifest: {}, schema: {} };
+  eq('the generate turn is told the name, quoted; a change is told none', [told({ prompt: 'a timer', name: NAME }), told({ prompt: 'a timer', name: NAME, app })], [true, false]);
+  eq('without a name the generate prompt says nothing of one', all(buildGenerateMessages({ request: { prompt: 'a timer' }, plan: PLAN, schemaContext: '' }, inputs)).includes('The app is called'), false);
 }
 
 async function testMessageBuilders(): Promise<void> {
@@ -1230,6 +1247,7 @@ function testTileSectionListsTheSharedModules(): void {
 export async function runPromptsTests(): Promise<void> {
   await testModelClientAdapter();
   await testPromptInputLoading();
+  testAppNameInPrompts();
   await testMessageBuilders();
   await testEditTurnPrompt();
   await testEditTurnThreading();
