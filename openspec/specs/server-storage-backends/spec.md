@@ -67,6 +67,16 @@ All store methods SHALL be asynchronous, and each store SHALL expose `close()`.
 ### Requirement: Admission is atomic on every backend
 Each backend SHALL admit a request in one atomic step that checks the device limit, then the global limit, and records the request. Two concurrent admissions SHALL NOT both consume the last device or global unit. A refunded request SHALL free its unit exactly once. A reused request id SHALL be rejected without consuming a unit.
 
+On Firestore a server process SHALL run its own admissions and refunds one at a time, so they don't abort each other's transactions; an admission SHALL wait at most 5 seconds for the ones before it. The transaction SHALL remain what decides admission, whatever the number of processes.
+
+#### Scenario: A burst on one instance
+- **WHEN** 16 clarify and rewrite admissions arrive at once at one Firestore-backed process, for a shared limit of 10
+- **THEN** each transaction commits on its first attempt, and exactly 10 are admitted
+
+#### Scenario: Two processes share one limit
+- **WHEN** two processes admit 16 requests at once for a global limit of 5
+- **THEN** exactly 5 are admitted
+
 #### Scenario: Last-unit race on Firestore
 - **WHEN** two admissions for the same device and kind race for that device's last unit of the day
 - **THEN** exactly one is admitted and the other is refused with reason `device`

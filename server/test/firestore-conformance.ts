@@ -386,6 +386,46 @@ async function admissionBurstTest(): Promise<void> {
       nodeAssert.ok(result.attempts.max >= 1 && result.operations >= 50 * 3 + 20 * 3, `the report counts attempts and operations: ${JSON.stringify(result.attempts)}, ${result.operations}`);
       nodeAssert.ok(result.latencyMs.p50 > 0 && result.latencyMs.p50 <= result.latencyMs.p99, `the report records p50/p99 latency: ${JSON.stringify(result.latencyMs)}`);
     });
+    await verify('16 clarify and rewrite admits at once each commit on their first attempt, and still admit exactly the limit (#154)', async () => {
+      const result = await runAdmissionBurst(db, { profile: 'unary', burst: 16, limit: 10, namespace: `${RUN_ID}-one-at-a-time`, now: T0 });
+      nodeAssert.deepStrictEqual([result.admitted, result.refused, result.attempts], [10, 6, { histogram: { 1: 16 }, max: 1 }], JSON.stringify(result));
+    });
+    await verify('two instances admitting at once are still held to one limit: the transaction decides, not the queue', async () => {
+      const root = db.collection('conformance').doc(`${RUN_ID}-two-instances`);
+      const instances = [new FirestoreUsageStore(db, root), new FirestoreUsageStore(db, root)];
+      const admits = Array.from({ length: 16 }, (_, n) =>
+        instances[n % 2]!.admit({ requestId: randomUUID(), deviceId: randomUUID(), kind: 'generate', now: T0, deviceLimit: 1, globalLimit: 5 }));
+      const admitted = (await Promise.all(admits)).filter((result) => result.ok).length;
+      nodeAssert.strictEqual(admitted, 5);
+      nodeAssert.strictEqual((await root.collection('requests').get()).size, 5, 'the ledger holds exactly the admitted rows');
+    });
+    await verify('an admission stuck on its transaction holds the next ones up for a bounded time, and a failed one not at all', async () => {
+      const root = db.collection('conformance').doc(`${RUN_ID}-stuck`);
+      let started = 0;
+      const failure = new Error('injected failure');
+      const flaky = new Proxy(db, {
+        get(target, property) {
+          if (property === 'runTransaction') {
+            return (...args: Parameters<Firestore['runTransaction']>): Promise<unknown> => {
+              started++;
+              if (started === 1) return Promise.reject(failure);
+              if (started === 2) return new Promise(() => undefined);
+              return target.runTransaction(...args);
+            };
+          }
+          const value: unknown = Reflect.get(target, property, target);
+          return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+        },
+      });
+      const store = new FirestoreUsageStore(flaky, root);
+      const admit = (): ReturnType<typeof store.admit> => store.admit({ requestId: randomUUID(), deviceId: randomUUID(), kind: 'generate', now: T0, deviceLimit: 1 });
+      const failed = admit().catch((err: unknown) => err);
+      const begun = performance.now();
+      const [, ...behind] = [admit(), admit(), admit()]; // the first of them never settles
+      nodeAssert.strictEqual(await failed, failure);
+      nodeAssert.deepStrictEqual((await Promise.all(behind)).map((result) => result.ok), [true, true]);
+      nodeAssert.ok(performance.now() - begun < 30_000, 'both went ahead soon after the turn limit');
+    });
     await verify('a lone admission sends exactly the operations the load test plans for it, per profile', async () => {
       for (const profile of ['generate', 'unary'] as const) {
         const planned = { profile, burst: 1, limit: 1 };

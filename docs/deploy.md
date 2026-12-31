@@ -58,6 +58,7 @@ What changed from the VM, and what it costs:
   `run.googleapis.com/minScale`, above 0) or its `autoscaling.knative.dev/maxScale` is anything but 1,
   so a console edit that would bill idle or extra instances shows on the next smoke. The pages
   service deploys with at most one instance too (one serves 80 requests at once); no smoke checks that.
+  Raising the server's maximum brings admission contention back ("Admission load test").
 - **Caps are the VM's.** The generation and synthetic-run caps (3 / 2, "Capacity profiles" below)
   were measured on the VM and are carried over unmeasured. Measuring them needs a real gen2 instance
   under replay load, which needs the owner's cost approval (#134).
@@ -276,8 +277,11 @@ shifts right with the burst, `attempts.max` near 25 or any `exhausted` is conten
 as errors.
 
 Measured on real Firestore 2026-10-09 (`whim-loadtest-20261009a`, 9,774 operations, about $0.02):
-admission was exact in every burst, but the clarify/rewrite shared ceiling contends, at p50 28 s
-and p99 40 s for a 100-admission burst. Sharding that counter is #154.
+admission was exact in every burst, but the clarify/rewrite shared ceiling contended, at p50 28 s
+and p99 40 s for a 100-admission burst. Since then a server process takes its own admissions one at a
+time (#154), so on one instance each commits on its first attempt; that has not been measured on real
+Firestore. The transaction still decides, so a second instance would stay exact and bring the
+contention back: shard the counter before raising `--max-instances`.
 
 ### Domains
 
