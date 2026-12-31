@@ -7,6 +7,7 @@
 import { Harness } from './harness';
 import { createMemoryStore, MapKVBackend } from '../../version-store';
 import { AppIndex } from '../app-index';
+import { log } from '../../logging';
 import { StoreAccess } from '../store-access';
 import { seedFirstRun, SeedSpec, SEED_VERSION } from '../seed';
 import type { AppRecord } from '../../bridge/contract';
@@ -40,6 +41,9 @@ function rig() {
   const access = new StoreAccess({ store, index, now: () => (t += 1000) });
   return { store, index, access, map };
 }
+
+/** The examples the log says were not installed. */
+const passedOver = () => log.buffer.snapshot().filter((r) => r.message.startsWith('example not installed')).map((r) => r.fields?.appId);
 
 export async function runSeedTests(h: Harness): Promise<void> {
   await h.test('seed: a fresh install seeds both examples, snapshot-backed + labeled', async () => {
@@ -82,10 +86,21 @@ export async function runSeedTests(h: Harness): Promise<void> {
     await seedFirstRun(index, access, SEEDS, 1);
     const copy = await access.fork(index.get('water-counter')!);
     await access.remove(index.get('water-counter')!);
+    log.buffer.clear();
     await seedFirstRun(index, access, SEEDS3, 2);
+    h.eq(passedOver(), ['water-counter'], 'the log says which example an app made from it stands in for');
     h.eq(index.list().map((a) => a.id), ['tip-splitter', copy.id, 'style-gallery'], 'the new example is installed, and none under the id the copy’s history lives in');
     h.eq((await access.history(copy)).length, 1, 'the copy’s history gained no version');
     h.eq(index.seedVersion(), 2, 'and seeding is done');
+  });
+
+  await h.test('seed: two runs at once install each example once, and neither reports one that is installed as passed over', async () => {
+    const { index, access } = rig();
+    log.buffer.clear();
+    await Promise.all([seedFirstRun(index, access, SEEDS, 1), seedFirstRun(index, access, SEEDS, 1)]);
+    h.eq(index.list().map((a) => a.id), ['tip-splitter', 'water-counter'], 'both examples, once each');
+    for (const app of index.list()) h.eq((await access.history(app)).length, 1, `${app.id} has its one version`);
+    h.eq(passedOver(), [], 'and nothing was passed over');
   });
 
   await h.test('seed: seeding at SEED_VERSION 2 installs all three examples, gallery included + labeled', async () => {
