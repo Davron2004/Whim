@@ -336,6 +336,13 @@ export async function runFlowScreensUiTests(h: Harness): Promise<void> {
     });
   });
 
+  await h.test('plan: a row’s words stop growing at the size its label stops at, the model’s and the person’s own alike (#180)', async () => {
+    await rendered(planPage(updatePlanRow(landed(), 0, 'Counts down from 90s.')), async (tree) => {
+      const cap = (words: string) => tree.root.findAll((n) => hostType(n) === 'Text' && textOf(n) === words)[0].props.maxFontSizeMultiplier;
+      h.eq([cap('Alert'), cap('Buzzes at zero'), cap('Counts down from 90s.')], [2, 2, 2], 'its label, Whim’s words, and words typed by hand: 200% at most');
+    });
+  });
+
   await h.test('plan: back cancels an open row edit first, then returns to Describe; the visible control and Android back through the sheet’s Modal do the same', async () => {
     for (const via of ['visible control', 'Android back'] as const) {
       const s = spies();
