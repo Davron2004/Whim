@@ -1035,6 +1035,39 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
     });
   });
 
+  await h.test('iOS: a screen that has seen the keyboard go down, or set off down at once, pads for none while JS still believes it is up: not as its Done bar comes, nor as JS hears of the show (#207)', async () => {
+    const shownUnheard = () => { emitKeyboardEvent('keyboardWillShow', KEYBOARD_HEIGHT); startKeyboard(KEYBOARD_HEIGHT); endKeyboard(KEYBOARD_HEIGHT); };
+    await on(IOS, screenNote(), async ({ tree }) => {
+      await TestRenderer.act(async () => { frames(tree)[0].props.onLayout(); });
+      await keyboard(IOS, true);
+      h.eq([doneBars(tree).length, framePadding(tree)], [0, overlapOf(SCREEN_FRAME, KEYBOARD_TOP)], 'precondition: padded for the keyboard, with no Done bar yet');
+      await TestRenderer.act(async () => { startKeyboard(0); stepKeyboard(KEYBOARD_HEIGHT / 2); endKeyboard(0); });
+      await TestRenderer.act(async () => noteField(tree).props.onFocus({}));
+      h.eq([doneBars(tree).length, framePadding(tree)], [1, 0], 'the bar comes after the hide has run and before JS hears it: nothing is padded for');
+    });
+    const gate = mountsLater(advanced());
+    await on(IOS, gate.element, async ({ tree }) => {
+      await TestRenderer.act(async () => shownUnheard());
+      await TestRenderer.act(async () => gate.open());
+      await TestRenderer.act(async () => { frames(tree)[0].props.onLayout(); });
+      // The keyboard goes at once: its start is all the frame hears of it for some frames.
+      await TestRenderer.act(async () => startKeyboard(0, 0));
+      await TestRenderer.act(async () => emitKeyboardEvent('keyboardDidShow', KEYBOARD_HEIGHT));
+      h.eq(framePadding(tree), 0, 'a keyboard leaving at once is gone from its start: the late report of its show pads nothing');
+    });
+  });
+
+  await h.test('a frame that moves while the keyboard it has followed is up is padded for where it now ends', async () => {
+    for (const device of [IOS, ANDROID_15]) {
+      await on(device, advanced(), async ({ tree, geometry }) => {
+        await keyboard(device, true);
+        geometry.frame = [20, 700];
+        await TestRenderer.act(async () => { frames(tree)[0].props.onLayout(); });
+        h.eq(framePadding(tree), overlapOf([20, 700], KEYBOARD_TOP), `${device.name}: the layout moves the padding, with no keyboard frame to do it`);
+      });
+    }
+  });
+
   await h.test('iOS: a field focused before its scroll view has reported its content waits for it, so a screen’s reveal, which iOS does not clamp, never runs past the content’s end', async () => {
     await on(IOS, advanced(), async ({ tree, scrolls }) => {
       const reports = scrollReports(tree);

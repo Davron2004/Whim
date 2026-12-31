@@ -7,6 +7,7 @@
  *  from an older version, for the newest, opens the app there first (where else it can go:
  *  `older-version-ui.suite.tsx`); another app finishing marks the orb. */
 import TestRenderer from 'react-test-renderer';
+import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { Harness } from './harness';
 import { COPY, changedTitle } from '../copy';
 import HomeScreen from '../HomeScreen';
@@ -22,13 +23,14 @@ import { JOURNAL_KEY, RunJournalStore } from '../run-journal';
 import { AppIndex, type InstalledApp } from '../app-index';
 import type { StoreAccess } from '../store-access';
 import { Ember } from '../../ui/Ember';
+import { COLORS } from '../../../design/tokens';
 import { stateLine, tileAccessibilityLabel } from '../../ui/AppTile-states';
 import { PendingBuildStore, type PendingBuildRecord } from '../pending-builds';
 import { RUN_SIGNAL_TICK_MS } from '../prompt-flow';
 import type { KVBackend } from '../../version-store/fs/kv-fs';
 import { PendingPurgeStore, completePurge } from '../pending-purge';
 import { failNativeStorageRemovalsWhen } from './native-storage';
-import { hardwareBack, pageToken, signed } from './native-host';
+import { hardwareBack, pageToken, setColorScheme, signed } from './native-host';
 import { afterRelaunch } from './attempt-lifecycle-ui.suite';
 import { button, hostType, press, textOf, unmountScreen } from './react-screen';
 import { iosPop } from './native-screens';
@@ -316,6 +318,31 @@ export async function runChangingInUseUiTests(h: Harness): Promise<void> {
       h.ok(!hiddenFrom(web), 'within reach again');
       h.eq(sent.length, 0, 'nothing was sent');
     });
+  });
+
+  await h.test('changing in use: over an app opened in light on a phone that has turned dark since, the held-age message has the phone’s frame and the status bar reads on it; Back gives the app its own again (#243)', async () => {
+    setColorScheme('light');
+    try {
+      await withLauncher({ examples: true, consent: false, terms: false, ageSignal: () => Promise.resolve('under-13'), server: streamingServer([]) }, async ({ tree }) => {
+        const top = () => {
+          const strip = tree.root.findAll((n) => hostType(n) === 'SafeAreaView')[0];
+          return [StyleSheet.flatten(strip.props.style as StyleProp<ViewStyle>)?.backgroundColor, tree.root.find((n) => hostType(n) === 'StatusBar').props.barStyle];
+        };
+        await openTipSplitter(tree);
+        await paintRunningApp(tree);
+        await TestRenderer.act(async () => { setColorScheme('dark'); });
+        h.eq(top(), [COLORS.light.bg, 'dark-content'], 'precondition: the app keeps the light frame it opened with');
+        await sendBeforeConsent(tree);
+        await waitFor(() => showing(tree, AgeScreen), 'the 13-and-over message');
+        await settle();
+        h.eq(top(), [COLORS.dark.bg, 'light-content'], 'the message reaches the top of the window, in the phone’s dark');
+        await press(button(tree, COPY.ageBack));
+        await settle();
+        h.eq(top(), [COLORS.light.bg, 'dark-content'], 'and the app has its own frame again');
+      });
+    } finally {
+      setColorScheme('light');
+    }
   });
 
   await h.test('changing in use: a change the server refuses for want of consent asks over the running app, and either answer keeps it open (#243)', async () => {
@@ -866,6 +893,35 @@ export async function runChangingInUseUiTests(h: Harness): Promise<void> {
       await TestRenderer.act(async () => land());
       await waitFor(() => hasButton(tree, RELOAD_ROW), 'the Reload row, in the sheet as it is open');
       h.eq(controlsIn(tree)[0], RELOAD_ROW, 'on top of the sheet');
+    });
+  });
+
+  await h.test('changing in use: a stopped change whose record and journal storage left unreadable is removed by the next launch', async () => {
+    const streams: ReturnType<typeof sseStream>[] = [];
+    await withLauncher({ examples: true, server: streamingServer(streams) }, async ({ tree, kv }) => {
+      await openTipSplitter(tree);
+      await paintRunningApp(tree);
+      await makeChange(tree, streams);
+      const { id } = new PendingBuildStore(kv).list()[0]!;
+      const traces = [`pending:${id}`, JOURNAL_KEY(id)];
+      // The removal is cut short: what it was removing is still there, and no longer readable.
+      const clear = failNativeStorageRemovalsWhen(({ id: store, key }) => {
+        if (store !== 'whim.launcher' || !traces.includes(key)) return undefined;
+        kv.set(key, '{"id":');
+        return 'return-false';
+      });
+      try {
+        await openSheet(tree);
+        await press(button(tree, COPY.actionStopChange));
+        await settle();
+      } finally {
+        clear();
+      }
+      h.eq([traces.map((key) => kv.getString(key)), new PendingPurgeStore(kv).has('attempt', id)], [['{"id":', '{"id":'], true], 'what is left is there to be purged');
+      await unmountScreen(tree);
+      await afterRelaunch(async () => {
+        h.eq([traces.map((key) => kv.getString(key) ?? null), new PendingPurgeStore(kv).list()], [[null, null], []], 'the next launch removed both, and nothing is armed');
+      });
     });
   });
 
