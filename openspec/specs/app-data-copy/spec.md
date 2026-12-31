@@ -48,6 +48,8 @@ The launcher SHALL ask one question, "Copy the data, or start fresh?", offering 
 - every record's engine-assigned id, unchanged;
 - the `_meta` accumulated schema, unchanged.
 
+A copy that is made with a change on it leaves out what the app gained after the change was asked for (next requirement); every other copy is the whole store.
+
 The source store SHALL be the one the source resolves to: its storage group's store when the source is grouped, its own store otherwise. The copy MUST happen host-side only. No syscall, bundle-visible value or SDK surface SHALL change, and the bundle SHALL NOT be able to observe that its data was copied.
 
 #### Scenario: Record ids survive the copy
@@ -61,6 +63,27 @@ The source store SHALL be the one the source resolves to: its storage group's st
 #### Scenario: Copying a copy that already shares a group
 - **WHEN** a legacy copy B is in founder A's storage group and the person makes a copy of B with "Copy the data"
 - **THEN** the new copy gets the group's data in its own new file, and A and B keep sharing their group's store unchanged
+
+### Requirement: A copy made with its change starts from what the change was written for
+When a change lands on a copy with the app's data, the copy's store SHALL hold, of what the app has when the change lands, only the collections and fields the change's request named: those the app's store held then, and those its versions declared. A collection or field the app gained since SHALL be left out of the new store and of its `_meta`, because the change may have given the same burned id to one of its own. This SHALL hold for a change asked for on a copy and for one that lands on a copy because another change of the app landed first. Records, kv values and every named field, with what was saved in them while the change was made, SHALL be in the copy.
+
+Leaving something out SHALL be possible only on the store the same copy has just written, before its launcher entry exists: the operation SHALL take no store id, and the write that makes the store SHALL refuse a target that already holds anything. The app's own store SHALL NOT be written to, and no store any app has opened SHALL ever lose a table or a column.
+
+#### Scenario: The app gains a field under the same id
+- **WHEN** a change on a copy of A with its data is being made, meanwhile a change of A itself adds a field `f3`, is opened and saves values in it, and the first change, which also added an `f3`, then lands
+- **THEN** the copy opens with every record A has, its own `f3` empty in each, whether the two have the same type or not, and A still has its field and values
+
+#### Scenario: Another change of the app landed first
+- **WHEN** two changes are made from version 3 of A, the first lands as version 4 and saves values in a new field, and the second lands on a copy
+- **THEN** the copy has A's data without that field
+
+#### Scenario: A field the change knew of is opened for the first time meanwhile
+- **WHEN** a version of A declares a field, is not opened until after a change on a copy was asked for, and saves values in it before the change lands
+- **THEN** the copy has the field and its values
+
+#### Scenario: A failure while leaving a field out
+- **WHEN** the phone has no room to finish the new store, or Whim is killed there
+- **THEN** no copy appears, nothing of it is left after the next launch, and A's store is byte-identical
 
 ### Requirement: A copy is all-or-nothing across crashes
 A data copy SHALL become visible only through its launcher entry. That entry SHALL be written only after the copied store has been fully written, closed and verified: the integrity check passes, and its `_meta` contains every collection and field of the source's accumulated schema read before the copy. Before any byte of the copy is written, a persisted copy journal entry SHALL record the copy's appId. On every launch, before any app's store is opened, the launcher SHALL sweep the journal:
@@ -107,7 +130,7 @@ The launcher SHALL show plain copy for the failure and SHALL offer "Start fresh"
 The copy's store SHALL carry the source's accumulated schema (the monotone union, including retired fields) as its own `_meta`, so the copy's burned-ID floor starts at the source's floor at copy time. After the copy:
 - each app's generations SHALL read their own store's accumulated schema;
 - each app SHALL allocate new burned IDs above its own floor;
-- neither app SHALL ever reuse an identity burned before the copy;
+- neither app SHALL ever reuse an identity its own store held when the copy was made;
 - neither app's later schema changes SHALL appear in the other's store.
 
 Identities burned independently after the copy live in separate stores that are never merged, so they cannot collide.

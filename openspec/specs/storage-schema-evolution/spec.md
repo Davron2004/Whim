@@ -46,12 +46,16 @@ A generation whose artifact omits fields that a newer generation declared SHALL 
 
 ### Requirement: DDL is engine-derived and restricted to two forms
 
-The agent SHALL never author DDL. The engine MUST derive all DDL from the artifact diff, and the only DDL forms it may ever execute are `CREATE TABLE` and `ALTER TABLE ADD COLUMN`.
+The agent SHALL never author DDL. The engine MUST derive all DDL from the artifact diff, and the only DDL forms it may ever execute are `CREATE TABLE` and `ALTER TABLE ADD COLUMN`. Outside the engine, a table or column SHALL be removed in one place only: the data copy, from the store it has just written and no code has opened (`app-data-copy`).
 
 #### Scenario: An additive diff produces only the two allowed forms
 
 - **WHEN** an artifact adds one new collection and one new field to an existing collection
 - **THEN** the engine executes exactly one `CREATE TABLE` and one `ALTER TABLE ADD COLUMN` (with the declared default), and no other DDL form is ever observed in any test run
+
+#### Scenario: Nothing else removes a column
+- **WHEN** the product's source is searched for a statement that drops a table or a column
+- **THEN** it is found in the data copy's module and nowhere else
 
 #### Scenario: A rollback-shaped diff produces no DDL
 

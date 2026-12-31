@@ -566,7 +566,153 @@ export async function runCopyTests(root: string, h: CopySuiteHelpers): Promise<v
     eq(floor, { c1: 7, c2: 1 }, 'the copy\'s floor is still the source\'s floor at copy time');
   });
 
+  // ── a copy for code written earlier: what the source gained since stays behind ─────────────
+
+  /** 'A' as `seedSource` leaves it, then opened by a later version that adds a field and a collection and
+   *  retires one, with data in each. Returns the schema the store held before that. */
+  const gained = (dir: string): AppliedSchema => {
+    seedSource(dir, 'A');
+    const known = readAppliedSchemaFromFile(fileIn(dir, 'A'));
+    const later = withField(notesV2, 'note', { id: 'f8', type: 'text', default: '' });
+    const notes = later.collections.Notes;
+    const { score: _retired, ...fields } = notes.fields;
+    const { store } = engineOver(fileIn(dir, 'A'));
+    store.open({ ...later, collections: { ...later.collections, Notes: { ...notes, tombstones: ['f5', 'f4'], fields }, Extra: { id: 'c3', tombstones: [], fields: { what: { id: 'f1', type: 'text' } } } } });
+    store.records.update('Notes', 7, { note: 'only for the later version' });
+    store.records.append('Notes', { title: 'written since', note: 'this too' });
+    store.records.append('Extra', { what: 'a row' });
+    store.close();
+    return known;
+  };
+  /** What the copy's code declares: the field and the collection it added took the ids the later version took too. */
+  const ownIds = (type: 'text' | 'int'): SchemaArtifact => {
+    const base = withField(notesV2, 'label', { id: 'f8', type, default: type === 'text' ? 'none' : 0 });
+    return { ...base, collections: { ...base.collections, Mine: { id: 'c3', tombstones: [], fields: { when: { id: 'f1', type: 'date' }, count: { id: 'f2', type: 'int' } } } } };
+  };
+
+  await test('§H copy: for code written before the source gained a field and a collection, the copy holds everything else and neither of them, and the source keeps both', async () => {
+    const dir = freshDir();
+    const known = gained(dir);
+    const src = fileIn(dir, 'A');
+    const before = sha256(src);
+    const held = dump(src);
+
+    const report = await createNodeCopyStorage(dir)({ from: 'A', to: 'copy', known });
+    const dst = fileIn(dir, 'copy');
+    eq(sha256(src), before, 'the source is byte-identical');
+    filesAre(dir, ['A.db', 'copy.db'], 'nothing else is left beside the two stores');
+    eq(report.bytes, fs.readFileSync(dst).length, 'the report gives the size of what was kept');
+
+    const copied = dump(dst);
+    eq(Object.keys(copied.tables).sort(), ['_meta', 'c1', 'c2', 'kv'], 'the collection gained since has no table');
+    eq(columnsOf(dst, 'c1'), ['id', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7'], 'nor has the field a column; the retired f4 and f5 are there');
+    const without = (row: Record<string, unknown>) => Object.fromEntries(Object.entries(row).filter(([column]) => column !== 'f8'));
+    eq(copied.tables.c1, held.tables.c1.map(without), 'every record is there with every other value, the one written since too');
+    eq([copied.tables.c2, copied.tables.kv], [held.tables.c2, held.tables.kv], 'as are the other collection and the kv values');
+    const schema = readAppliedSchemaFromFile(dst);
+    eq(burnedIdFloor(schema), { c1: 7, c2: 1 }, 'its schema no longer burns f8 or c3');
+    eq(schema.collections[0].retired.map(c => c.id).sort(), ['f4', 'f5'], 'and keeps what was retired since as retired');
+
+    for (const type of ['text', 'int'] as const) {
+      const to = `for-${type}`;
+      await createNodeCopyStorage(dir)({ from: 'A', to, known });
+      const { store } = engineOver(fileIn(dir, to));
+      store.open(ownIds(type));
+      eq(store.records.list('Notes').map(r => [r.id, r.label]), [3, 7, 12, 13].map(id => [id, type === 'text' ? 'none' : 0]), `the code’s own ${type} field f8 starts empty on every record`);
+      eq([store.records.list('Mine'), store.records.append('Mine', { when: 1, count: 2 })], [[], { id: 1 }], 'and so does its own collection c3, which saves');
+      store.close();
+    }
+    const { store } = engineOver(src);
+    store.open(withField(notesV2, 'note', { id: 'f8', type: 'text', default: '' }));
+    eq(store.records.list('Notes').map(r => r.note), ['', 'only for the later version', '', 'this too'], 'the source’s own field still reads');
+    store.close();
+  });
+
+  await test('§H copy: without what the code knew, the copy shows it the later version’s values, or refuses to open', async () => {
+    const dir = freshDir();
+    gained(dir);
+    await createNodeCopyStorage(dir)({ from: 'A', to: 'copy' });
+    const { collections, ...rest } = ownIds('text');
+    const { store } = engineOver(fileIn(dir, 'copy'));
+    store.open({ ...rest, collections: { Notes: collections.Notes, People: collections.People } });
+    ok(store.records.list('Notes').some(r => r.label === 'only for the later version'), 'setup: this is the clash the known schema removes');
+    store.close();
+  });
+
+  await test('§H copy: when the source gained nothing, or only what the code knows, the copy is the plain one', async () => {
+    const dir = freshDir();
+    gained(dir);
+    const known = readAppliedSchemaFromFile(fileIn(dir, 'A'));
+    await createNodeCopyStorage(dir)({ from: 'A', to: 'plain' });
+    await createNodeCopyStorage(dir)({ from: 'A', to: 'copy', known: { collections: [...known.collections, { id: 'c9', active: [{ id: 'f1', type: 'text' }], retired: [] }] } });
+    eq(dump(fileIn(dir, 'copy')), dump(fileIn(dir, 'plain')), 'every object and row is the same');
+  });
+
+  await test('§H copy: a field the code knows by another type is not the one the source has', async () => {
+    const dir = freshDir();
+    const known = gained(dir);
+    const [notes, ...others] = known.collections;
+    await createNodeCopyStorage(dir)({ from: 'A', to: 'copy', known: { collections: [{ ...notes, retired: [...notes.retired, { id: 'f8', type: 'int' }] }, ...others] } });
+    ok(!columnsOf(fileIn(dir, 'copy'), 'c1').includes('f8'), 'the text column stays behind');
+  });
+
+  await test('§H copy: nothing is ever taken out of a store that was there before: the source, or one already under the target', async () => {
+    const dir = freshDir();
+    const known = gained(dir);
+    seedSource(dir, 'other');
+    const { store } = engineOver(fileIn(dir, 'other'));
+    store.open(withField(notesV2, 'note', { id: 'f8', type: 'text', default: '' }));
+    store.close();
+    const files = ['A', 'other'].map(id => fileIn(dir, id));
+    const before = files.map(sha256);
+    await expectCopyError('io', createNodeCopyStorage(dir)({ from: 'A', to: 'other', known }), 'a store already under the target');
+    await expectCopyError('io', createNodeCopyStorage(dir)({ from: 'A', to: 'A', known }), 'the source itself');
+    eq(files.map(sha256), before, 'both are byte-identical');
+    filesAre(dir, ['A.db', 'other.db'], 'and nothing was written');
+  });
+
+  await test('§H copy: a failure at any step of leaving the gained fields out deletes the copy and leaves the source as it was', async () => {
+    const dir = freshDir();
+    const known = gained(dir);
+    const src = fileIn(dir, 'A');
+    const before = sha256(src);
+    const real = createNodeCopyOpener(dir);
+    const full = Object.assign(new Error('no room'), { errcode: 13 });
+    let steps = 0;
+    for (let at = 1; ; at++) {
+      let ran = 0;
+      const opener: CopyOpener = {
+        remove: id => real.remove(id),
+        open: id => {
+          const connection = real.open(id);
+          if (id === 'A') return connection;
+          return { ...connection, runAsync: async (statement, params) => {
+            ran += 1;
+            if (ran === at) throw full;
+            await connection.runAsync(statement, params);
+          } };
+        },
+      };
+      const failed = await copyStore(opener, { from: 'A', to: 'copy', known }).then(() => null, (e: unknown) => e);
+      if (failed === null) break;
+      steps = at;
+      ok(failed instanceof DataCopyError && failed.kind === 'no_space', `step ${at}: no room is what it says (${String(failed)})`);
+      filesAre(dir, ['A.db'], `step ${at}: nothing of the copy is left`);
+      eq(sha256(src), before, `step ${at}: the source is byte-identical`);
+    }
+    eq(steps, 3, 'a table, a column and the schema were each made to fail');
+  });
+
   // ── the one-module rule ───────────────────────────────────────────────────
+
+  await test('§H a table or a column is removed only by storage-engine/copy.ts', async () => {
+    const srcRoot = path.resolve(process.cwd(), 'src');
+    const files = fs.readdirSync(srcRoot, { recursive: true, encoding: 'utf8' })
+      // The on-device probes name the statement as text an attacker would store.
+      .filter(f => /\.tsx?$/.test(f) && !f.endsWith('device-acceptance.ts') && !f.split(path.sep).some(part => part === 'generated' || part === 'test'))
+      .filter(f => /\bDROP\s+(TABLE|COLUMN)\b/i.test(fs.readFileSync(path.join(srcRoot, f), 'utf8')));
+    eq(files, [path.join('host', 'storage-engine', 'copy.ts')], 'the statements occur in no other product file');
+  });
 
   await test('§H the snapshot statement appears only in storage-engine/copy.ts', async () => {
     const srcRoot = path.resolve(process.cwd(), 'src');

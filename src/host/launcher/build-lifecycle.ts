@@ -29,6 +29,7 @@
 import type { GenerationEvent, RunSummary, WireAppRecord } from '@whim/contract';
 import type { AppManifest, AppRecord } from '../bridge';
 import type { SchemaArtifact } from '../storage-engine';
+import type { AppliedSchema } from '../storage-engine/schema';
 import type { AppIndex, InstalledApp } from './app-index';
 import type { Change, StoreAccess } from './store-access';
 import type { PendingBuildFailure, PendingBuildRecord, PendingBuildStore, PendingFailureRemedy } from './pending-builds';
@@ -202,6 +203,8 @@ export interface DeliverSpec {
    *  delivery never mints one of its own, and so is a copy the change was asked for on. */
   appId: string;
   change?: Change;
+  /** What the change's request said is stored and declared (`PendingBuildRecord.knownSchema`). */
+  knownSchema?: AppliedSchema;
   text: string;
   wire: WireAppRecord;
   summary?: RunSummary;
@@ -231,7 +234,7 @@ export async function deliverResult(spec: DeliverSpec): Promise<InstalledApp> {
   // The tile (tint, glyph, override) needs nothing here: `landChange` carries it forward from the
   // index, and writes down the tile a record from before tints was showing.
   const record = mapWireRecord(change.app.record.appId, wire);
-  return access.landChange(change, { record, bundleSource: wire.bundle, source: wire.source, prompt }, spec.appId);
+  return access.landChange(change, { record, bundleSource: wire.bundle, source: wire.source, prompt, knownSchema: spec.knownSchema }, spec.appId);
 }
 
 /**

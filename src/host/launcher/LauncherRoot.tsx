@@ -17,7 +17,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Linking, StatusBar, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { Diagnostic, GenerationEvent } from '@whim/contract';
+import type { Diagnostic, GenerateRequest, GenerationEvent } from '@whim/contract';
 import { APP_RECORDS } from '../../runtime/generated/app-records';
 import { APP_BUNDLES } from '../../runtime/generated/app-bundles';
 import { RADII, SPACE } from '../../design/tokens';
@@ -58,7 +58,7 @@ import {
   startPendingBuild,
   stillNeedsUpdate,
 } from './build-lifecycle';
-import { APP_CONTEXT_DESCRIPTION_MAX_CHARS, buildGenerateRequest, buildRewriteAppContext } from './generation-request';
+import { APP_CONTEXT_DESCRIPTION_MAX_CHARS, buildGenerateRequest, buildRewriteAppContext, knownSchemaOf } from './generation-request';
 import { seedFirstRun, SeedSpec } from './seed';
 import { COPY, LEGAL_COPY, changedTitle, copyOfName, copyReadyTitle, crashFixWords, readyTitle } from './copy';
 import { ORB_DISC, ORB_TARGET, ORB_TARGET_EDGE, chromeInsetBottom } from './orb-geometry';
@@ -3151,6 +3151,20 @@ function LauncherShell({
     else goHome();
   };
 
+  /** The attempt's generation request. What it says the app being changed stores is written on the
+   *  attempt's record before it goes out, for the landing to compare with (`PendingBuildRecord.knownSchema`). */
+  const requestOf = async (building: MakingScreen, lease: PendingAttemptLease): Promise<GenerateRequest> => {
+    const request = await buildGenerateRequest(
+      access,
+      (appId) => peekAppliedSchema({ appId }),
+      changeOf(building),
+      building.rewritten,
+      clarificationsFrom(building.questions, building.answers),
+    );
+    if (request.app && pending.isCurrentAttempt(lease)) pending.setKnownSchema(lease.id, knownSchemaOf(request.app));
+    return request;
+  };
+
   const runAttempt = async (opening: MakingScreen, reuseId?: string, fromPlan?: PlanScreen) => {
     const options = resolveClientOptions();
     if (!options) return;
@@ -3196,13 +3210,7 @@ function LauncherShell({
     refresh();
 
     try {
-      const request = await buildGenerateRequest(
-        access,
-        (appId) => peekAppliedSchema({ appId }),
-        change,
-        building.rewritten,
-        clarificationsFrom(building.questions, building.answers),
-      );
+      const request = await requestOf(building, lease);
       let terminal: GenerationEvent | null = null;
 
       // Only `stage` and `queued` ever reach UI state (never `token.text` or
@@ -3295,6 +3303,7 @@ function LauncherShell({
         access,
         appId: attemptId,
         change,
+        knownSchema: run?.knownSchema,
         text: building.text,
         wire: terminal.app,
         summary: terminal.summary,

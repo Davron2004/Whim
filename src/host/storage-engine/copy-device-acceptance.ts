@@ -6,6 +6,8 @@
  *     and snapshots it while that engine keeps writing (are those writes refused meanwhile?);
  *   - paths: what `getDbPath()` reports under `location: 'storage'`, where the copy is written;
  *   - large: a store of at least 50 MiB copied, timed against the 5 s budget, and verified;
+ *   - known: the same store copied for code that does not know one of its fields: the binding removes
+ *     the column from the new store, the rows stay, the source keeps it, and how long that takes;
  *   - durability: a copy written on the previous launch, read back after the process was killed
  *     right after it was written (that copy is the last step: kill the app the moment the verdict
  *     appears, then relaunch; `durability.priorCopyFound` is 'n/a' until a launch has reached it).
@@ -14,7 +16,7 @@
  * truncates at ~4 KB, so the screen is the record).
  */
 
-import { createStorageEngine, deleteStorage } from './index';
+import { createStorageEngine, deleteStorage, peekAppliedSchema } from './index';
 import { createEngine } from './engine';
 import { createOpSqlExecutor } from './bindings/op-sqlite';
 import { copyStorage } from './copy-device';
@@ -50,6 +52,7 @@ export interface DataCopyVerdict {
     ms: number | null;
   };
   large: { sourceBytes: number; copyBytes: number | null; ms: number | null; withinBudget: boolean; copyQuickCheck: string | null };
+  known: { columns: string[]; rows: number | null; ms: number | null; copyQuickCheck: string | null; sourceKeepsField: boolean };
   durability: { priorCopyFound: boolean | 'n/a'; priorCopyRows: number | null; priorCopyQuickCheck: string | null; expectedRows: number; writtenThisLaunch: boolean };
   failures: string[];
   pass: boolean;
@@ -227,9 +230,10 @@ async function copyWhileWriting(check: Check): Promise<{ second: DataCopyVerdict
   return { second, facts, copyDbPath };
 }
 
+const BIG = 'data-copy-large';
+
 /** Copy a store of at least 50 MiB (kept across launches) and time it against the budget. */
 async function copyLarge(check: Check): Promise<DataCopyVerdict['large']> {
-  const BIG = 'data-copy-large';
   const BIG_COPY = 'data-copy-large__copy';
   deleteStorage({ appId: BIG_COPY });
   if (inspect(BIG).bytes < LARGE_BYTES) {
@@ -254,6 +258,30 @@ async function copyLarge(check: Check): Promise<DataCopyVerdict['large']> {
   return large;
 }
 
+/** Copy the large store as for a change written before it gained its field `n` (f2). */
+async function copyForKnown(check: Check): Promise<DataCopyVerdict['known']> {
+  const COPY = 'data-copy-large__known';
+  deleteStorage({ appId: COPY });
+  const known: DataCopyVerdict['known'] = { columns: [], rows: null, ms: null, copyQuickCheck: null, sourceKeepsField: false };
+  try {
+    const report = await copyStorage({ from: BIG, to: COPY, known: { collections: [{ id: 'c1', active: [{ id: 'f1', type: 'text' }], retired: [] }] } });
+    const info = inspect(COPY);
+    known.ms = report.ms;
+    known.rows = info.rows;
+    known.copyQuickCheck = info.quickCheck;
+    known.columns = peekAppliedSchema({ appId: COPY }).collections.flatMap(c => [...c.active, ...c.retired].map(f => f.id));
+    known.sourceKeepsField = peekAppliedSchema({ appId: BIG }).collections[0]?.active.some(f => f.id === 'f2') ?? false;
+    check(known.columns.join() === 'f1', `known: the copy holds the fields ${known.columns.join()}, expected f1 alone`);
+    check(known.rows === inspect(BIG).rows, `known: the copy has ${known.rows} rows, not the source's`);
+    check(known.copyQuickCheck === 'ok', `known: the copy's quick_check is ${known.copyQuickCheck}`);
+    check(known.sourceKeepsField, 'known: the source lost its field');
+  } catch (err) {
+    check(false, `known: the copy rejected: ${messageOf(err)}`);
+  }
+  deleteStorage({ appId: COPY });
+  return known;
+}
+
 export async function runDataCopyDeviceAcceptance(): Promise<DataCopyVerdict> {
   const failures: string[] = [];
   const check: Check = (cond, msg) => {
@@ -264,6 +292,7 @@ export async function runDataCopyDeviceAcceptance(): Promise<DataCopyVerdict> {
   const prior = readPriorDurableCopy(check);
   const { second, facts, copyDbPath } = await copyWhileWriting(check);
   const large = await copyLarge(check);
+  const known = await copyForKnown(check);
   const writtenThisLaunch = await writeDurableCopy(check);
 
   return {
@@ -273,6 +302,7 @@ export async function runDataCopyDeviceAcceptance(): Promise<DataCopyVerdict> {
     paths: { sourceDbPath: facts.dbPath, copyDbPath },
     secondConnection: second,
     large,
+    known,
     durability: { ...prior, writtenThisLaunch },
     failures,
     pass: failures.length === 0,

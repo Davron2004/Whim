@@ -21,7 +21,7 @@ version store.
 ## Requirements
 ### Requirement: A pending-build record is created at generation start
 
-The host SHALL write a persisted pending-build record the moment a generation request starts, before any terminal event arrives. The record MUST carry the up-front launcher id allocated for the attempt and a working title derived from the user's prompt.
+The host SHALL write a persisted pending-build record the moment a generation request starts, before any terminal event arrives. The record MUST carry the up-front launcher id allocated for the attempt and a working title derived from the user's prompt. For a change of an app it SHALL also carry, from before the request is sent, the collections and fields the request names as stored or declared, for the landing to compare the app's store with (`app-data-copy`).
 
 #### Scenario: Starting a generation writes a record
 

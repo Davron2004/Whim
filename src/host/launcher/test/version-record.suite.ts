@@ -18,7 +18,7 @@ import { changeFrom, sharerOf } from './change-rig';
 import { AppIndex, type InstalledApp } from '../app-index';
 import type { StoreAccess } from '../store-access';
 import { deliverResult } from '../build-lifecycle';
-import { buildGenerateRequest } from '../generation-request';
+import { buildGenerateRequest, knownSchemaOf } from '../generation-request';
 import { seedFirstRun } from '../seed';
 import { tileOf } from '../tile-identity';
 import { createDefaultRegistry, Dispatcher, launchApp, type SysretFrame } from '../../bridge';
@@ -31,7 +31,7 @@ import { APP_RECORDS } from '../../../runtime/generated/app-records';
 import { APP_BUNDLES } from '../../../runtime/generated/app-bundles';
 import { createStubPipeline } from '../../../../server/src/pipeline';
 import { burnedSchema, runStaticChecks } from '../../../../checks/index';
-import { accessOver, disposeDeviceState, fileOf, newDeviceState, readApplied, type DeviceState } from './data-copy-rig';
+import { accessOver, disposeDeviceState, fileOf, newDeviceState, readApplied, sha256, type DeviceState } from './data-copy-rig';
 
 const WATER = 'water-counter';
 
@@ -368,6 +368,57 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
       disposeDeviceState(state);
     }
   });
+
+  for (const lands of ['on the copy it was asked for on', 'on a copy, since another change of the app landed first'] as const) {
+    for (const type of ['text', 'int'] as const) {
+      await h.test(`version record: a change that lands ${lands} takes the app’s data without the field the app gained since, under the id the change gave a ${type} field of its own (#333)`, async () => {
+        const state = newDeviceState();
+        try {
+          const { access, index } = accessOver(state);
+          const [v1, v2] = await waterCounterChanged(state, access, index, [waterWithAmountDelivery()]); // v2 adds f2, and is never opened
+          const asked = lands === 'on the copy it was asked for on';
+          const change = await changeFrom(access, index.get(WATER)!, asked ? 'copy' : undefined);
+          const request = await buildGenerateRequest(access, readApplied(state), change, 'add a label');
+          const own = waterSource({ field_f2: { id: 'f2', type: 'int', default: '0' }, label: { id: 'f3', type, default: type === 'text' ? "''" : '0' } });
+          h.eq(serverCheck(request, own), [], 'setup: the server takes the change’s own f3: nothing it was told of has that id');
+
+          // Meanwhile the app opens v2, then gains a note (f3) and a collection from a change of its own.
+          await within(state, access, index.get(WATER)!, async (s) => {
+            await outcome(s, 'storage.records.append', { collection: 'Drinks', record: { at: 3, field_f2: 250 } });
+          });
+          const noted = drinksWith({ f2: 'int', f3: 'text' });
+          noted.collections.Notes = { id: 'c2', tombstones: [], fields: { body: { id: 'f1', type: 'text' } } };
+          await deliverResult({ access, appId: 'unused', change: await changeFrom(access, index.get(WATER)!), text: 'notes', wire: waterWith(noted) });
+          await within(state, access, index.get(WATER)!, async (s) => {
+            await outcome(s, 'storage.records.append', { collection: 'Drinks', record: { at: 4, field_f2: 330, field_f3: 'the app’s own' } });
+            await outcome(s, 'storage.records.append', { collection: 'Notes', record: { body: 'the app’s too' } });
+          });
+          const appStore = sha256(fileOf(state, WATER));
+
+          const mine = drinksWith({ f2: 'int', f3: type });
+          mine.collections.Tags = { id: 'c2', tombstones: [], fields: { count: { id: 'f1', type: 'int' } } };
+          const landed = await deliverResult({ access, appId: 'app-copy', change, knownSchema: knownSchemaOf(request.app!), text: 'add a label', wire: waterWith(mine) });
+          h.ok(landed.id !== WATER && index.list().length === 2, 'setup: the change landed on a copy');
+          h.eq((await access.timeline(landed)).slice(1).map((v) => v.id), [v2, v1], 'made from the version it was asked on');
+          h.eq(sha256(fileOf(state, WATER)), appStore, 'the app’s store is byte-identical');
+          await within(state, access, landed, async (s) => {
+            const { records } = (await outcome(s, 'storage.records.list', { collection: 'Drinks' })) as { records: Record<string, unknown>[] };
+            h.eq(records.map((r) => [r.at, r.field_f2]), [[1, 0], [2, 0], [3, 250], [4, 330]], 'the copy opens with every glass, the amounts v2 saved meanwhile too');
+            h.eq(records.map((r) => r.field_f3), records.map(() => (type === 'text' ? '' : 0)), 'its own field starts empty: none of the app’s notes shows under it');
+            h.eq([await outcome(s, 'storage.records.list', { collection: 'Tags' }), await outcome(s, 'storage.kv.get', { key: 'total' })], [{ records: [] }, { found: true, value: 2 }], 'as does its own collection, and the saved values are there');
+          });
+          await within(state, access, index.get(WATER)!, async (s) => {
+            const { records } = (await outcome(s, 'storage.records.list', { collection: 'Drinks' })) as { records: Record<string, unknown>[] };
+            h.eq(records.at(-1)?.field_f3, 'the app’s own', 'and the app still has its note');
+          });
+          const plain = await access.fork(index.get(WATER)!, undefined, { data: 'copy' });
+          h.eq(readApplied(state)(plain.id), readApplied(state)(WATER), '"Make a copy" with the data still takes the whole store');
+        } finally {
+          disposeDeviceState(state);
+        }
+      });
+    }
+  }
 
   await h.test('version record: a saved manifest holds what the version declares, and the launch runs with it', async () => {
     const state = newDeviceState();

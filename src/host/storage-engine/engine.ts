@@ -38,9 +38,10 @@ import {
 import { SqlExecutor } from './sql-executor';
 
 const DEFAULT_KV_CAP_BYTES = 32 * 1024;
-const META_TABLE = '_meta';
+/** Where a store keeps its accumulated schema: the table, and the key of its row. */
+export const META_TABLE = '_meta';
 const KV_TABLE = 'kv';
-const APPLIED_KEY = 'applied_schema';
+export const APPLIED_KEY = 'applied_schema';
 const RECORD_ID = 'id'; // the engine-assigned primary key; never a burned field ID (no digits)
 const RANGE_OPS = { gt: '>', gte: '>=', lt: '<', lte: '<=' } as const;
 

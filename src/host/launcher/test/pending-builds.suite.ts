@@ -32,6 +32,25 @@ export async function runPendingBuildsTests(h: Harness): Promise<void> {
   });
 
   // ── list ordering ───────────────────────────────────────────────────────────
+  await h.test('pending-builds: what a change’s request knew is kept on its record until the next attempt, and an attempt that cannot keep it says so', async () => {
+    const kv = new MapKVBackend();
+    const store = new PendingBuildStore(kv);
+    const known = { collections: [{ id: 'c1', active: [{ id: 'f1', type: 'text' as const }], retired: [] }] };
+    store.create({ id: 'a', prompt: 'p', workingTitle: 'p', editingAppId: 'a' });
+    store.setKnownSchema('a', known);
+    store.setJournalAvailability('a', 'verified');
+    h.eq([new PendingBuildStore(kv).get('a')?.knownSchema, store.readCurrent('a')?.record.knownSchema], [known, known], 'it is on the stored record and the current one, through later writes');
+    store.create({ id: 'a', prompt: 'p', workingTitle: 'p', editingAppId: 'a' });
+    h.eq(store.get('a')?.knownSchema, undefined, 'a new attempt starts without the last one’s');
+    let refused = '';
+    try {
+      store.setKnownSchema('gone', known);
+    } catch (e) {
+      refused = (e as Error).message;
+    }
+    h.eq([refused === '', store.get('gone')], [false, null], 'an attempt with no record is refused, and gets none');
+  });
+
   await h.test('pending-builds: list returns records newest first', async () => {
     const store = new PendingBuildStore(new MapKVBackend());
     store.create({ id: 'a', prompt: 'first', workingTitle: 'first' });
