@@ -1104,6 +1104,62 @@ async function testRerunThatDeliversIsLogged(): Promise<void> {
   eq('no re-run: no re-run line is logged', clean.lines.length, 0);
 }
 
+const OVERRAN: Diagnostic = { kind: 'run_truncated', severity: 'error', message: 'total wall-clock budget (45000ms) exceeded', hint: 'h' };
+
+/** One candidate whose run ends with `diagnostics`, with repairs left and a working repair scripted. */
+async function runEndingWith(diagnostics: Diagnostic[], sweepCap?: { actions: number; blocked: number }) {
+  const model = new ScriptedModelClient(ROSTER, [
+    planTurn([VALID_PLAN_JSON]),
+    engineerTurn(['export default {}; // v1']),
+    repairTurn(['export default {}; // v2']),
+  ]);
+  const deps = baseDeps({
+    model,
+    check: scriptedCheck([{ diagnostics: [], manifest: MANIFEST }, { diagnostics: [], manifest: MANIFEST }]),
+    build: scriptedBuild([{ ok: true, result: BUILD_RESULT }, { ok: true, result: BUILD_RESULT }]),
+    run: scriptedRun([
+      { contained: true, diagnostics, record: WIRE_RECORD, ...(sweepCap ? { sweepCap } : {}) },
+      { contained: true, diagnostics: [], record: WIRE_RECORD },
+    ]),
+  });
+  const trace: RunTrace = { generationIds: [], requestId: 'req-overrun' };
+  const capture = captureLogs();
+  let events: GenerationEvent[];
+  try {
+    events = await collect(new GenerationMachine(deps).run(NEW_APP_REQUEST, undefined, trace));
+  } finally {
+    capture.stop();
+  }
+  return { events, trace, capture, repairs: stageEvents(events, 'repair').length };
+}
+
+async function testAnOverrunFailsOnceAndACappedSweepDelivers(): Promise<void> {
+  section('machine — a run its time budget ended fails once with no repair; a capped sweep is delivered (#176)');
+
+  const overrun = await runEndingWith([OVERRAN]);
+  assertCompletedEnvelope('overrun', overrun.events);
+  const terminal = overrun.events.at(-1);
+  check('overrun: the terminal is a failure', terminal?.type === 'failure');
+  if (terminal?.type === 'failure') {
+    eq('overrun: the reason says it took too long', terminal.reason, EXPIRED_REASON);
+    eq('overrun: one candidate was tried', terminal.attempts, 1);
+  }
+  eq('overrun: no repair stage begins', overrun.repairs, 0);
+  eq('overrun: the ledger code names the overrun', overrun.trace.failureCode, 'run_overran');
+
+  const withThrow = await runEndingWith([OVERRAN, NEVER_MOUNTED_THROW]);
+  check('overrun beside a real error: that error is repaired', withThrow.repairs > 0 && withThrow.events.at(-1)?.type === 'result');
+
+  const capped = await runEndingWith([], { actions: 45, blocked: 35 });
+  eq('capped sweep: delivered', capped.events.at(-1)?.type, 'result');
+  eq('capped sweep: no repair stage begins', capped.repairs, 0);
+  eq(
+    'capped sweep: one info line says how far the run looked',
+    withMessage(capped.capture, 'run sweep capped').map((r) => ({ actions: r.actions, blocked: r.blocked, level: r.level })),
+    [{ actions: 45, blocked: 35, level: 30 }],
+  );
+}
+
 async function testNeverMountedWithNoRepairLeftIsRepairExhausted(): Promise<void> {
   section('machine — a never-mounted candidate with no repair budget ends repair-exhausted, not unverified (#58, D1)');
 
@@ -2640,6 +2696,7 @@ export async function runMachineTests(): Promise<void> {
   await testNeverMountedCandidateIsRepaired();
   await testRerunThatDeliversIsLogged();
   await testNeverMountedWithNoRepairLeftIsRepairExhausted();
+  await testAnOverrunFailsOnceAndACappedSweepDelivers();
   await testStageThrowYieldsOneFailure();
   await testAbortBeforeStart();
   await testAbortDuringGenerateTokens();

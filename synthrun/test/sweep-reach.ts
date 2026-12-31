@@ -10,7 +10,7 @@ import { awaitMount, mergeBudgets } from '../observe';
 import type { RunBudgets } from '../contract';
 import { createRunCandidate } from '../report';
 import { SynthRunSession } from '../session';
-import { findAppFrame, sweepApp, type SweepOptions, type SweepResult } from '../sweep';
+import { DEFAULT_MAX_ACTIONS_PER_RUN, findAppFrame, sweepApp, type SweepOptions, type SweepResult } from '../sweep';
 import { createEngine } from '../../src/host/storage-engine/engine';
 import { createNodeSqlExecutor } from '../../src/host/storage-engine/bindings/node-sqlite';
 import type { StorageEngine } from '../../src/host/storage-engine/contract';
@@ -564,6 +564,18 @@ export default defineApp({ name: 'GatedThrows', initial: 'Home', screens: { Home
 
 // One screen of plain buttons that do nothing: the sweep presses them one after another, each press
 // followed by the quiet window, so a short total budget ends the run partway through.
+/** Two screens of `controls` buttons each, the first one's last button leading to the second. */
+function twoBusyScreens(controls: number): string {
+  return `import { defineApp, nav, Screen, Stack, Button } from 'vc-sdk';
+const pads = (count: number, name: string) => Array.from({ length: count }, (_, i) => <Button key={i} label={name + ' ' + (i + 10)} onPress={() => {}} />);
+function Home() {
+  return <Screen><Stack>{pads(${controls - 1}, 'A')}<Button label="Z next" onPress={() => nav.navigate('Second')} /></Stack></Screen>;
+}
+function Second() { return <Screen><Stack>{pads(${controls}, 'B')}</Stack></Screen>; }
+export default defineApp({ name: 'Busy', initial: 'Home', screens: { Home, Second }, capabilities: [] });
+`;
+}
+
 const MANY_BUTTONS = 30;
 const FIXTURE_MANY_BUTTONS = `import { defineApp, Screen, Stack, Button } from 'vc-sdk';
 function Home() {
@@ -640,7 +652,7 @@ async function runScenarios(session: SynthRunSession): Promise<void> {
     // before "Second" is pressed.
     const { result } = await runSweep(session, FIXTURE_UNDER_MODAL, { sweep: { maxActionsPerScreen: needed } });
     ok(labels(result).includes('Second'), `"Second" was still pressed under a cap of ${needed} actions (${describe(result)})`);
-    ok(result.truncated === false, 'the screen was not reported truncated');
+    ok(result.sweep.capped === false, 'the screen was not reported capped');
   });
 
   await test('hit test: a Modal that closes late does not strand the control beneath it', async () => {
@@ -669,7 +681,7 @@ async function runScenarios(session: SynthRunSession): Promise<void> {
     ok(result.actionsLog.filter((el) => el.kind === 'modal-backdrop').length === 1, `the backdrop was tried once, not again without anything acted on in between (${describe(result)})`);
     ok(result.sweep.blocked === 2, `the two covered controls are counted as blocked (${describe(result)})`);
     ok(result.sweep.failedActions === 0, `no action failed (${describe(result)})`);
-    ok(result.truncated === false, 'the screen ended without being reported truncated');
+    ok(result.sweep.capped === false, 'the screen ended without being reported capped');
   });
 
   await test('hit test: a control that stays disabled is never acted on, and the enabled ones all are', async () => {
@@ -802,23 +814,23 @@ async function runScenarios(session: SynthRunSession): Promise<void> {
     ok(result.visitedScreens.includes('RecipeDetail') && !result.coldMountedScreens.includes('RecipeDetail'), `a row led to the detail screen live (${describe(result)})`);
   });
 
-  await test('limit: a card whose label carries a running value is pressed three times, the screen goes on, and the report is not truncated', async () => {
+  await test('limit: a card whose label carries a running value is pressed three times, the screen goes on, and the sweep is not capped', async () => {
     const { result } = await runSweep(session, FIXTURE_RUNNING_VALUE);
     ok(labels(result).join(',') === 'Taps 0,Taps 1,Taps 2,Other', `the card was pressed three times, then the other button (${describe(result)})`);
-    ok(result.truncated === false, 'the report is not truncated');
+    ok(result.sweep.capped === false, 'the sweep was not capped');
     ok(result.sweep.blocked === 0, `the spent card is not counted as blocked (${describe(result)})`);
   });
 
-  await test('limit: a cap reached only because of spent fingerprints is not a truncation', async () => {
+  await test('limit: a cap reached only because of spent fingerprints does not mark the sweep capped', async () => {
     const { result } = await runSweep(session, FIXTURE_RUNNING_VALUE, { sweep: { maxActionsPerScreen: 4 } });
     ok(result.actionsLog.length === 4, `the cap was reached exactly (${describe(result)})`);
-    ok(result.truncated === false, `only the spent card was left, so the report is not truncated (${describe(result)})`);
+    ok(result.sweep.capped === false, `only the spent card was left, so the sweep is not capped (${describe(result)})`);
     ok(result.sweep.blocked === 0, `and it is not counted as blocked (${describe(result)})`);
   });
 
-  await test('limit: score-keeper-p1 is not truncated, and no DOM path is acted on more than three times', async () => {
+  await test('limit: score-keeper-p1 is not capped, and no DOM path is acted on more than three times', async () => {
     const { result } = await runSweep(session, flowbenchApp('score-keeper-p1'), { budgets: ASYNC_BUDGETS });
-    ok(result.truncated === false, `the report is not truncated (${describe(result)})`);
+    ok(result.sweep.capped === false, `the sweep is not capped (${describe(result)})`);
     const perPath = new Map<string, number>();
     for (const el of result.actionsLog.filter((e) => e.kind !== 'modal-backdrop')) perPath.set(el.domPath, (perPath.get(el.domPath) ?? 0) + 1);
     ok(Math.max(0, ...perPath.values()) <= 3, `no DOM path was acted on more than three times (${describe(result)})`);
@@ -849,7 +861,7 @@ async function runScenarios(session: SynthRunSession): Promise<void> {
     ok(acted.includes('O1') && !acted.includes('O2'), `Other's first button was pressed in its fresh realm, which holds no toast of Home's, and no wait was left for its second (${describe(result)})`);
     ok(result.sweep.blocked === 2, `exactly H4 and O2 are counted as blocked (${describe(result)})`);
     ok(result.sweep.failedActions === 0, `no action failed (${describe(result)})`);
-    ok(result.truncated === false, 'the report is not truncated');
+    ok(result.sweep.capped === false, 'the sweep is not capped');
     ok(result.toastWaits === 2, `exactly two waits were spent in the run (${result.toastWaits})`);
   });
 
@@ -878,6 +890,29 @@ async function runScenarios(session: SynthRunSession): Promise<void> {
     const flagged = result.diagnostics.filter((d) => d.kind === 'unreachable_screen');
     ok(flagged.length === 1 && flagged[0].severity === 'warning' && flagged[0].message.includes('"Orphan"'), `a warning names the orphan (${JSON.stringify(result.diagnostics)})`);
     ok(flagged[0]?.hint.includes('nav.navigate') ?? false, 'it carries the hint that tells the author what to add');
+  });
+
+  await test('limit: the run cap spans screens, every screen is still mounted, and what was left is reported as coverage', async () => {
+    const { result } = await runSweep(session, twoBusyScreens(4), { sweep: { maxActionsPerRun: 6 } });
+    ok(result.actionsLog.length === 6 && result.sweep.actions === 6, `six actions were taken across the two screens (${describe(result)})`);
+    ok(result.visitedScreens.join(',') === 'Home,Second', `both screens were entered (${result.visitedScreens.join(',')})`);
+    ok(result.sweep.capped, `the sweep says it was capped (${JSON.stringify(result.sweep)})`);
+    ok(result.sweep.blocked >= 2, `and counts the controls it left (${JSON.stringify(result.sweep)})`);
+
+    // A cap spent before a screen is reached must not cost that screen its render check.
+    const spent = await runSweep(session, FIXTURE_GATED_BUTTONS, { budgets: REPLY_BUDGETS, sweep: { maxActionsPerRun: 1 } });
+    ok(spent.result.actionsLog.length === 1, `one action was taken (${describe(spent.result)})`);
+    ok(spent.result.visitedScreens.length === spent.result.declaredScreens.length, `every declared screen was still mounted (${spent.result.visitedScreens.join(',')} of ${spent.result.declaredScreens.join(',')})`);
+
+    const roomy = await runSweep(session, twoBusyScreens(2), { sweep: { maxActionsPerRun: 20 } });
+    ok(!roomy.result.sweep.capped && roomy.result.sweep.blocked === 0, `an app under the cap is not reported as capped (${describe(roomy.result)})`);
+  });
+
+  await test('limit: a healthy app with two 40-control screens passes, capped, inside the total budget', async () => {
+    const report = await within(createRunCandidate(session)(twoBusyScreens(40)), SWEEP_TIMEOUT_MS, 'the run');
+    ok(report.ok && !report.truncated, `the run passes and is not truncated (${JSON.stringify(report.diagnostics)})`);
+    ok(report.sweep.capped && report.sweep.actions === DEFAULT_MAX_ACTIONS_PER_RUN, `the cap is on the report as coverage (${JSON.stringify(report.sweep)})`);
+    ok(report.screens.visited.join(',') === 'Home,Second', `both screens were entered (${report.screens.visited.join(',')})`);
   });
 
   await test('watchdog: a run the total budget kills partway through still reports the screens and counts it had reached', async () => {

@@ -154,12 +154,14 @@ export type NeverMountedPhase = Extract<UnobservedPhase, 'module-eval' | 'bundle
  *  When `contained` is `true`, `record` is ALWAYS present (the harness-validated `WireAppRecord`,
  *  design D12) — the machine, not the stage, decides whether to deliver it or keep repairing, based
  *  on `diagnostics[].severity` (design D6). `rerunOf` is present when the stage re-ran the candidate
- *  after an unobserved first run, naming that first run's phase; the machine logs it. */
+ *  after an unobserved first run, naming that first run's phase; the machine logs it. `sweepCap` is
+ *  present when an action cap ended the sweep: how many controls were pressed and how many were not.
+ *  It says how far the run looked, decides nothing, and the machine logs it. */
 export type RunOutcome =
   | { contained: false; diagnostics: Diagnostic[]; verdict: RunVerdict<'breach'>; rerun: boolean }
   | { contained: null; repairable: false; diagnostics: Diagnostic[]; verdict: RunVerdict<'unobserved'>; phase: UnobservedPhase; rerun: boolean }
   | { contained: null; repairable: true; diagnostics: Diagnostic[]; phase: NeverMountedPhase }
-  | { contained: true; diagnostics: Diagnostic[]; record: WireAppRecord; rerunOf?: UnobservedPhase };
+  | { contained: true; diagnostics: Diagnostic[]; record: WireAppRecord; rerunOf?: UnobservedPhase; sweepCap?: { actions: number; blocked: number } };
 
 /** A non-affirmative verdict, content-free (beta-1 D11): which one, and the closed diagnostic kind
  *  of the check that tripped it. Logged once with the run's terminal failure, never fed back to
@@ -343,6 +345,11 @@ function decideAfterDiagnostics(diagnostics: readonly Diagnostic[], budgets: Rep
   if (diagnostics.length === 0) return { action: 'proceed' };
 
   if (hasErrors(diagnostics)) {
+    // A run its time budget ended and nothing else went wrong in: no edit makes the run shorter, so a
+    // repair turn would only spend the same time again. With a real error beside it, that is repaired.
+    if (diagnostics.every((d) => severityOf(d) !== 'error' || d.kind === 'run_truncated')) {
+      return { action: 'failed', reason: EXPIRED_REASON, code: 'run_overran' };
+    }
     if (budgets.repairsUsed >= budgets.repairAttempts) return { action: 'failed', reason: REPAIR_EXHAUSTED_REASON, code: 'repair_exhausted' };
     return { action: 'repair', diagnostics: errorsFirst(diagnostics), warningsOnly: false };
   }
@@ -1314,6 +1321,7 @@ export class GenerationMachine {
     }
 
     if (runOutcome.rerunOf) state.log.info({ phase: runOutcome.rerunOf }, 'run re-run');
+    if (runOutcome.sweepCap) state.log.info(runOutcome.sweepCap, 'run sweep capped');
     yield* this.emitDiagnosticsAndDone(runOutcome.diagnostics, 'run', attemptField, state, signal);
     if (signal?.aborted) return { kind: 'aborted' };
 

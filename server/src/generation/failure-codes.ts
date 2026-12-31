@@ -10,6 +10,7 @@ export const TERMINAL_FAILURE_CODES = [
   'repair_exhausted',
   'containment_failed',
   'run_unverified',
+  'run_overran',
   'expired',
   'output_limit',
   'credit_exhausted',

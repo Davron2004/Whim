@@ -228,11 +228,7 @@ export function createRunCandidate(session: SynthRunSession): RunCandidate {
         ...(obs.state.contained === null && { unobservedPhase: obs.state.unobservedPhase ?? 'none' }),
         // The fact plus a saturating count — never the forged payload (design D5).
         forgeries: { rejected: obs.state.rejectedForgeries > 0, count: obs.state.rejectedForgeries },
-        // Either the total budget fired (page hard-killed) OR the sweep itself hit a per-screen
-        // cap with unvisited fingerprints remaining — both mean the report is not a complete
-        // pass (spec "A truncated sweep SHALL be marked in the report, never silently reported
-        // as complete").
-        truncated: budgetTruncated || sweepResult.truncated,
+        truncated: budgetTruncated,
         timings: {
           buildMs: ctx.timings.buildMs,
           bootMs: ctx.timings.bootMs,
