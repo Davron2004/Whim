@@ -14,12 +14,13 @@
 // is destroyed when the launch ends or fails. No WebView ever hosts a second launch. A
 // fresh WebView starts waiting, unseen, once the launch has painted, so the next is warm too.
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { findNodeHandle, Platform, StyleSheet, View } from 'react-native';
 import type { ViewInstance } from 'react-native';
 import Animated, { useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from '../webview';
+import WhimWebView from '../../native/NativeWhimWebView';
 import type { AppRecord } from '../bridge';
 import { RUNTIME_HTML } from '../../runtime/generated/runtime-html';
 import { LAYOUT, SPACE } from '../../design/tokens';
@@ -285,18 +286,11 @@ export function MiniAppStage({ launch, onFrame, covered = false, children }: Rea
           accessibility: react-native-webview wraps the WebView in a `flex: 1` View of its own and
           hands `style` and `pointerEvents` to the native view only, which ignores `pointerEvents` on
           Android. The waiting slot is drawn under the launch's, out of the layout, unseen,
-          untouchable and out of the accessibility tree; a handover only restyles its slot. */}
+          untouchable, unfocusable and out of the accessibility tree; a handover only restyles its slot. */}
       {pool.slots.map((slot) => {
         const waiting = slot.launch === null;
         return (
-          <View
-            key={slot.key}
-            collapsable={false}
-            style={waiting ? styles.waitingSlot : styles.slot}
-            pointerEvents={waiting ? 'none' : 'auto'}
-            accessibilityElementsHidden={waiting}
-            importantForAccessibility={waiting ? 'no-hide-descendants' : 'auto'}
-          >
+          <SlotView key={slot.key} waiting={waiting}>
             <WebView
               ref={refFor(slot.key)}
               style={{ backgroundColor: bg }}
@@ -318,7 +312,7 @@ export function MiniAppStage({ launch, onFrame, covered = false, children }: Rea
               onContentProcessDidTerminate={() => onSlotGone(slot.key)}
               onRenderProcessGone={() => onSlotGone(slot.key)}
             />
-          </View>
+          </SlotView>
         );
       })}
       <View style={homeUnder ? [styles.layer, { top: -top }] : styles.layer} pointerEvents="box-none">
@@ -338,6 +332,31 @@ export function MiniAppStage({ launch, onFrame, covered = false, children }: Rea
           onPinned={onPinned}
         />
       ) : null}
+    </View>
+  );
+}
+
+/** The native view around one WebView, for that WebView's whole life. While it waits it is unseen, takes
+ *  no touch, is out of the accessibility tree and, on Android, takes no focus from a hardware keyboard
+ *  or D-pad, which stops at any visible or invisible view (#198). */
+function SlotView({ waiting, children }: Readonly<{ waiting: boolean; children: React.ReactNode }>) {
+  const view = useRef<ViewInstance>(null);
+  useLayoutEffect(() => {
+    const tag = waiting ? findNodeHandle(view.current) : null;
+    if (tag == null) return undefined;
+    WhimWebView?.setFocusBlocked(tag, true);
+    return () => WhimWebView?.setFocusBlocked(tag, false);
+  }, [waiting]);
+  return (
+    <View
+      ref={view}
+      collapsable={false}
+      style={waiting ? styles.waitingSlot : styles.slot}
+      pointerEvents={waiting ? 'none' : 'auto'}
+      accessibilityElementsHidden={waiting}
+      importantForAccessibility={waiting ? 'no-hide-descendants' : 'auto'}
+    >
+      {children}
     </View>
   );
 }
