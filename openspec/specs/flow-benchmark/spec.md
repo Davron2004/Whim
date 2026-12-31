@@ -7,7 +7,7 @@ TBD - created by archiving change faster-generation. Update Purpose after archiv
 
 `server/flowbench.mjs` SHALL, for each selected case of an eval-set manifest, post `/v1/clarify` with the
 case prompt, answer every returned question with its first option, post `/v1/rewrite` with the prompt and
-those answers, and post `/v1/generate` with the rewritten prompt and the same answers — the request shapes
+those answers, and post `/v1/generate` with the rewritten prompt, the same answers and the name the rewrite proposed, if any — the request shapes
 the device sends — against the server URL given on the command line, under a fresh device id per case. It
 SHALL reach the server over HTTP only and SHALL import nothing from the server besides contract types.
 Cases SHALL come from `--eval-set <dir>` (a directory holding a `manifest.json`) filtered by `--cases`, and
@@ -19,7 +19,7 @@ Cases SHALL come from `--eval-set <dir>` (a directory holding a `manifest.json`)
 - **WHEN** the benchmark runs one case against a server whose clarify returns two questions and whose
   rewrite returns a rewritten prompt
 - **THEN** the rewrite request carries the case prompt and both questions answered with their first
-  options, the generate request carries the rewritten prompt and the same two answers, and all three
+  options, the generate request carries the rewritten prompt, the same two answers and the proposed name, and all three
   requests carry the same syntactically valid device id
 
 #### Scenario: Bad arguments are refused
@@ -70,8 +70,8 @@ without a delivered app SHALL write no file. A delivered change SHALL be written
 
 ### Requirement: Recorded inputs can be replayed
 
-The report SHALL record each run's rewritten prompt beside its clarify answers. With `--inputs <report.json>`, the benchmark SHALL send no
-clarify or rewrite and SHALL post `/v1/generate` with the answers and rewritten prompt the report holds for the case, its first recorded run
+The report SHALL record each run's rewritten prompt and proposed name beside its clarify answers. With `--inputs <report.json>`, the benchmark SHALL send no
+clarify or rewrite and SHALL post `/v1/generate` with the answers, rewritten prompt and name the report holds for the case, its first recorded run
 serving every run, so configurations compared with one report build from the same inputs. When the report holds none for a selected case, or
 holds them for a differently worded prompt, the benchmark SHALL exit `2` naming the case, before sending any request. `--inputs` with
 `--stop-after` SHALL be refused.
