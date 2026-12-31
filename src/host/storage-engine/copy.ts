@@ -51,9 +51,7 @@ const SQLITE_CORRUPT = 11;
 const SQLITE_FULL = 13;
 const SQLITE_NOTADB = 26;
 
-/** SQLite's own message for each code (`sqlite3ErrStr`). node:sqlite exposes the code as `errcode`;
- *  op-sqlite errors carry `code`/`extendedCode` since 19 but this classifier keeps reading the
- *  message, which both bindings still set, so one path serves both. */
+/** SQLite's own message for each code (`sqlite3ErrStr`), for an error that carries no code. */
 const ERRSTR_CODES: ReadonlyArray<[string, number]> = [
   ['database or disk is full', SQLITE_FULL],
   ['database disk image is malformed', SQLITE_CORRUPT],
@@ -63,9 +61,13 @@ const ERRSTR_CODES: ReadonlyArray<[string, number]> = [
 /** SQLite's message when `VACUUM INTO` finds a non-empty file at its target. */
 const TARGET_EXISTS = 'output file already exists';
 
+/** The SQLite primary result code an error reports. node:sqlite puts it in `errcode`, op-sqlite (since
+ *  19) in `code` and `extendedCode`; any of them may hold an extended code, whose low byte is the
+ *  primary one. The message is read only when none is there: its wording is the binding's to change. */
 function sqliteCode(err: unknown): number | undefined {
-  const errcode = (err as { errcode?: unknown } | null)?.errcode;
-  if (typeof errcode === 'number') return errcode % 256; // the primary code of an extended one
+  const { errcode, code, extendedCode } = (err ?? {}) as { errcode?: unknown; code?: unknown; extendedCode?: unknown };
+  const reported = [errcode, code, extendedCode].find((c): c is number => typeof c === 'number' && c > 0);
+  if (reported !== undefined) return reported % 256;
   const message = messageOf(err);
   return ERRSTR_CODES.find(([text]) => message.includes(text))?.[1];
 }
