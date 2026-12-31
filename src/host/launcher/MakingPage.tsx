@@ -31,14 +31,15 @@ import { useSheetLead, useSheetLeaving } from '../ui/Sheet';
 import { Text, wrappingType } from '../ui/Text';
 import { useTokens } from '../ui/tokens';
 import { useTravelSource, useTravelTarget } from '../ui/TravelLayer';
-import { emberSize, makeStyles, MAX_FONT_SCALE, springConfig } from '../ui/tokens-pure';
+import { emberSize, iconBesideText, makeStyles, MAX_FONT_SCALE, springConfig } from '../ui/tokens-pure';
 import { COPY, makingTitle, quotedWords } from './copy';
 import type { FlickerPulse } from './home-live';
 import KeyboardShell from './KeyboardShell';
 import { makingProgress, type MakingRow } from './making-progress';
 import type { RunSignals, Stage } from './prompt-flow';
 
-/** A step's mark: the 20 pt ring, the 8 pt dot inside it while current. */
+/** A step's mark: the 20 pt ring, the 8 pt dot inside it while current. Both grow with the step's
+ *  words (`iconBesideText`). */
 const STEP_MARK = { ring: 20, dot: 8, border: 1.5 } as const;
 /** The ambient light reaches past the sheet's sides and above the ember, up past the page's top edge,
  *  where it fades into the sheet (`cut`) rather than being clipped flat. */
@@ -83,14 +84,14 @@ const styles = makeStyles((t) => ({
   /** The current step's label: `body` at 600 (§7.1 Step list). */
   currentLabel: { fontWeight: '600' as const },
   ring: {
-    width: STEP_MARK.ring,
-    height: STEP_MARK.ring,
-    borderRadius: STEP_MARK.ring / 2,
+    width: iconBesideText(t, STEP_MARK.ring),
+    height: iconBesideText(t, STEP_MARK.ring),
+    borderRadius: iconBesideText(t, STEP_MARK.ring) / 2,
     borderWidth: STEP_MARK.border,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
-  dot: { width: STEP_MARK.dot, height: STEP_MARK.dot, borderRadius: STEP_MARK.dot / 2, backgroundColor: t.colors.ember },
+  dot: { width: iconBesideText(t, STEP_MARK.dot), height: iconBesideText(t, STEP_MARK.dot), borderRadius: iconBesideText(t, STEP_MARK.dot) / 2, backgroundColor: t.colors.ember },
   footer: { paddingHorizontal: LAYOUT.gutter, paddingTop: LAYOUT.actionAreaTop, paddingBottom: LAYOUT.actionAreaBottom },
 }));
 
@@ -110,8 +111,8 @@ function StepMark({ state, drawn }: Readonly<{ state: MakingRow['state']; drawn:
   const t = useTokens();
   const s = styles(t);
   if (drawn === 'marker') return <Marker />;
-  if (drawn === 'slot') return <View style={{ width: STEP_MARK.ring, height: STEP_MARK.ring }} />;
-  if (state === 'done') return <Icon name="circle-check" size={STEP_MARK.ring} color={t.colors.text} />;
+  if (drawn === 'slot') return <View style={{ width: iconBesideText(t, STEP_MARK.ring), height: iconBesideText(t, STEP_MARK.ring) }} />;
+  if (state === 'done') return <Icon name="circle-check" size={iconBesideText(t, STEP_MARK.ring)} color={t.colors.text} />;
   return <View style={[s.ring, { borderColor: t.colors['text-2'] }]} />;
 }
 
@@ -167,6 +168,7 @@ function StepList({ rows, reduced }: Readonly<{ rows: readonly MakingRow[]; redu
   const t = useTokens();
   const s = styles(t);
   const current = rows.find((row) => row.state === 'current')?.key ?? null;
+  const ring = iconBesideText(t, STEP_MARK.ring);
   const [places, setPlaces] = useState<Readonly<Record<string, RowPlace>>>({});
   const [at, setAt] = useState<string | null>(null);
   const y = useSharedValue(0);
@@ -179,7 +181,7 @@ function StepList({ rows, reduced }: Readonly<{ rows: readonly MakingRow[]; redu
       return;
     }
     if (place === undefined) return;
-    const to = place.y + (place.height - STEP_MARK.ring) / 2;
+    const to = place.y + (place.height - ring) / 2;
     const toRepair = current === 'repair' && at !== null;
     if (toRepair && !reduced) {
       y.value = withSpring(to, SNAPPY);
@@ -194,7 +196,7 @@ function StepList({ rows, reduced }: Readonly<{ rows: readonly MakingRow[]; redu
     if (at !== current) setAt(current);
     // `at` is where it was drawn: read, not a reason to move.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current, places, reduced]);
+  }, [current, places, reduced, ring]);
   const marker = useAnimatedStyle(() => ({ opacity: seen.value, transform: [{ translateY: y.value }] }));
   const markOf = (key: string): MarkDrawn => {
     if (at === null) return key === current ? 'marker' : 'own';

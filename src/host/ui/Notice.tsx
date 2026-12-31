@@ -10,7 +10,7 @@ import { RADII, SPACE } from '../../design/tokens';
 import { Icon } from './Icon';
 import { Text } from './Text';
 import { useTokens } from './tokens';
-import { makeStyles, noticeLook, type NoticeTone } from './tokens-pure';
+import { iconBesideText, makeStyles, noticeLook, type NoticeTone } from './tokens-pure';
 
 export interface NoticeProps {
   message: string;
@@ -46,7 +46,7 @@ export function Notice({ message, tone = 'neutral', countdown }: Readonly<Notice
       accessibilityLabel={countdown ? `${message} ${countdown}` : message}
       accessibilityLiveRegion="polite"
     >
-      <Icon name={look.icon} size={ICON_SIZE} color={look.iconColor} />
+      <Icon name={look.icon} size={iconBesideText(t, ICON_SIZE)} color={look.iconColor} />
       <View style={s.body}>
         <Text type="callout">{message}</Text>
         {countdown ? (

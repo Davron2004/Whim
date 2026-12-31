@@ -14,7 +14,7 @@ import { haptics } from '../haptics';
 import { Icon } from './Icon';
 import { timing, usePressFeedback } from './motion';
 import { useTokens } from './tokens';
-import { CHIP, chipColors, hitSlopFor, makeStyles, MAX_FONT_SCALE, PRESS_RETENTION, typeStyle, type ChipKind } from './tokens-pure';
+import { CHIP, chipColors, hitSlopFor, iconBesideText, makeStyles, MAX_FONT_SCALE, PRESS_RETENTION, typeStyle, type ChipKind } from './tokens-pure';
 
 export interface ChipProps {
   label: string;
@@ -85,7 +85,7 @@ export function Chip({ label, onPress, kind = 'choice', selected = false, multip
       accessibilityState={selectable ? { checked: look.check, disabled } : { disabled }}
     >
       <Animated.View style={[s.capsule, fillStyle, press.style]}>
-        {look.check ? <Icon name="check" size={CHIP.check} color={labelColor} /> : null}
+        {look.check ? <Icon name="check" size={iconBesideText(t, CHIP.check)} color={labelColor} /> : null}
         <RNText style={[s.label, { color: labelColor }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
           {label}
         </RNText>

@@ -34,7 +34,7 @@ import { OverlayModal, useOverlayTurn, useScrimCount } from './OverlayModal';
 import { wrappingType } from './Text';
 import { TopHighlight } from './TopHighlight';
 import { useTokens } from './tokens';
-import { makeStyles, MAX_FONT_SCALE, springConfig } from './tokens-pure';
+import { iconBesideText, makeStyles, MAX_FONT_SCALE, springConfig } from './tokens-pure';
 
 export interface MenuRow {
   /** Stable identity among its siblings. */
@@ -284,7 +284,7 @@ function MenuCard({ title, anchor, rows, open, onClose, onChoose, appear, scale 
         accessibilityRole="button"
         accessibilityLabel={row.label}
       >
-        <Icon name={row.icon} size={MENU.icon} color={color} />
+        <Icon name={row.icon} size={iconBesideText(t, MENU.icon)} color={color} />
         <RNText style={[s.label, { color }]} maxFontSizeMultiplier={MAX_FONT_SCALE}>
           {row.label}
         </RNText>

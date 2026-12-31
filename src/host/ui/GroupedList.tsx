@@ -1,7 +1,8 @@
 /**
  * GroupedList — sections of rows (system.md §7.1 Grouped list, §2.8 List row; design-system-v1
  * task 11.4). A group is `surface` on the canvas or `sheet-group` in a sheet, `r-lg`, no border;
- * rows are min 52, padding 12 × 16, with an optional 20 pt `text-2` icon, a `body` title and a
+ * rows are min 52, padding 12 × 16, with an optional 20 pt `text-2` icon (§6: it and the trailing
+ * marks grow with the text to 150%), a `body` title and a
  * `footnote` `text-2` subtitle, and a trailing value, chevron, switch, external link, copy
  * button or the `check` of a chosen row. Separators inset 16 (52 with an icon). A pressed row fills with `fill`; a destructive
  * row's title is `danger-text`. A section header (`footnote` 600 `text-2`) sits 8 pt above the
@@ -24,7 +25,7 @@ import { haptics } from '../haptics';
 import { Icon } from './Icon';
 import { wrappingType } from './Text';
 import { useTokens, type ShellTokens } from './tokens';
-import { hitSlopFor, makeStyles, MAX_FONT_SCALE } from './tokens-pure';
+import { hitSlopFor, iconBesideText, makeStyles, MAX_FONT_SCALE } from './tokens-pure';
 
 export type GroupedSurface = 'canvas' | 'sheet';
 
@@ -112,15 +113,19 @@ const styles = makeStyles((t) => ({
   valueStacked: { ...wrappingType(t, 'callout'), color: t.colors['text-2'], marginTop: LAYOUT.gapTitleToSubtitle / 2 },
   pressed: { backgroundColor: t.colors.fill },
   copy: { paddingRight: ROW.paddingHorizontal },
-  dotSlot: { width: ROW.icon, height: ROW.icon, alignItems: 'center' as const, justifyContent: 'center' as const },
+  dotSlot: { width: iconBesideText(t, ROW.icon), height: iconBesideText(t, ROW.icon), alignItems: 'center' as const, justifyContent: 'center' as const },
   dot: { width: ROW.dot, height: ROW.dot, borderRadius: ROW.dot / 2 },
 }));
 
-/** How far a 20 pt icon (or the dot's slot) sits below the title's top to centre on its first line: a
- *  title that wraps or has a subtitle is taller than that line, and the icon belongs beside the line.
- *  The title scales with the text size (up to `MAX_FONT_SCALE`); the icon does not. */
-function iconTopOffset(fontScale: number): number {
-  return Math.max(0, (TYPE_SCALE.body.lineHeight * Math.min(fontScale, MAX_FONT_SCALE) - ROW.icon) / 2);
+/** How far a row's icon (or the dot's slot) sits below the title's top to centre on its first line: a
+ *  title that wraps or has a subtitle is taller than that line, and the icon belongs beside the line. */
+function iconTopOffset(t: ShellTokens): number {
+  return Math.max(0, (TYPE_SCALE.body.lineHeight * Math.min(t.fontScale, MAX_FONT_SCALE) - iconBesideText(t, ROW.icon)) / 2);
+}
+
+/** Where the separator over a row starts: under the title above it, past an icon at its size. */
+function separatorInset(t: ShellTokens, row: GroupedRowProps): number {
+  return row.icon || row.dot ? ROW.separatorInsetWithIcon + iconBesideText(t, ROW.icon) - ROW.icon : ROW.separatorInset;
 }
 
 /** A row title's colour: `text-3` disabled, `danger-text` destructive, else `text`. */
@@ -145,7 +150,7 @@ export function GroupedSection({ header, footer, on = 'canvas', children }: Read
         {rows.map((row, i) => (
           <React.Fragment key={row.key ?? i}>
             {i > 0 ? (
-              <View style={[s.separator, { marginLeft: row.props.icon || row.props.dot ? ROW.separatorInsetWithIcon : ROW.separatorInset }]} />
+              <View style={[s.separator, { marginLeft: separatorInset(t, row.props) }]} />
             ) : null}
             {row}
           </React.Fragment>
@@ -171,11 +176,11 @@ function TrailingMark({ t, trailing }: Readonly<{ t: ShellTokens; trailing: RowT
         </RNText>
       );
     case 'chevron':
-      return <Icon name={trailing.expanded ? 'chevron-down' : 'chevron-right'} size={ROW.trailingIcon} color={t.colors['text-2']} />;
+      return <Icon name={trailing.expanded ? 'chevron-down' : 'chevron-right'} size={iconBesideText(t, ROW.trailingIcon)} color={t.colors['text-2']} />;
     case 'external':
-      return <Icon name="external-link" size={ROW.trailingIcon} color={t.colors['text-2']} />;
+      return <Icon name="external-link" size={iconBesideText(t, ROW.trailingIcon)} color={t.colors['text-2']} />;
     case 'check':
-      return trailing.checked ? <Icon name="check" size={ROW.trailingIcon} color={t.colors.text} /> : null;
+      return trailing.checked ? <Icon name="check" size={iconBesideText(t, ROW.trailingIcon)} color={t.colors.text} /> : null;
     default:
       return null;
   }
@@ -218,7 +223,7 @@ function CopyButton({ t, label, onCopy }: Readonly<{ t: ShellTokens; label: stri
   const s = styles(t);
   return (
     <Pressable onPress={onCopy} hitSlop={hitSlopFor(ROW.trailingIcon, t)} style={s.copy} accessibilityRole="button" accessibilityLabel={label}>
-      <Icon name="copy" size={ROW.trailingIcon} color={t.colors['text-2']} />
+      <Icon name="copy" size={iconBesideText(t, ROW.trailingIcon)} color={t.colors['text-2']} />
     </Pressable>
   );
 }
@@ -256,7 +261,7 @@ export function GroupedRow(props: Readonly<GroupedRowProps>) {
   // A trailing value takes width the title needs: at large text (system.md §6, paired things stack)
   // it goes under the title instead.
   const stacked = trailing?.kind === 'value' && t.largeText;
-  const iconPlace = { alignSelf: 'flex-start' as const, marginTop: iconTopOffset(t.fontScale) };
+  const iconPlace = { alignSelf: 'flex-start' as const, marginTop: iconTopOffset(t) };
   return (
     <View style={s.line}>
       <Pressable
@@ -271,7 +276,7 @@ export function GroupedRow(props: Readonly<GroupedRowProps>) {
         <View style={s.lead}>
           {icon ? (
             <View style={iconPlace}>
-              <Icon name={icon} size={ROW.icon} color={t.colors['text-2']} />
+              <Icon name={icon} size={iconBesideText(t, ROW.icon)} color={t.colors['text-2']} />
             </View>
           ) : null}
           {dot ? (

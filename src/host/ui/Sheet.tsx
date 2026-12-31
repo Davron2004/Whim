@@ -72,7 +72,7 @@ import { TopHighlight } from './TopHighlight';
 import { TravelLayer } from './TravelLayer';
 import { wrappingType } from './Text';
 import { useTokens } from './tokens';
-import { hitSlopFor, ICON_BUTTON, makeStyles, MAX_FONT_SCALE, PRESS_RETENTION, springConfig } from './tokens-pure';
+import { hitSlopFor, ICON_BUTTON, iconBesideText, makeStyles, MAX_FONT_SCALE, PRESS_RETENTION, springConfig } from './tokens-pure';
 
 // ── Drag physics (§4.3 rule 6), shared by every dragged surface ─────────────────
 
@@ -366,18 +366,12 @@ export function useSheetBack(handler: () => void, { control = false }: SheetBack
   }, [back, control, leaving]);
 }
 
+/** The glyph of a control in a sheet's header at the default text size (system.md §7.1 "24 in headers"). */
 const HEADER_ICON = 24;
-const HEADER_ICON_MAX_SCALE = 1.5;
 
-/** The glyph size of a control in a sheet's header: 24 (system.md §7.1 "24 in headers"), growing with
- *  the text size to 1.5 times that, where it stops being a header icon and starts crowding the title.
- *  The target stays the 44 the control already has. */
-export function headerIconSize(fontScale: number): number {
-  return Math.round(HEADER_ICON * Math.min(HEADER_ICON_MAX_SCALE, Math.max(1, fontScale)));
-}
-
-/** An icon control in the sheet's header row. `IconButton` draws its glyph at a fixed 20 or 24;
- *  these follow the text size (`headerIconSize`). */
+/** An icon control in the sheet's header row. `IconButton` draws its glyph at a fixed 20 or 24; these
+ *  sit beside the title and grow with it as an icon beside text does (§6), inside the 44 target the
+ *  control already has. */
 function HeaderIconButton({ icon, label, onPress }: Readonly<{ icon: IconName; label: string; onPress: () => void }>) {
   const t = useTokens();
   const s = styles(t);
@@ -393,7 +387,7 @@ function HeaderIconButton({ icon, label, onPress }: Readonly<{ icon: IconName; l
       accessibilityLabel={label}
     >
       <Animated.View style={[s.headerIcon, press.style]}>
-        <Icon name={icon} size={headerIconSize(t.fontScale)} color={t.colors.text} />
+        <Icon name={icon} size={iconBesideText(t, HEADER_ICON)} color={t.colors.text} />
       </Animated.View>
     </Pressable>
   );

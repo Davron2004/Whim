@@ -22,7 +22,7 @@ import { KeyboardTextInput } from '../launcher/KeyboardShell';
 import { Icon } from './Icon';
 import { wrappingType } from './Text';
 import { useTokens, type ShellTokens } from './tokens';
-import { hitSlopFor, makeStyles, MAX_FONT_SCALE, typeStyle } from './tokens-pure';
+import { hitSlopFor, iconBesideText, makeStyles, MAX_FONT_SCALE, typeStyle } from './tokens-pure';
 
 /** What both fields take from `TextInput`; look and behaviour come from the props below. */
 type InputProps = Pick<
@@ -122,7 +122,7 @@ function FieldFrame({ t, label, error, helper, children }: Readonly<FieldFramePr
       {children}
       {error ? (
         <View style={s.helperRow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <Icon name="circle-alert" size={FIELD.helperIcon} color={t.colors['danger-text']} />
+          <Icon name="circle-alert" size={iconBesideText(t, FIELD.helperIcon)} color={t.colors['danger-text']} />
           <TextLine style={s.error}>{error}</TextLine>
         </View>
       ) : null}
