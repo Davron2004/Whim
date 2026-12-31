@@ -62,6 +62,9 @@ export interface RunJournalEntry {
   observedDiagnostics?: number;
   /** Present only on `kind: 'terminal'`, and only when the attempt ended in a failure. */
   failure?: RunJournalFailure;
+  /** Present only on the `kind: 'terminal'` a retry leaves on the EARLIER run's journal
+   *  (`appendCarriedEnding`): the ending is the retry's, everything before it is not. */
+  carried?: true;
 }
 
 /** What the shell knows at the instant a stream ends and only it can supply: the running totals it
@@ -73,6 +76,20 @@ export interface RunTerminalCounts {
 }
 
 export type RunJournal = readonly RunJournalEntry[];
+
+/** Whether a terminal entry ends a retry that journaled nothing of its own, on the earlier run's
+ *  journal. One without counts was written before `carried` was: only such an ending left them out. */
+export function isCarriedEnding(entry: RunJournalEntry): boolean {
+  return entry.kind === 'terminal' && (entry.carried === true || entry.aggregates == null);
+}
+
+/** The failure detail a terminal entry may hold: `reason` and each diagnostic's `hint`, nothing else. */
+function failureDetail(failure: RunJournalFailure): RunJournalFailure {
+  return {
+    reason: failure.reason,
+    ...(failure.diagnostics ? { diagnostics: failure.diagnostics.map((d) => ({ hint: d.hint })) } : {}),
+  };
+}
 
 export const JOURNAL_KEY = (launcherId: string) => `journal:${launcherId}`;
 export const LAST_RUN_KEY = (appId: string) => `lastrun:${appId}`;
@@ -229,38 +246,31 @@ export class RunJournalStore {
    * records how many `diagnostic` events went past. All three figures are re-projected field by
    * field AND coerced to numbers here, for the same reason the failure detail is re-projected — a
    * caller cannot widen what reaches storage, and no field is trusted more than its siblings.
+   *
+   * The counts are required: an ending without them is another run's (`appendCarriedEnding`), and
+   * its repair tries read as none.
    */
-  appendTerminal(
-    launcherId: string,
-    terminal: { failure?: RunJournalFailure } & Partial<RunTerminalCounts> = {},
-  ): void {
-    const failure = terminal.failure;
-    const aggregates = terminal.aggregates;
-    const thinkingChars = aggregates ? Number(aggregates.thinkingChars ?? 0) : 0;
+  appendTerminal(launcherId: string, terminal: { failure?: RunJournalFailure } & RunTerminalCounts): void {
+    const { failure, aggregates } = terminal;
+    const thinkingChars = Number(aggregates.thinkingChars ?? 0);
     this.appendEntry(launcherId, {
       t: this.now(),
       kind: 'terminal',
-      ...(aggregates
-        ? {
-            aggregates: {
-              chars: Number(aggregates.chars),
-              tokens: Number(aggregates.tokens),
-              ...(thinkingChars > 0 ? { thinkingChars } : {}),
-            },
-          }
-        : {}),
-      ...(terminal.observedDiagnostics !== undefined
-        ? { observedDiagnostics: Number(terminal.observedDiagnostics) }
-        : {}),
-      ...(failure
-        ? {
-            failure: {
-              reason: failure.reason,
-              ...(failure.diagnostics ? { diagnostics: failure.diagnostics.map((d) => ({ hint: d.hint })) } : {}),
-            },
-          }
-        : {}),
+      aggregates: {
+        chars: Number(aggregates.chars),
+        tokens: Number(aggregates.tokens),
+        ...(thinkingChars > 0 ? { thinkingChars } : {}),
+      },
+      observedDiagnostics: Number(terminal.observedDiagnostics),
+      ...(failure ? { failure: failureDetail(failure) } : {}),
     });
+  }
+
+  /** End the EARLIER run's journal with the failure of a retry that journaled nothing of its own (its
+   *  request never reached the server, or was refused). Written like any ending, but marked and
+   *  without counts, since the run on the journal is not the one that ended. */
+  appendCarriedEnding(launcherId: string, failure: RunJournalFailure): void {
+    this.appendEntry(launcherId, { t: this.now(), kind: 'terminal', carried: true, failure: failureDetail(failure) });
   }
 
   /**

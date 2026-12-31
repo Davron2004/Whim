@@ -13,9 +13,12 @@
 
 import { Harness } from './harness';
 import { MapKVBackend } from '../../version-store';
-import { RunJournalStore, JOURNAL_ENTRY_CAP, AGGREGATE_THROTTLE_MS } from '../run-journal';
+import { RunJournalStore, JOURNAL_ENTRY_CAP, AGGREGATE_THROTTLE_MS, isCarriedEnding } from '../run-journal';
 import type { KVBackend } from '../../version-store/fs/kv-fs';
-import type { RunJournalEntry } from '../run-journal';
+import type { RunJournalEntry, RunTerminalCounts } from '../run-journal';
+
+/** The counts of a run that ended before any output. */
+const NO_COUNTS: RunTerminalCounts = { aggregates: { chars: 0, tokens: 0 }, observedDiagnostics: 0 };
 
 /** A store over a Map backend with a hand-driven clock. */
 function makeStore(map = new Map<string, string>()) {
@@ -203,7 +206,7 @@ export async function runRunJournalTests(h: Harness): Promise<void> {
     t.at(0);
     t.store.appendAggregate('a', { chars: 10, tokens: 2 });
     t.at(200); // deep inside the ~5s window an aggregate would be dropped in
-    t.store.appendTerminal('a', { failure: { reason: 'the code would not run' } });
+    t.store.appendTerminal('a', { failure: { reason: 'the code would not run' }, ...NO_COUNTS });
     h.eq(kinds(t.store.get('a')), ['aggregate', 'terminal'], 'the terminal entry bypasses the throttle');
     h.eq(t.store.get('a')![1].t, 200, 'and is stamped at the instant the stream ended');
   });
@@ -215,7 +218,7 @@ export async function runRunJournalTests(h: Harness): Promise<void> {
       { hint: 'a name is used before it exists', kind: 'error', symbol: 'total', message: 'TS2304: Cannot find name' },
       { hint: 'the app never rendered', kind: 'runtime', symbol: 'App', message: 'undefined is not a function' },
     ] as unknown as readonly { hint: string }[];
-    t.store.appendTerminal('a', { failure: { reason: 'the code would not run', diagnostics: leaky } });
+    t.store.appendTerminal('a', { failure: { reason: 'the code would not run', diagnostics: leaky }, ...NO_COUNTS });
     const failure = t.store.get('a')![0].failure!;
     h.eq(failure.reason, 'the code would not run', 'the reason is kept');
     h.eq(failure.diagnostics, [{ hint: 'a name is used before it exists' }, { hint: 'the app never rendered' }], 'only hints survive');
@@ -311,12 +314,24 @@ export async function runRunJournalTests(h: Harness): Promise<void> {
     h.eq(coerced.aggregates, { chars: 120, tokens: 30 }, 'with their values intact');
   });
 
-  await h.test('run-journal: a terminal entry with nothing to flush carries no counts at all', async () => {
+  await h.test('run-journal: only a carried ending goes without counts, and it says so', async () => {
     const t = makeStore();
-    t.store.appendTerminal('a');
-    const entry = t.store.get('a')![0];
-    h.ok(entry.aggregates === undefined, 'no fabricated zero counts');
-    h.ok(entry.observedDiagnostics === undefined, 'and no fabricated diagnostics figure');
+    const uncounted = [
+      // @ts-expect-error an ending without its run's counts must not compile
+      () => t.store.appendTerminal('x', { failure: { reason: 'no counts' } }),
+      // @ts-expect-error nor one with only some of them
+      () => t.store.appendTerminal('x', { observedDiagnostics: 1 }),
+    ];
+    h.eq(uncounted.length, 2, 'both are refused by the type checker, so neither is run');
+
+    const leaky = { reason: 'offline', diagnostics: [{ hint: 'no connection', message: 'TypeError: fetch failed' }] };
+    t.store.appendStage('a', 'repair');
+    t.store.appendTerminal('a', { failure: { reason: 'gave up' }, ...NO_COUNTS });
+    t.store.appendCarriedEnding('a', leaky);
+    const [, own, carried] = t.store.get('a')!;
+    h.eq(carried, { t: carried.t, kind: 'terminal', carried: true, failure: { reason: 'offline', diagnostics: [{ hint: 'no connection' }] } }, 'the carried ending holds its mark and its failure, hints only, and no fabricated counts');
+    h.eq([own, carried].map(isCarriedEnding), [false, true], 'and is told apart from an ending of the run’s own');
+    h.ok(isCarriedEnding({ t: 1, kind: 'terminal', failure: { reason: 'offline' } }), 'one an older build wrote, without the mark, still reads as carried');
   });
 
   // ── cap and eviction ────────────────────────────────────────────────────────
@@ -364,7 +379,7 @@ export async function runRunJournalTests(h: Harness): Promise<void> {
     const after = t.store.get('a')!;
     h.eq(after.filter((e) => e.kind === 'stage').length, JOURNAL_ENTRY_CAP + 1, 'no stage entry was dropped to honour the cap');
     t.at(JOURNAL_ENTRY_CAP + 1);
-    t.store.appendTerminal('a', { failure: { reason: 'gave up repairing' } });
+    t.store.appendTerminal('a', { failure: { reason: 'gave up repairing' }, ...NO_COUNTS });
     h.eq(t.store.get('a')!.filter((e) => e.kind === 'terminal').length, 1, 'and the terminal entry still lands');
   });
 
@@ -374,7 +389,7 @@ export async function runRunJournalTests(h: Harness): Promise<void> {
     t.at(5);
     t.store.appendStage('attempt-1', 'plan');
     t.at(6);
-    t.store.appendTerminal('attempt-1');
+    t.store.appendTerminal('attempt-1', NO_COUNTS);
     const before = t.store.get('attempt-1');
     t.store.moveToLastRun('attempt-1', 'attempt-1');
     h.eq(t.store.getLastRun('attempt-1'), before, 'the journal is readable at the last-run key, byte for byte');
