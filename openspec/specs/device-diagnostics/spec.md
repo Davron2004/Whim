@@ -123,7 +123,11 @@ driving the failure screen. Inside the sandbox realm, the loader SHALL listen fo
 `unhandledrejection` on the realm's window and SHALL report each as the existing
 nonce-authenticated `error` frame with `where` of `runtime` or `rejection` and the error's name.
 Where the engine withholds the error object from the listener (WebKit, for the sandbox's opaque
-origin), the name SHALL still be that of the error thrown, and nothing else of the error is read.
+origin), the name SHALL still be that of the error thrown for event handlers, timers, animation frames,
+microtasks, `ResizeObserver` callbacks and loading code, and nothing else of the error is read. An error
+from anywhere else (a DOM listener the app adds by hand, another kind of observer, a bundle that does not
+compile, iOS before 15.4) SHALL still be reported there, as `NonError`. The browser's own "ResizeObserver
+loop" notice is no error and SHALL NOT be reported, on any engine that offers `reportError`.
 This SHALL add no frame kind, no capability, no global and no CSP change; a frame failing the nonce
 check SHALL still be rejected.
 
@@ -136,9 +140,14 @@ check SHALL still be rejected.
 - **THEN** the host receives a trusted `error` frame with `where: "runtime"` and emits a record
 
 #### Scenario: The class of an error is known on iPhone too
-- **WHEN** a `TypeError` escapes a button handler, an `interval` callback or the app's loading code on
-  an engine whose `error` event carries no error object
+- **WHEN** a `TypeError` escapes a button handler, an `interval` or microtask callback or the app's loading
+  code on an engine whose `error` event carries no error object
 - **THEN** the `error` frame's name is `TypeError`, as on Android, and its message is in no frame
+
+#### Scenario: A layout notice is not reported on iPhone either
+- **WHEN** an app resizes an element from that element's own `ResizeObserver` callback on an engine that
+  withholds the words of the notice, and later throws in a DOM listener it added by hand
+- **THEN** the notice posts no frame and the throw posts one `error` frame with the name `NonError`
 
 #### Scenario: A forged error frame is still rejected
 - **WHEN** a bundle posts an `error` frame without the realm nonce

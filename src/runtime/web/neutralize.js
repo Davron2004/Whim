@@ -216,17 +216,24 @@
 // Uncaught errors keep their class name (runs before React captures `reportError`).
 // ─────────────────────────────────────────────────────────────────────────────
 // WebKit mutes every uncaught error of an opaque-origin document, which is what the sandboxed iframe
-// is: the window's `error` event arrives as "Script error." with a null `error`. So everything app
-// code can throw uncaught goes through one `reportError`, which holds the thrown value's class name
-// while the engine dispatches the event. React hands it the errors of event handlers, the timers below
-// hand it their callback's, and the loader's bundle wrapper hands it an error while loading. The
-// loader takes the two functions from a transient global and erases it before any app code runs.
+// is: the window's `error` event arrives as "Script error." with a null `error`. So what app code
+// throws uncaught goes through one `reportError`, which holds the thrown value's class name while the
+// engine dispatches the event. React hands it the errors of event handlers, the callbacks wrapped
+// below hand it theirs, and the loader's bundle wrapper hands it an error while loading. The loader
+// takes the functions from a transient global and erases it before any app code runs.
 // Only the name is held, never the value: its message can carry what a person typed.
+// Not covered, so nameless there: a listener app code adds to a DOM object by hand, an observer other
+// than ResizeObserver, a bundle that doesn't compile, and iOS before 15.4 (no `reportError`).
 (function nameUncaughtErrors() {
   'use strict';
   const apply = Reflect.apply;
   const nativeReportError = window.reportError;
+  const later = window.setTimeout;
   let reporting = null;
+  // Whether ResizeObserver callbacks have just run and no later task has started. The browser's
+  // "ResizeObserver loop" notice comes right after them, and WebKit withholds its words too, so this
+  // is how the loader tells it from an error thrown somewhere that isn't covered.
+  let sizesDelivered = false;
 
   function errorName(x) {
     try {
@@ -240,7 +247,11 @@
   }
 
   Object.defineProperty(window, '__WHIM_ERROR_NAMES__', {
-    value: Object.freeze({ errorName: errorName, reporting: function () { return reporting; } }),
+    value: Object.freeze({
+      errorName: errorName,
+      reporting: function () { return reporting; },
+      sizesDelivered: function () { return sizesDelivered; },
+    }),
     writable: false, enumerable: false, configurable: true,
   });
   if (typeof nativeReportError !== 'function') return; // iOS before 15.4: the names stay unknown there
@@ -267,11 +278,26 @@
       }
     };
   }
-  ['setTimeout', 'setInterval', 'requestAnimationFrame'].forEach(function (name) {
+  ['setTimeout', 'setInterval', 'requestAnimationFrame', 'queueMicrotask'].forEach(function (name) {
     const schedule = window[name];
     window[name] = function (callback) {
       if (typeof callback === 'function') arguments[0] = reportingCallback(callback);
       return apply(schedule, window, arguments);
     };
   });
+
+  function sizesCallback(callback) {
+    const report = reportingCallback(callback);
+    return function () {
+      sizesDelivered = false; // an error thrown inside the callback is not the notice
+      apply(report, this, arguments);
+      sizesDelivered = true;
+      apply(later, window, [function () { sizesDelivered = false; }, 0]);
+    };
+  }
+  window.ResizeObserver = class ResizeObserver extends window.ResizeObserver {
+    constructor(callback) {
+      super(typeof callback === 'function' ? sizesCallback(callback) : callback);
+    }
+  };
 })();
