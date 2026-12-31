@@ -24,12 +24,15 @@ import {
   buildRewriteAppContext,
   APP_CONTEXT_DESCRIPTION_MAX_CHARS,
   AppliedSchemaReader,
+  DECLARED_FIELDS_MAX,
 } from '../generation-request';
 import type { InstalledApp } from '../app-index';
 import { createEngine } from '../../storage-engine/engine';
 import { createNodeSqlExecutor, readAppliedSchemaFromFile } from '../../storage-engine/bindings/node-sqlite';
 import { SchemaArtifact } from '../../storage-engine/contract';
 import type { AppRecord } from '../../bridge/contract';
+import { GenerateRequest, MAX_DECLARED_FIELDS } from '@whim/contract';
+import { log } from '../../logging';
 
 const REC = (id: string, schemaArtifact?: SchemaArtifact): AppRecord => ({
   appId: id,
@@ -262,6 +265,40 @@ export async function runGenerationRequestTests(h: Harness): Promise<void> {
     h.eq(buildRewriteAppContext(undefined, 'irrelevant — there is no app to describe'), undefined, 'undefined editing wins regardless of description');
   });
 
+  await h.test('generation-request: an app with more declared fields than the server takes sends the newest ones, so it can still be changed (#213)', async () => {
+    h.eq(DECLARED_FIELDS_MAX, MAX_DECLARED_FIELDS, 'the device cuts at the length the contract refuses beyond');
+    // `count` fields of one collection, numbered up from `first`, as one version declares them.
+    const declaring = (collection: string, first: number, count: number): SchemaArtifact => ({
+      schemaVersion: 1,
+      collections: {
+        [collection]: {
+          id: collection,
+          tombstones: [],
+          fields: Object.fromEntries(Array.from({ length: count }, (_, i) => [`field ${first + i}`, { id: `f${first + i}`, type: 'text' as const, default: '' }])),
+        },
+      },
+    });
+    const cases = [
+      { what: 'the older version’s field', v1: declaring('c2', 1, 1), v2: declaring('c1', 1, MAX_DECLARED_FIELDS), sent: MAX_DECLARED_FIELDS, left: 'c2/f1' },
+      { what: 'the lowest id of a single version', v1: declaring('c1', 1, 1), v2: declaring('c1', 1, MAX_DECLARED_FIELDS + 1), sent: MAX_DECLARED_FIELDS, left: 'c1/f1' },
+      { what: 'nothing at the limit', v1: declaring('c1', 1, 1), v2: declaring('c1', 1, MAX_DECLARED_FIELDS), sent: MAX_DECLARED_FIELDS, left: undefined },
+    ];
+    for (const { what, v1, v2, sent, left } of cases) {
+      const { access } = harnessAccess();
+      const orig = await access.install({ id: 'grown', name: 'Grown', record: REC('grown', v1), bundleSource: 'V1', prompt: 'p1' });
+      const grown = await access.update(orig, { record: REC('grown', v2), bundleSource: 'V2', prompt: 'p2' });
+      log.buffer.clear();
+      const request = await buildGenerateRequest(access, () => ({ collections: [] }), grown, 'add a field');
+      const keys = (request.app?.declaredFields ?? []).map((f) => `${f.collection}/${f.id}`);
+      const declared = [v1, v2].flatMap((v) => Object.values(v.collections).flatMap((c) => Object.values(c.fields).map((f) => `${c.id}/${f.id}`)));
+      h.eq(keys.length, sent, `${what}: ${sent} fields go out`);
+      h.eq([...new Set(declared)].filter((key) => !keys.includes(key)), left === undefined ? [] : [left], `${what}: is what stays behind`);
+      h.ok(GenerateRequest.safeParse(request).success, `${what}: the server takes the request`);
+      const warnings = log.buffer.snapshot().filter((r) => r.level === 'warn');
+      h.eq(warnings.map((r) => r.fields), left === undefined ? [] : [{ found: sent + 1, sent }], `${what}: one warning when something was left, none otherwise`);
+    }
+  });
+
   await h.test('generation-request: an ungrouped entry with no live db yet gets the empty applied schema', async () => {
     const { access } = harnessAccess();
     const dir = tmpDir();
@@ -269,6 +306,7 @@ export async function runGenerationRequestTests(h: Harness): Promise<void> {
       const orig = await access.install({ id: 'never-opened', name: 'Never Opened', record: REC('never-opened'), bundleSource: 'V1', prompt: 'p1' });
       const request = await buildGenerateRequest(access, fileAppliedReader(dir), orig, 'edit');
       h.eq(request.app?.appliedSchema, { collections: [] }, 'no live db yet -> the empty applied schema, not an error');
+      h.ok(GenerateRequest.safeParse(request).success, 'which the server takes');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

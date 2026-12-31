@@ -263,7 +263,7 @@ function testPlanValidation(): void {
       source: 'export default {};',
       manifest: { capabilities: ['storage'] },
       schema: {},
-      appliedSchema: { notes: { f1: { type: 'string' } } },
+      appliedSchema: { collections: [{ id: 'c1', active: [{ id: 'f1', type: 'text' }], retired: [] }] },
     },
   };
   const droppedStorage: Plan = { ...validPlan, capabilities: [] };
@@ -273,6 +273,8 @@ function testPlanValidation(): void {
 
   const keptStorage: Plan = { ...validPlan, capabilities: ['storage'] };
   check('validatePlan: keeping the required capability validates', validatePlan(keptStorage, editWithAppliedSchema).ok);
+  const editOfAnAppWithNoData: GenerateRequest = { prompt: 'make the dice bigger', app: { manifest: { capabilities: [] }, schema: {}, appliedSchema: { collections: [] } } };
+  check('validatePlan: an app that stores nothing may be changed without storage', validatePlan(droppedStorage, editOfAnAppWithNoData).ok);
 }
 
 // ── §machine.ts — end to end against fakes ────────────────────────────────────

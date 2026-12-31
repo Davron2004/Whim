@@ -93,7 +93,7 @@ export interface CheckReport {
 }
 
 export interface CheckContext {
-  appliedSchema?: Record<string, unknown>;
+  appliedSchema?: AppliedSchema;
   /** `GenerateRequest.app.declaredFields`: burned ids no column holds yet (decision #82). */
   declaredFields?: readonly DeclaredField[];
   /** The storage surface of the source this candidate REPLACES — the drift baseline, and the same
@@ -422,23 +422,6 @@ async function failedAttempt(
   return { ok: false, error, yieldedTokens };
 }
 
-/** The wire's applied schema, structurally narrowed to the engine's type. The field is a free-form
- *  record on the wire, so a shape `burnedIdFloor` cannot read yields `undefined` — the JSON is
- *  still rendered, only the numeric floors are dropped. */
-function asAppliedSchema(raw: Record<string, unknown>): AppliedSchema | undefined {
-  const collections = raw.collections;
-  if (!Array.isArray(collections)) return undefined;
-  const readable = collections.every(
-    (c) =>
-      typeof c === 'object' &&
-      c !== null &&
-      typeof (c as AppliedSchema['collections'][number]).id === 'string' &&
-      Array.isArray((c as AppliedSchema['collections'][number]).active) &&
-      Array.isArray((c as AppliedSchema['collections'][number]).retired),
-  );
-  return readable ? (raw as unknown as AppliedSchema) : undefined;
-}
-
 /**
  * The burned-ID context both code-writing turns carry (spec "Generation allocates burned field IDs
  * above the accumulated floor"). The floor is STATED numerically per collection and computed with
@@ -451,10 +434,9 @@ function asAppliedSchema(raw: Record<string, unknown>): AppliedSchema | undefine
  */
 function schemaContextFor(request: GenerateRequest): string {
   const appliedSchema = request.app?.appliedSchema;
-  if (!appliedSchema || Object.keys(appliedSchema).length === 0) return '';
-  const applied = asAppliedSchema(appliedSchema);
+  if (!appliedSchema) return '';
   const declared = request.app?.declaredFields ?? [];
-  const burned = applied ? burnedSchema(applied, declared) : undefined;
+  const burned = burnedSchema(appliedSchema, declared);
   const floors = burned ? burnedIdFloor(burned) : {};
   return [
     `Applied schema (the storage identities the user's existing data already lives under): ${JSON.stringify(appliedSchema)}`,

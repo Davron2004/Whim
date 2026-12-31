@@ -524,7 +524,7 @@ async function testSizeAndValidationComeFirst(): Promise<void> {
 }
 
 async function testDeclaredFieldsValidated(): Promise<void> {
-  section('Generate admission: declaredFields outside the storage engine vocabulary is refused before admission');
+  section('Generate admission: an applied schema or declaredFields outside the storage engine vocabulary is refused before admission (#213)');
 
   invalidateCreditCache();
   const credit = sequencedCreditTransport([10, 10]);
@@ -537,17 +537,29 @@ async function testDeclaredFieldsValidated(): Promise<void> {
     },
   };
   const h = harness({ creditTransport: credit.transport, pipeline });
-  const editOf = (declaredFields: unknown): unknown => ({ prompt: 'add a total', app: { manifest: {}, schema: {}, appliedSchema: { collections: [] }, declaredFields } });
+  const editOf = (declaredFields: unknown, appliedSchema: unknown = { collections: [] }): unknown => ({ prompt: 'add a total', app: { manifest: {}, schema: {}, appliedSchema, declaredFields } });
   const field = (i: number): { collection: string; id: string; type: string } => ({ collection: 'c1', id: `f${i + 1}`, type: 'int' });
 
+  const collection = { id: 'c1', active: [{ id: 'f1', type: 'text' }], retired: [{ id: 'f2', type: 'int' }] };
+  const storeOf = (changes: Record<string, unknown>): unknown => ({ collections: [{ ...collection, ...changes }] });
+  const malformedStores: Array<[string, unknown]> = [
+    ['an applied schema with no collection list', { c1: { f1: 'text' } }],
+    ['a collection with no active columns', storeOf({ active: undefined })],
+    ['a collection with no retired columns', storeOf({ retired: undefined })],
+    ['a collection that is null', { collections: [null] }],
+    ['a stored collection id outside the burned-id alphabet', storeOf({ id: 'notes' })],
+    ['a column id outside the burned-id alphabet', storeOf({ active: [{ id: 'f1; DROP TABLE c1', type: 'text' }] })],
+    ['a retired column of an unknown type', storeOf({ retired: [{ id: 'f2', type: 'number' }] })],
+  ];
   const cases: Array<[string, unknown]> = [
     [`a list of ${MAX_DECLARED_FIELDS + 1}`, Array.from({ length: MAX_DECLARED_FIELDS + 1 }, (_, i) => field(i))],
     ['an id outside the burned-id alphabet', [{ collection: 'c1', id: 'f1; DROP TABLE c1', type: 'int' }]],
     ['a collection id outside the burned-id alphabet', [{ collection: 'notes', id: 'f1', type: 'int' }]],
     ['a type outside the closed field-type set', [{ collection: 'c1', id: 'f1', type: 'number' }]],
   ];
-  for (const [label, declaredFields] of cases) {
-    const res = await postGenerate(h.app, editOf(declaredFields), DEVICE_A);
+  const refused = [...cases.map(([label, declaredFields]) => [label, editOf(declaredFields)] as const), ...malformedStores.map(([label, store]) => [label, editOf([], store)] as const)];
+  for (const [label, request] of refused) {
+    const res = await postGenerate(h.app, request, DEVICE_A);
     eq(`${label}: status`, res.status, 400);
     const streamOpened = (res.headers.get('content-type') ?? '').includes('text/event-stream');
     check(`${label}: no SSE stream opened`, !streamOpened);
@@ -559,10 +571,11 @@ async function testDeclaredFieldsValidated(): Promise<void> {
   eq('no daily unit was consumed by them', await h.usageStore.generationUnits(AT_2200_UTC), 0);
 
   const full = Array.from({ length: MAX_DECLARED_FIELDS }, (_, i) => field(i));
-  const accepted = await postGenerate(h.app, editOf(full), DEVICE_A);
+  const accepted = await postGenerate(h.app, editOf(full, storeOf({})), DEVICE_A);
   eq('a list at the cap is admitted', accepted.status, 200);
   const events = await readEvents('a list at the cap', accepted);
   eq('the admitted stream carries exactly one terminal event', events.filter((e) => e.type === 'result' || e.type === 'failure').length, 1);
+  eq('and the applied schema as it was sent', seen[0]?.app?.appliedSchema, storeOf({}));
   eq('the pipeline sees the full declared list', seen[0]?.app?.declaredFields?.length, MAX_DECLARED_FIELDS);
 }
 

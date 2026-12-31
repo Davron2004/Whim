@@ -56,6 +56,7 @@ import { GenerationMachine, type CheckContext, type CheckStage } from '../src/ge
 import { parseJsonBlock } from '../src/generation/json-block';
 import { runStaticChecks } from '../../checks/index';
 import { FIELD_TYPES } from '../../src/host/storage-engine/contract';
+import type { AppliedSchema } from '../../src/host/storage-engine/schema';
 import { COPY } from '../../src/host/launcher/copy';
 import { TINT_NAMES } from '../../src/design/tokens';
 import { CHROME_NAMES, GLYPH_GROUPS, GLYPH_NAMES } from '../../src/design/icons/names';
@@ -355,13 +356,13 @@ const PREVIOUS_SOURCE = [
 /** Accumulated union with a single collection whose highest burned ordinal is 7 (spec scenario
  *  "The floor reaches the model"). Shaped as the storage engine's `AppliedSchema`, since that is
  *  what `burnedIdFloor` reads. */
-const APPLIED_SCHEMA = {
+const APPLIED_SCHEMA: AppliedSchema = {
   collections: [
     {
       id: 'c1',
       active: [
         { id: 'f1', type: 'text' },
-        { id: 'f7', type: 'number' },
+        { id: 'f7', type: 'int' },
       ],
       retired: [],
     },

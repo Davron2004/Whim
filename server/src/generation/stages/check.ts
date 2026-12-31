@@ -16,7 +16,6 @@
  */
 import { runStaticChecks } from '../../../../checks/index';
 import { TILE_DIAGNOSTIC_KINDS, type ExtractedManifest } from '../../../../checks/contract';
-import type { AppliedSchema } from '../../../../src/host/storage-engine/schema';
 import { log } from '../../logger';
 import type { CheckContext, CheckedManifest, CheckReport, CheckStage } from '../machine';
 import type { Diagnostic } from '@whim/contract';
@@ -60,10 +59,9 @@ const TILE_KINDS: ReadonlySet<string> = new Set(TILE_DIAGNOSTIC_KINDS);
 export function createCheckStage(): CheckStage {
   return {
     check(source: string, ctx: CheckContext): CheckReport {
-      const appliedSchema = ctx.appliedSchema as unknown as AppliedSchema | undefined;
       // Both edit-turn inputs are opt-in by input: `undefined` means "unconstrained" (a new app),
       // never a bug — passing them through untouched is this stage's whole job here.
-      const report = runStaticChecks(source, { appliedSchema, declaredFields: ctx.declaredFields, previousSurface: ctx.previousSurface });
+      const report = runStaticChecks(source, { appliedSchema: ctx.appliedSchema, declaredFields: ctx.declaredFields, previousSurface: ctx.previousSurface });
       // A tint or icon name is never an error and never costs a repair turn (generation-pipeline
       // "The delivered app record is harness-validated"): its warnings are recorded here, by kind,
       // and kept out of the diagnostics the machine's repair policy reads.

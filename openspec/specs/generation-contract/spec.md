@@ -79,11 +79,12 @@ exactly "the device has no original source for this app", and a conforming serve
 the supplied `manifest`/`appliedSchema` rather than treat compiled output as source. `manifest` and
 `schema` remain required within `app`.
 
-`app.appliedSchema` SHALL be an optional record carrying the **accumulated** applied-schema union of the
+`app.appliedSchema` SHALL be optional, carrying the **accumulated** applied-schema union of the
 database the app writes to — the storage group's `_meta` union, not the app's own snapshot artifact
 (decision #52 D5). It is the diff baseline the harness's schema checks run against and the source of the
 burned-ID allocation floor; when it is absent the baseline is the empty applied schema. It SHALL hold only
-what the database holds.
+what the database holds, as the storage engine keeps it: `collections`, each with its burned `id` and its `active` and `retired` columns of
+`{ id, type }`. A request with any other shape is refused as `invalid_request` before admission.
 
 `app.declaredFields` SHALL be an optional list of `{ collection, id, type }`: the fields a saved version of
 the app (or of an app sharing its store) declares that `appliedSchema` does not hold — a version delivered
@@ -94,7 +95,8 @@ server built before the field strips it, since `app` is not strict, and checks a
 Each `collection` and `id` SHALL be a burned id in the storage engine's alphabet (one lowercase letter, then
 digits) and each `type` one of the engine's closed field types, both taken from the engine's own contract,
 and the list SHALL hold at most 512 entries; a request outside these bounds is refused as `invalid_request`
-before admission, with no stream opened.
+before admission, with no stream opened. A device that finds more than 512 SHALL send the newest 512 (newer versions first, then higher ids)
+and log one warning, so the app can still be changed.
 
 #### Scenario: Edit flow carries full source
 - **WHEN** a client builds a `GenerateRequest` for editing an existing app whose original source it holds
@@ -116,6 +118,14 @@ before admission, with no stream opened.
 #### Scenario: Declared fields outside the engine's vocabulary are refused
 - **WHEN** a `GenerateRequest` carries more than 512 declared fields, a declared id or collection outside the burned-id alphabet, or a declared type outside the closed field-type set
 - **THEN** the server answers one `400` `invalid_request` before admission, opens no stream and spends no generation
+
+#### Scenario: A malformed applied schema is refused
+- **WHEN** a `GenerateRequest` carries an `appliedSchema` with no collection list, a collection without its columns, or an id or type outside the engine's vocabulary
+- **THEN** the server answers one `400` `invalid_request` before admission
+
+#### Scenario: An app with a long history can still be changed
+- **WHEN** the saved versions of an app declare 513 fields its database does not hold
+- **THEN** the device sends the newest 512 and logs one warning, and the request is admitted
 
 #### Scenario: A generation carries the answers the user gave
 - **WHEN** a client builds a `GenerateRequest` after a clarify exchange the user answered
