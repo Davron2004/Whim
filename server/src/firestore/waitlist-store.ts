@@ -14,8 +14,9 @@
  * removed with its fingerprint kept or refused as `suppressed`, never as a row beside its
  * fingerprint. Concurrent signups of one address report `stored` exactly once and the first
  * signup's `createdAt` survives. A document without `updatesOptIn` was written by the opt-out-model
- * code: it reads through `waitlistRowFromLegacy` and its first write rewrites it whole. Every write
- * also sets `updatesOptOut` to `!updatesOptIn`, the shadow a rolled-back revision reads.
+ * code: it reads through `waitlistRowFromLegacy` and its first write rewrites it whole. Some documents
+ * still carry an `updatesOptOut` from the time every write also set it. On a document that has
+ * `updatesOptIn` no revision since the opt-in model reads it, and the next write drops it.
  */
 import { createHash } from 'node:crypto';
 import type { DocumentData, DocumentReference, Firestore } from '@google-cloud/firestore';
@@ -60,11 +61,9 @@ interface WaitlistDoc {
   updatesConsentAt: number | null;
   updatesConsentNoticeId: string | null;
   updatesWithdrawnAt: number | null;
-  /** The rollback shadow: always `!updatesOptIn`, never read. */
-  updatesOptOut: boolean;
 }
 
-/** The document `row` is stored as, with its rollback shadow. */
+/** The document `row` is stored as. */
 export function waitlistDocOf(row: WaitlistRow): WaitlistDoc {
   return {
     email: row.email,
@@ -76,7 +75,6 @@ export function waitlistDocOf(row: WaitlistRow): WaitlistDoc {
     updatesConsentAt: row.updatesConsentAt,
     updatesConsentNoticeId: row.updatesConsentNoticeId,
     updatesWithdrawnAt: row.updatesWithdrawnAt,
-    updatesOptOut: !row.updatesOptIn,
   };
 }
 

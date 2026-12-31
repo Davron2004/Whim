@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { check, eq, section } from './harness';
-import { LEGACY_ROWS, LEGACY_SIGNUPS, LEGACY_T0, createLegacySqliteSchema, legacySqliteUpsert } from './waitlist-legacy-fixtures';
+import { LEGACY_ROWS, LEGACY_SIGNUPS, LEGACY_T0, createLegacySqliteSchema, legacySqliteUpsert, readdOptOutColumn } from './waitlist-legacy-fixtures';
 import { runMigrateWaitlist, type MigrateConfig } from '../src/admin/migrate-waitlist';
 import { NodeSqliteWaitlistStore, WRITTEN_REQUEST_NOTICE_ID, readWaitlistFile, waitlistFingerprint, type WaitlistRow } from '../src/waitlist/store';
 
@@ -142,7 +142,7 @@ async function testApplyThenRerun(): Promise<void> {
       legacyRaw.map(({ email, platform, notice_id, created_at, updated_at }) => ({ email, platform, notice_id, created_at, updated_at })),
     );
     check('  ... and is stored in the opt-in model, not left to the read mapping', migratedRaw.every((row) => row.updates_opt_in === 0), JSON.stringify(migratedRaw));
-    check('  ... with the rollback shadow saying "no updates" for every row', migratedRaw.every((row) => row.updates_opt_out === 1), JSON.stringify(migratedRaw));
+    check('  ... with the opt-out column gone', migratedRaw.every((row) => !('updates_opt_out' in row)), JSON.stringify(migratedRaw));
 
     const migrated = fileHashes(dataDir);
     const second = await runMigrateWaitlist(['--apply'], config(dataDir));
@@ -196,6 +196,7 @@ async function testUnmigratedRow(): Promise<void> {
     await runMigrateWaitlist(['--apply'], config(dataDir));
     const late = { email: 'late-tick@example.com', platform: 'android' as const, updatesOptOut: true, noticeId: 'beta-1', now: LEGACY_T0 + DAY_MS };
     const rolledBack = new DatabaseSync(file);
+    readdOptOutColumn(rolledBack);
     legacySqliteUpsert(rolledBack, late);
     rolledBack.close();
     const lateRow: WaitlistRow = { email: late.email, platform: late.platform, noticeId: late.noticeId, createdAt: late.now, updatedAt: late.now, updatesOptIn: false, updatesConsentAt: null, updatesConsentNoticeId: null, updatesWithdrawnAt: late.now };

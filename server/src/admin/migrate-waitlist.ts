@@ -11,8 +11,8 @@
  * Without `--apply` it only reads: Firestore through plain reads, SQLite through a read-only
  * connection (opening the SQLite store would convert the file). With `--apply`:
  * - **Firestore:** each legacy document is rewritten in its own transaction that re-reads it and
- *   skips it unless it is still legacy. The update writes only the consent fields and the rollback
- *   shadow, so email, platform, notice id and both timestamps are never written at all.
+ *   skips it unless it is still legacy, and is written whole, as any store write does: the fields
+ *   just read, the consent they map to, and no opt-out field.
  * - **SQLite:** the store's own open-time conversion runs: one write transaction that selects the
  *   rows still legacy and converts them (`NodeSqliteWaitlistStore`). The store is opened only when
  *   the read found a legacy row, so an apply with nothing to migrate leaves the file untouched.
@@ -35,6 +35,7 @@ import {
   NodeSqliteWaitlistStore,
   byCreated,
   isWaitlistPlatform,
+  selectWaitlistRows,
   waitlistFingerprinter,
   waitlistRowFromLegacy,
   type WaitlistRow,
@@ -116,10 +117,6 @@ function isReadable(stored: StoredRow): stored is ReadableRow {
   return 'row' in stored;
 }
 
-/** The consent columns of a `waitlist.db` written by the opt-in-model store. */
-const SQLITE_CONSENT_COLUMNS = 'updates_opt_in, updates_consent_at, updates_consent_notice_id, updates_withdrawn_at';
-const SQLITE_NO_CONSENT_COLUMNS = 'NULL AS updates_opt_in, NULL AS updates_consent_at, NULL AS updates_consent_notice_id, NULL AS updates_withdrawn_at';
-
 interface SqliteRaw {
   email: unknown;
   platform: unknown;
@@ -164,9 +161,7 @@ function sqliteTarget(dbPath: string, fingerprintKey: string): MigrationTarget {
   const read = (): Promise<StoredRow[]> => {
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      const columns = new Set((db.prepare('PRAGMA table_info(waitlist)').all() as unknown as { name: string }[]).map((column) => column.name));
-      const consent = columns.has('updates_opt_in') ? SQLITE_CONSENT_COLUMNS : SQLITE_NO_CONSENT_COLUMNS;
-      const raws = db.prepare(`SELECT email, platform, updates_opt_out, notice_id, created_at, updated_at, ${consent} FROM waitlist`).all() as unknown as SqliteRaw[];
+      const raws = db.prepare(selectWaitlistRows(db)).all() as unknown as SqliteRaw[];
       return Promise.resolve(raws.map((raw) => parseStored(String(raw.email), sqliteRecord(raw), fingerprint)));
     } finally {
       db.close();
@@ -189,18 +184,6 @@ function sqliteTarget(dbPath: string, fingerprintKey: string): MigrationTarget {
   };
 }
 
-/** The fields a migration writes on a legacy document: the consent fields and the rollback shadow. */
-function consentFieldsOf(row: WaitlistRow): Record<string, unknown> {
-  const doc = waitlistDocOf(row);
-  return {
-    updatesOptIn: doc.updatesOptIn,
-    updatesConsentAt: doc.updatesConsentAt,
-    updatesConsentNoticeId: doc.updatesConsentNoticeId,
-    updatesWithdrawnAt: doc.updatesWithdrawnAt,
-    updatesOptOut: doc.updatesOptOut,
-  };
-}
-
 function firestoreTarget(db: Firestore, root: FirestoreRoot, database: string, fingerprintKey: string): MigrationTarget {
   const fingerprint = waitlistFingerprinter(fingerprintKey);
   const collection = root.collection(WAITLIST_COLLECTION);
@@ -219,7 +202,7 @@ function firestoreTarget(db: Firestore, root: FirestoreRoot, database: string, f
           const current = parseStored(key, snapshot.data() ?? {}, fingerprint);
           if (!isReadable(current)) return 'not-migrated';
           if (!current.legacy) return 'already-migrated';
-          tx.update(ref, consentFieldsOf(current.row));
+          tx.set(ref, waitlistDocOf(current.row));
           return 'migrated';
         });
         outcomes.set(key, outcome);
