@@ -148,6 +148,12 @@ export class PendingBuildStore {
     }
   }
 
+  /** Whether anything is stored under this id, readable or not (`get` reads an unreadable record as
+   *  absent): what a deletion reads back. */
+  has(id: string): boolean {
+    return this.kv.getString(PENDING_KEY(id)) != null;
+  }
+
   /** Create a fresh `building` record and return it. Appends `id` to the order (newest-first: new
   *  ids are unshifted, so `list()` needs no separate sort). Re-creating an id that already
   *  exists overwrites the record in place without duplicating the order entry — unless that id's
@@ -303,7 +309,7 @@ export class PendingBuildStore {
    *  was never present. */
   delete(id: string): void {
     this.kv.delete(PENDING_KEY(id));
-    if (this.get(id) != null) return;
+    if (this.has(id)) return;
     this.writeOrder(this.readOrder().filter((x) => x !== id));
     if (this.readOrder().includes(id)) return;
     this.current.delete(id);

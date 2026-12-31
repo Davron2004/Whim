@@ -88,6 +88,8 @@ export const COPY = {
   discardedToast: 'Discarded',
   /** An Undo that found nothing to restore: said in the system's voice, never silence. */
   undoTooLateToast: 'Too late to undo.',
+  /** A Delete or Discard storage would not write down: nothing was hidden and nothing will go. */
+  removeFailed: 'Couldn’t remove this right now.',
   copyMadeToast: 'Copy made',
   copyFailedToast: 'Couldn’t make the copy. Your app is unchanged.',
   copyQuestionTitle: 'Copy the data, or start fresh?',
@@ -554,7 +556,7 @@ export const COPY_KINDS: Readonly<Record<keyof typeof COPY, CopyKind>> = {
   tileMaking: 'prose', tileStuck: 'prose', tileQueued: 'prose', tileFailed: 'prose', tileStopped: 'prose', tileNeedsUpdate: 'prose',
   tileChanging: 'prose', tileChangeFailed: 'prose', tileCopy: 'prose', appUnnamed: 'prose', tileHintOpens: 'prose', tileHintProgress: 'prose',
   tileHintFailure: 'prose', tileHintUpdate: 'prose', tileHintOlder: 'prose', tileMenuAction: 'control', olderTitle: 'prose',
-  toastUndo: 'control', discardedToast: 'prose', undoTooLateToast: 'prose', copyMadeToast: 'prose', copyFailedToast: 'prose',
+  toastUndo: 'control', discardedToast: 'prose', undoTooLateToast: 'prose', removeFailed: 'prose', copyMadeToast: 'prose', copyFailedToast: 'prose',
   copyQuestionTitle: 'prose', copyQuestionData: 'control', copyQuestionFresh: 'control', copyQuestionFreshSubtitle: 'prose',
   copyQuestionHiddenData: 'prose', copyNoRoomToast: 'prose', copyUnreadableToast: 'prose', copyDataFailedToast: 'prose',
   customizeTitle: 'prose', customizeTintHeader: 'prose', customizeGlyphHeader: 'prose', customizeSearchLabel: 'control',

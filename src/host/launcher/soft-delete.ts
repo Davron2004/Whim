@@ -51,6 +51,21 @@ export class PurgeWindows {
     this.start({ kind: 'attempt', id: run.id, createdAt: run.createdAt });
   }
 
+  /** Discard several at once: all of them hidden, or, when one's marker cannot be written, none (it
+   *  rejects with that failure). */
+  armAttempts(runs: readonly PurgedRun[]): void {
+    const armed: PurgedRun[] = [];
+    try {
+      for (const run of runs) {
+        this.armAttempt(run);
+        armed.push(run);
+      }
+    } catch (error) {
+      for (const run of armed) this.undo('attempt', run.id);
+      throw error;
+    }
+  }
+
   /** Undo. True when the purge was cancelled; false when none was open or it is already running. */
   undo(kind: PurgeKind, id: string): boolean {
     const key = windowKey(kind, id);

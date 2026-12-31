@@ -1608,13 +1608,14 @@ function LauncherShell({
   const historyBack = (on: HistoryScreenState) => (on.from === 'app' ? () => backFromHistoryToApp(on) : backFromHistoryToHome);
 
   /** Delete and Discard hide at once and complete when their Undo toast ends (`soft-delete.ts`):
-   *  Home calls the `Settle` pair then. An Undo answers whether it restored everything. */
+   *  Home calls the `Settle` pair then. An Undo answers whether it restored everything. Arming one
+   *  that storage will not write down throws, with everything as it was. */
   const onDelete = (app: InstalledApp) => purgeWindows.armApp(app);
   const onUndoDelete = (app: InstalledApp) => purgeWindows.undo('app', app.id);
   const onSettleDelete = (app: InstalledApp) => {
     purgeWindows.finish('app', app.id).catch(() => undefined);
   };
-  const onDiscard = (recs: readonly PendingBuildRecord[]) => recs.forEach((rec) => purgeWindows.armAttempt(rec));
+  const onDiscard = (recs: readonly PendingBuildRecord[]) => purgeWindows.armAttempts(recs);
   const onUndoDiscard = (recs: readonly PendingBuildRecord[]) =>
     recs.map((rec) => purgeWindows.undo('attempt', rec.id)).every(Boolean);
   const onSettleDiscard = (recs: readonly PendingBuildRecord[]) => {
@@ -2408,7 +2409,7 @@ function LauncherShell({
    *  removes what is left (`completeInterruptedPurges`, which spares a later run of the same id).
    *  Whether anything was left. */
   const purgeLeftover = (run: PendingBuildRecord): boolean => {
-    if (pending.get(run.id) == null && journal.get(run.id) == null) return false;
+    if (!pending.has(run.id) && !journal.has(run.id)) return false;
     try {
       purges.armAttempt(run);
     } catch (error) {
@@ -3346,13 +3347,13 @@ function LauncherShell({
   /** Discard on a Failure page: the page closes, onto Home or onto the running app it was over, and the
    *  attempt goes the way Home's Discard sends it (`soft-delete.ts`), hidden at once and purged, record
    *  and journal, when the "Discarded" toast's 6 s Undo ends. A discard that cannot be armed changes
-   *  nothing: the page stays. */
-  const onDiscardFromFailure = (rec: PendingBuildRecord) => {
+   *  nothing: it answers false, and the page stays and says so. */
+  const onDiscardFromFailure = (rec: PendingBuildRecord): boolean => {
     try {
       onDiscard([rec]);
     } catch (error) {
       log.warn(CHANNELS.gen, 'discard could not be armed', { operation: 'discard-pending', ...errorFields(error) });
-      return;
+      return false;
     }
     if (running === null) goHome();
     else setScreen(running);
@@ -3367,6 +3368,7 @@ function LauncherShell({
       },
       onEnd: () => onSettleDiscard([rec]),
     });
+    return true;
   };
 
   /** Retry from a hydrated failure screen: a NEW generation from the record's stored prompt,

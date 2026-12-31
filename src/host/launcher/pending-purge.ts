@@ -178,7 +178,7 @@ function heldByLaterRun(pending: PendingBuildStore, marker: PurgeMarker): boolea
 
 /**
  * Remove an attempt: its record and order entry, then its journal, each tried whatever
- * the other did, then read back. Anything still there (a removal that threw, or one the store
+ * the other did, then read back. Anything still there, unreadable included, (a removal that threw, or one the store
  * reported and did not do) throws, so the marker stays armed, the attempt stays hidden, and a later
  * launch finishes it. Once everything reads back gone, the store's in-memory view of the attempt (a
  * failure this process could not persist) goes too, so nothing brings the tile back.
@@ -196,9 +196,9 @@ function removeAttempt({ pending, journal }: PurgeDeps, id: string): void {
     errors.push(e instanceof Error ? e.message : String(e));
   }
   const left = [
-    ...(pending.get(id) == null ? [] : ['record']),
+    ...(pending.has(id) ? ['record'] : []),
     ...(pending.isOrderExcluded(id) ? [] : ['order entry']),
-    ...(journal.get(id) == null ? [] : ['journal']),
+    ...(journal.has(id) ? ['journal'] : []),
   ];
   if (left.length > 0) {
     const why = errors.length > 0 ? ` (${errors.join('; ')})` : '';

@@ -153,7 +153,7 @@ export async function runFailureScreenTests(h: Harness): Promise<void> {
   await h.test('page: a provider outage shows the server’s sentence verbatim with Try again, and offers no report from the page', async () => {
     const sentence = 'The AI service Whim uses is having trouble right now. It’s not something you did. Please try again in a little while.';
     const reportable = /report/i;
-    await withFailurePage({ kind: 'other', reason: sentence, rephraseHelps: false, diagnostics: [], onDismiss: () => {} }, async (shown, calls, tree) => {
+    await withFailurePage({ kind: 'other', reason: sentence, rephraseHelps: false, diagnostics: [], onDismiss: () => true }, async (shown, calls, tree) => {
       h.ok(shown().includes(sentence), 'the sentence reads verbatim');
       h.eq(buttonLabels(tree).filter((label) => reportable.test(label)), [], 'no control on the page names a report');
       h.ok(!reportable.test(shown()), 'and no text invites one');
@@ -166,7 +166,7 @@ export async function runFailureScreenTests(h: Harness): Promise<void> {
   await h.test('page: needing a newer Whim says so, keeps what is safe and Discard, and Update Whim opens Whim’s own store listing', async () => {
     let notNow = 0;
     const opened = Linking.opened.length;
-    await withFailurePage({ kind: 'needs-update', reason: 'This app uses something only a newer Whim has.', rephraseHelps: false, changing: true, onNotNow: () => { notNow++; }, onDismiss: () => {} }, async (shown, calls, tree) => {
+    await withFailurePage({ kind: 'needs-update', reason: 'This app uses something only a newer Whim has.', rephraseHelps: false, changing: true, onNotNow: () => { notNow++; }, onDismiss: () => true }, async (shown, calls, tree) => {
       h.eq([tree.root.findByType(Ember).props.state, shown().includes(COPY.failureTitle)], ['out', true], 'the ember out and "Couldn’t make this"');
       h.ok(shown().includes('Finishing this needs the latest Whim.'), 'the sentence system.md §8 gives it');
       h.ok(shown().includes(COPY.failureCurrentVersionWorks) && shown().includes(COPY.actionDiscard), 'what is safe, and Discard');
@@ -204,7 +204,7 @@ export async function runFailureScreenTests(h: Harness): Promise<void> {
 
   await h.test('discard: in the body when there is an attempt to discard, and nowhere when there is not', async () => {
     let dismissed = 0;
-    await withFailurePage({ onDismiss: () => { dismissed++; } }, async (_shown, calls, tree) => {
+    await withFailurePage({ onDismiss: () => { dismissed++; return true; } }, async (_shown, calls, tree) => {
       const discard = tree.root.findAll((n) => n.props.label === COPY.actionDiscard && n.props.variant === 'danger');
       h.eq(discard.length, 1, 'a danger Discard');
       await press(button(tree, COPY.actionDiscard));

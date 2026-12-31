@@ -3,7 +3,8 @@
  *  leaves in storage, and two attempts running at once. */
 import TestRenderer from 'react-test-renderer';
 import { Harness } from './harness';
-import { COPY } from '../copy';
+import { COPY, tileOlderLine } from '../copy';
+import type { KVBackend } from '../../version-store';
 import HomeScreen from '../HomeScreen';
 import MakingPage from '../MakingPage';
 import ReadyPage from '../ReadyPage';
@@ -857,7 +858,7 @@ export async function runAttemptLifecycleUiTests(h: Harness): Promise<void> {
     });
   });
 
-  await h.test('discard: a Discard whose marker cannot be written leaves the Failure page and the attempt as they were', async () => {
+  await h.test('discard: a Discard whose marker cannot be written leaves the Failure page and the attempt as they were, and the page says so', async () => {
     await withLauncher({ prepare: savedFailure, server: () => json({}) }, async ({ tree, kv }) => {
       await openPending(tree, ghosts(tree)[0]);
       const clearWriteFailure = failNativeStorageWritesWhen(({ id, key }) => id === 'whim.launcher' && key.startsWith('purge:'));
@@ -866,6 +867,7 @@ export async function runAttemptLifecycleUiTests(h: Harness): Promise<void> {
         h.ok(on(tree, FailurePage), 'the page stays');
         h.eq(toastOf(tree), null, 'no Undo is offered for a discard that was never armed');
         h.eq(new PendingPurgeStore(kv).list(), [], 'nothing is armed');
+        h.ok(textOf(tree.root.findByType(FailurePage)).includes(COPY.removeFailed), 'the page itself says it couldn’t: a toast would be under its sheet');
       } finally {
         clearWriteFailure();
       }
@@ -873,6 +875,66 @@ export async function runAttemptLifecycleUiTests(h: Harness): Promise<void> {
       h.eq(ghosts(tree).map((ghost) => [ghost.id, ghost.state]), [['failed', 'failed']], 'its tile is still there');
       h.ok(kv.getString('pending:failed') != null && kv.getString(JOURNAL_KEY('failed')) != null, 'with its record and journal');
     });
+  });
+
+  await h.test('discard: from Home, a Discard whose marker cannot be written says so and hides nothing, one attempt or several', async () => {
+    const old = Date.now() - 48 * 60 * 60 * 1000;
+    const prepare = (kv: KVBackend) => {
+      const pending = new PendingBuildStore(kv);
+      for (const id of ['old-1', 'old-2', 'fresh']) {
+        pending.create({ id, prompt: `A ${id} timer`, workingTitle: id });
+        pending.setFailed(id, { reason: 'It did not build.' });
+        if (id !== 'fresh') kv.set(`pending:${id}`, JSON.stringify({ ...pending.get(id), createdAt: old }));
+      }
+    };
+    await withLauncher({ prepare, server: () => json({}) }, async ({ tree, kv }) => {
+      const before = tileLabels(tree);
+      const refuseMarkers = (refused: (key: string) => boolean) =>
+        failNativeStorageWritesWhen(({ id, key }) => id === 'whim.launcher' && key.startsWith('purge:') && refused(key));
+      let written = 0;
+      const cases = [
+        { name: 'Fresh timer', action: COPY.actionDiscard, refused: () => true },
+        // The second of the two markers is the one refused.
+        { name: tileOlderLine(2), action: COPY.actionDiscardAll, refused: () => { written += 1; return written === 2; } },
+      ];
+      for (const { name, action, refused } of cases) {
+        const restore = refuseMarkers(refused);
+        try {
+          await longPress(tree, name);
+          await chooseRow(tree, action);
+        } finally {
+          restore();
+        }
+        h.eq(toastOf(tree), { message: COPY.removeFailed }, `${action}: the toast says it couldn’t, with nothing to undo`);
+        h.eq(tileLabels(tree), before, `${action}: every tile is where it was`);
+        h.eq(new PendingPurgeStore(kv).list(), [], `${action}: nothing is armed, so nothing goes at the next launch either`);
+      }
+      await longPress(tree, 'Fresh timer');
+      await chooseRow(tree, COPY.actionDiscard);
+      h.eq(toastOf(tree)?.action, COPY.toastUndo, 'once storage takes it, Discard works');
+    });
+  });
+
+  await h.test('discard: a corrupt journal, or record, that storage would not remove keeps the discard armed; the next launch finishes it', async () => {
+    for (const corrupt of ['journal:failed', 'pending:failed']) {
+      await withLauncher({ prepare: savedFailure, server: () => json({}) }, async ({ tree, kv, clock }) => {
+        await openPending(tree, ghosts(tree)[0]);
+        await press(button(tree, COPY.actionDiscard));
+        kv.set(corrupt, '{"cut off');
+        const restore = failNativeStorageRemovalsWhen(({ id, key }) => (id === 'whim.launcher' && key === corrupt ? 'return-false' : undefined));
+        try {
+          await runOutUndo(tree, clock);
+        } finally {
+          restore();
+        }
+        h.ok(kv.getString(corrupt) != null, `precondition: storage kept ${corrupt}`);
+        h.ok(new PendingPurgeStore(kv).has('attempt', 'failed'), `${corrupt} left behind keeps the discard armed, unreadable as it is`);
+        await unmountScreen(tree);
+        await afterRelaunch(async () => {
+          h.eq(kv.getAllKeys().filter((key) => key.endsWith(':failed')), [], 'the next launch leaves nothing of the attempt');
+        });
+      });
+    }
   });
 
   await h.test('discard: a native false-return pending removal keeps the discarded tile hidden on its marker, and the next launch finishes it', async () => {
