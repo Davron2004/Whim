@@ -56,11 +56,23 @@ The runtime SHALL mount the mini-app inside a runtime-owned error boundary and, 
 - **THEN** the realm posts one trusted `render` error frame
 
 ### Requirement: Screen content clears the host's bottom chrome
-The SDK's `Screen` SHALL add the host-supplied bottom inset to the bottom padding of its scrollable content, so the last element can scroll fully above the host's overlay; generated code SHALL NOT receive the inset value.
+The runtime SHALL keep the host-supplied bottom inset free at the end of whatever a mini-app renders, so its last element can scroll fully above the host's overlay: the SDK's `Screen` and `Modal` add it to their own bottom padding, and the runtime root keeps it for content outside a `Screen`, never both. A `Modal` SHALL scroll to its last element, never cut it off. Generated code SHALL NOT receive the inset value.
 
 #### Scenario: Long screen
 - **WHEN** a mini-app's `Screen` content is scrolled to its end
 - **THEN** its last element sits entirely above the orb's footprint
+
+#### Scenario: Long list without a Screen
+- **WHEN** a mini-app's screen renders a long list with no `Screen` around it, or beside one, and it is scrolled to its end
+- **THEN** the last row sits entirely above the orb's footprint
+
+#### Scenario: Long list in a Modal
+- **WHEN** a `Modal` holds a list taller than the sheet and is scrolled to its end
+- **THEN** the last row is whole and sits above the orb's footprint
+
+#### Scenario: Short screen
+- **WHEN** a `Screen`'s content is shorter than the phone
+- **THEN** the page does not scroll
 
 #### Scenario: No inset supplied
 - **WHEN** the host supplies no inset
