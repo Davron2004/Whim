@@ -25,6 +25,16 @@ export { formatMarkdownReport } from './report';
 
 const DEFAULT_TIMEOUT_MS = 900_000;
 
+/** Pauses between a refusal and the next post. A test passes one that takes no time. */
+export type Pause = (ms: number) => Promise<void>;
+
+/** Refusals that say "not now" rather than anything about the case, and how long `--retries` waits when
+ *  the server names no time: the check behind `policy_unavailable` is worth asking again at once. */
+const NOT_NOW: Readonly<Record<string, number>> = { policy_unavailable: 0, provider_unavailable: 5000, server_busy: 5000 };
+
+/** The longest `Retry-After` worth waiting out. The server's daily limit names the next midnight. */
+const MAX_PAUSE_MS = 300_000;
+
 /** The one phase a run can stop after: a clarify rate check never pays for a build. */
 export type StopAfter = 'clarify';
 
@@ -40,6 +50,8 @@ export interface FlowbenchArgs {
   stopAfter?: StopAfter;
   saveSources?: string;
   jsonPath?: string;
+  /** `--inputs <report.json>`: build from what that run recorded, without clarify or rewrite. */
+  inputsPath?: string;
 }
 
 /** What one run needs beyond its case, shared by every run of a benchmark. */
@@ -48,12 +60,17 @@ interface RunOptions {
   saveSources?: string;
   stopAfter?: StopAfter;
   timeoutMs: number;
+  pause: Pause;
+  /** By case id: the inputs to build from instead of asking for them. */
+  inputs?: ReadonlyMap<string, Preparation>;
 }
 
 interface RawResponse {
   status: number;
   body: string;
   durationMs: number;
+  /** `Retry-After`, when the server sent one. */
+  retryAfterMs?: number;
 }
 
 interface ObservedEvent {
@@ -81,7 +98,7 @@ function positiveInt(name: string, raw: string | undefined, allowZero = false): 
 
 function valueForFlag(argv: readonly string[]): Map<string, string> {
   const values = new Map<string, string>();
-  const known = new Set(['url', 'eval-set', 'cases', 'parallel', 'retries', 'repeat', 'stop-after', 'save-sources', 'json']);
+  const known = new Set(['url', 'eval-set', 'cases', 'parallel', 'retries', 'repeat', 'stop-after', 'save-sources', 'json', 'inputs']);
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     if (!flag?.startsWith('--')) throw new Error(`unexpected argument: ${flag ?? ''}`);
@@ -113,6 +130,8 @@ export function parseArgs(argv: readonly string[]): FlowbenchArgs {
   const repeat = positiveInt('repeat', values.get('repeat') ?? '1');
   const stopAfter = stopAfterValue(values.get('stop-after'));
   const saveSources = values.get('save-sources');
+  const inputsPath = values.get('inputs');
+  if (inputsPath !== undefined && stopAfter !== undefined) throw new Error('--inputs skips clarify, so it cannot be combined with --stop-after clarify');
   if (saveSources !== undefined && repeat > 1) throw new Error('--save-sources keeps one source per case, so it cannot be combined with --repeat above 1');
   if (saveSources !== undefined && stopAfter !== undefined) throw new Error('--save-sources has nothing to save with --stop-after clarify: no run builds an app');
   return {
@@ -125,6 +144,7 @@ export function parseArgs(argv: readonly string[]): FlowbenchArgs {
     ...(stopAfter === undefined ? {} : { stopAfter }),
     saveSources,
     jsonPath: values.get('json'),
+    inputsPath,
   };
 }
 
@@ -162,8 +182,33 @@ function apiErrorFrom(text: string, status: number): ApiError {
   };
 }
 
-function isPolicyUnavailable(response: RawResponse): boolean {
-  return response.status === 503 && apiErrorFrom(response.body, response.status).error === 'policy_unavailable';
+/** How long to wait before posting a refused phase again, or `undefined` when its answer stands. */
+function pauseBeforeRetry(response: RawResponse): number | undefined {
+  if (response.status !== 503 && response.status !== 429) return undefined;
+  const fallbackMs = NOT_NOW[apiErrorFrom(response.body, response.status).error];
+  if (fallbackMs === undefined) return undefined;
+  const pauseMs = response.retryAfterMs ?? fallbackMs;
+  return pauseMs <= MAX_PAUSE_MS ? pauseMs : undefined;
+}
+
+function retryAfterOf(response: Response): { retryAfterMs?: number } {
+  const seconds = Number(response.headers.get('retry-after') ?? Number.NaN);
+  return Number.isFinite(seconds) && seconds >= 0 ? { retryAfterMs: seconds * 1000 } : {};
+}
+
+/** Posts a phase until its answer stands or the retries run out. `started` moves with every pause, so a
+ *  phase's times cover its attempts and never the wait for a provider to come back. */
+async function withRetries<T extends { response: RawResponse }>(send: (started: number) => Promise<T>, { retries: allowed, pause }: RunOptions): Promise<{ attempt: T; retries: number; durationMs: number }> {
+  let started = performance.now();
+  for (let retries = 0; ; retries += 1) {
+    const attempt = await send(started);
+    const durationMs = Math.round(performance.now() - started);
+    const pauseMs = retries < allowed ? pauseBeforeRetry(attempt.response) : undefined;
+    if (pauseMs === undefined) return { attempt, retries, durationMs };
+    const pausedAt = performance.now();
+    await pause(pauseMs);
+    started += performance.now() - pausedAt;
+  }
 }
 
 async function post(url: string, body: unknown, deviceId: string, timeoutMs: number): Promise<RawResponse> {
@@ -175,23 +220,16 @@ async function post(url: string, body: unknown, deviceId: string, timeoutMs: num
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    return { status: response.status, body: await response.text(), durationMs: Math.round(performance.now() - started) };
+    return { status: response.status, body: await response.text(), durationMs: Math.round(performance.now() - started), ...retryAfterOf(response) };
   } catch (error) {
     const hint = error instanceof Error ? error.message : String(error);
     return { status: 0, body: JSON.stringify({ error: 'network_error', hint }), durationMs: Math.round(performance.now() - started) };
   }
 }
 
-async function postWithRetries(url: string, body: unknown, deviceId: string, retriesAllowed: number, timeoutMs: number): Promise<RawResponse & { retries: number }> {
-  const started = performance.now();
-  let retries = 0;
-  for (;;) {
-    const response = await post(url, body, deviceId, timeoutMs);
-    if (!isPolicyUnavailable(response) || retries >= retriesAllowed) {
-      return { ...response, durationMs: Math.round(performance.now() - started), retries };
-    }
-    retries += 1;
-  }
+async function postWithRetries(url: string, body: unknown, deviceId: string, options: RunOptions): Promise<RawResponse & { retries: number }> {
+  const { attempt, retries, durationMs } = await withRetries(async () => ({ response: await post(url, body, deviceId, options.timeoutMs) }), options);
+  return { ...attempt.response, durationMs, retries };
 }
 
 function parseClarify(text: string): ClarifyResponse | undefined {
@@ -250,7 +288,7 @@ async function generateAttempt(url: string, body: unknown, deviceId: string, ove
   }
   if (response.status !== 200) {
     return {
-      response: { status: response.status, body: await response.text(), durationMs: Math.round(performance.now() - responseStarted) },
+      response: { status: response.status, body: await response.text(), durationMs: Math.round(performance.now() - responseStarted), ...retryAfterOf(response) },
       events: [],
     };
   }
@@ -319,106 +357,96 @@ function stageTimings(events: readonly ObservedEvent[]): { stages: StageTiming[]
   return { stages, repairs, lastDoneMs };
 }
 
-// eslint-disable-next-line sonarjs/cognitive-complexity -- retries and terminal variants map directly to the benchmark report
-async function generateWithRetries(baseUrl: string, body: unknown, deviceId: string, retriesAllowed: number, timeoutMs: number): Promise<GenerateReport & { app?: WireAppRecord }> {
-  const started = performance.now();
-  let retries = 0;
-  for (;;) {
-    const attempt = await generateAttempt(`${baseUrl}/v1/generate`, body, deviceId, started, timeoutMs);
-    if (isPolicyUnavailable(attempt.response) && retries < retriesAllowed) {
-      retries += 1;
-      continue;
-    }
-    const timings = stageTimings(attempt.events);
-    const terminal = attempt.terminal;
-    let error: ApiError | undefined;
-    if (attempt.response.status !== 200) error = apiErrorFrom(attempt.response.body, attempt.response.status);
-    else if (attempt.streamError !== undefined || terminal === undefined) error = { error: 'stream_error', hint: attempt.streamError ?? 'The generation stream ended without a terminal event.' };
-    return {
-      status: attempt.response.status,
-      durationMs: Math.round(performance.now() - started),
-      retries,
-      ...(attempt.response.status === 200 && attempt.firstEventMs === undefined ? {} : { firstEventMs: attempt.firstEventMs }),
-      stages: timings.stages,
-      repairs: timings.repairs,
-      ...(terminal !== undefined && timings.lastDoneMs !== undefined ? { tailMs: Math.max(0, (attempt.events.at(-1)?.atMs ?? timings.lastDoneMs) - timings.lastDoneMs) } : {}),
-      ...(terminal?.type === 'result' ? { terminal: { type: 'result' as const, sourceBytes: Buffer.byteLength(terminal.app.source), ...(terminal.summary === undefined ? {} : { summary: terminal.summary.text }) }, app: attempt.app } : {}),
-      ...(terminal?.type === 'failure' ? { terminal: { type: 'failure' as const, reason: terminal.reason, attempts: terminal.attempts } } : {}),
-      ...(error === undefined ? {} : { error }),
-    };
-  }
+async function generateWithRetries(baseUrl: string, body: unknown, deviceId: string, options: RunOptions): Promise<GenerateReport & { app?: WireAppRecord }> {
+  const { attempt, retries, durationMs } = await withRetries(
+    (started) => generateAttempt(`${baseUrl}/v1/generate`, body, deviceId, started, options.timeoutMs),
+    options,
+  );
+  const timings = stageTimings(attempt.events);
+  const terminal = attempt.terminal;
+  let error: ApiError | undefined;
+  if (attempt.response.status !== 200) error = apiErrorFrom(attempt.response.body, attempt.response.status);
+  else if (attempt.streamError !== undefined || terminal === undefined) error = { error: 'stream_error', hint: attempt.streamError ?? 'The generation stream ended without a terminal event.' };
+  return {
+    status: attempt.response.status,
+    durationMs,
+    retries,
+    ...(attempt.response.status === 200 && attempt.firstEventMs === undefined ? {} : { firstEventMs: attempt.firstEventMs }),
+    stages: timings.stages,
+    repairs: timings.repairs,
+    ...(terminal !== undefined && timings.lastDoneMs !== undefined ? { tailMs: Math.max(0, (attempt.events.at(-1)?.atMs ?? timings.lastDoneMs) - timings.lastDoneMs) } : {}),
+    ...(terminal?.type === 'result' ? { terminal: { type: 'result' as const, sourceBytes: Buffer.byteLength(terminal.app.source), ...(terminal.summary === undefined ? {} : { summary: terminal.summary.text }) }, app: attempt.app } : {}),
+    ...(terminal?.type === 'failure' ? { terminal: { type: 'failure' as const, reason: terminal.reason, attempts: terminal.attempts, ...(terminal.cause === undefined ? {} : { cause: terminal.cause }) } } : {}),
+    ...(error === undefined ? {} : { error }),
+  };
 }
 
-function notRun(): PhaseReport {
-  return { status: 0, durationMs: 0, retries: 0, error: { error: 'not_run', hint: 'The previous phase did not complete.' } };
+/** `cause`, when it was the provider that stopped the phase and not the model or the request. */
+function causeOf(error: ApiError | undefined): { cause?: 'provider_unavailable' } {
+  return error?.error === 'provider_unavailable' ? { cause: 'provider_unavailable' } : {};
 }
 
 const NO_OPTIONS: OptionReport = { count: 0, long: [] };
 
-function phaseFailure(phase: 'clarify' | 'rewrite' | 'generate', report: PhaseReport, clarifications: Clarification[], caseInfo: EvalCase, run: number, deviceId: string, options: OptionReport = NO_OPTIONS): CaseReport {
-  const outcome: CaseOutcome = { type: 'failure', phase, reason: report.error?.error ?? 'phase_failed', attempts: report.retries + 1 };
-  return {
-    caseId: caseInfo.caseId,
-    run,
-    appSlug: caseInfo.appSlug,
-    prompt: caseInfo.prompt,
-    deviceId,
-    clarifications,
-    options,
-    phases: { clarify: phase === 'clarify' ? report : notRun(), ...(phase !== 'clarify' ? { rewrite: phase === 'rewrite' ? report : notRun() } : {}), ...(phase === 'generate' ? { generate: report as GenerateReport } : {}) },
-    outcome,
-  };
+/** What clarify and rewrite came to for one run: the inputs to build from, or the outcome that ended the
+ *  case before a build. */
+type Preparation = Pick<CaseReport, 'clarifications' | 'options' | 'phases'> &
+  ({ rewrittenPrompt: string; outcome?: never } | { rewrittenPrompt?: never; outcome: CaseOutcome });
+
+function phaseReport(response: RawResponse & { retries: number }, name: 'clarify' | 'rewrite', conforms: boolean): PhaseReport {
+  const { status, durationMs, retries } = response;
+  if (status !== 200) return { status, durationMs, retries, error: apiErrorFrom(response.body, status) };
+  if (!conforms) return { status, durationMs, retries, error: { error: 'invalid_response', hint: `The ${name} response did not match the contract.` } };
+  return { status, durationMs, retries };
 }
 
-// eslint-disable-next-line sonarjs/cognitive-complexity -- this function follows the product's three sequential phases
+function phaseFailure(phase: 'clarify' | 'rewrite', report: PhaseReport): CaseOutcome {
+  return { type: 'failure', phase, reason: report.error?.error ?? 'phase_failed', attempts: report.retries + 1, ...causeOf(report.error) };
+}
+
+/** Clarify, answered with every question's first option, then rewrite. */
+async function prepareInputs(baseUrl: string, prompt: string, deviceId: string, options: RunOptions): Promise<Preparation> {
+  const clarifyResponse = await postWithRetries(`${baseUrl}/v1/clarify`, { prompt }, deviceId, options);
+  const asked = clarifyResponse.status === 200 ? parseClarify(clarifyResponse.body) : undefined;
+  const clarify = phaseReport(clarifyResponse, 'clarify', asked !== undefined);
+  const nothingAsked = { clarifications: [], options: NO_OPTIONS, phases: { clarify } };
+  if (asked === undefined) return { ...nothingAsked, outcome: phaseFailure('clarify', clarify) };
+  if (asked.limit !== undefined) {
+    const { reason, alternative } = asked.limit;
+    return { ...nothingAsked, outcome: { type: 'limit', reason, alternative } };
+  }
+  const offered = optionReport(asked.questions.flatMap((question) => question.options));
+  const clarifications = asked.questions.map((question) => ({ id: question.id, question: question.question, choices: [question.options[0]!] }));
+  if (options.stopAfter === 'clarify') return { clarifications, options: offered, phases: { clarify }, outcome: { type: 'clarified' } };
+
+  const rewriteResponse = await postWithRetries(`${baseUrl}/v1/rewrite`, requestBody(prompt, clarifications), deviceId, options);
+  const rewritten = rewriteResponse.status === 200 ? parseRewrite(rewriteResponse.body) : undefined;
+  const rewrite = phaseReport(rewriteResponse, 'rewrite', rewritten !== undefined);
+  const answered = { clarifications, options: offered, phases: { clarify, rewrite } };
+  if (rewritten === undefined) return { ...answered, outcome: phaseFailure('rewrite', rewrite) };
+  return { ...answered, rewrittenPrompt: rewritten.rewrittenPrompt };
+}
+
+function requestBody(prompt: string, clarifications: Clarification[]): { prompt: string; clarifications?: Clarification[] } {
+  return { prompt, ...(clarifications.length > 0 ? { clarifications } : {}) };
+}
+
 async function runCase(baseUrl: string, caseInfo: EvalCase, run: number, options: RunOptions): Promise<CaseReport> {
-  const { retries, saveSources, timeoutMs } = options;
   const deviceId = randomUUID();
   const identity = { caseId: caseInfo.caseId, run, appSlug: caseInfo.appSlug, prompt: caseInfo.prompt, deviceId };
-  const clarifyResponse = await postWithRetries(`${baseUrl}/v1/clarify`, { prompt: caseInfo.prompt }, deviceId, retries, timeoutMs);
-  const clarifyBody = clarifyResponse.status === 200 ? parseClarify(clarifyResponse.body) : undefined;
-  const clarify: PhaseReport = {
-    status: clarifyResponse.status,
-    durationMs: clarifyResponse.durationMs,
-    retries: clarifyResponse.retries,
-    ...(clarifyResponse.status !== 200 || clarifyBody === undefined ? { error: clarifyResponse.status === 200 ? { error: 'invalid_response', hint: 'The clarify response did not match the contract.' } : apiErrorFrom(clarifyResponse.body, clarifyResponse.status) } : {}),
-  };
-  if (clarifyBody === undefined) return phaseFailure('clarify', clarify, [], caseInfo, run, deviceId);
-  if (clarifyBody.limit !== undefined) {
-    const { reason, alternative } = clarifyBody.limit;
-    return { ...identity, clarifications: [], options: NO_OPTIONS, phases: { clarify }, outcome: { type: 'limit', reason, alternative } };
-  }
-  const offered = optionReport(clarifyBody.questions.flatMap((question) => question.options));
-  const clarifications = clarifyBody.questions.map((question) => ({ id: question.id, question: question.question, choices: [question.options[0]!] }));
-  if (options.stopAfter === 'clarify') return { ...identity, clarifications, options: offered, phases: { clarify }, outcome: { type: 'clarified' } };
+  const inputs = options.inputs?.get(caseInfo.caseId) ?? (await prepareInputs(baseUrl, caseInfo.prompt, deviceId, options));
+  if (inputs.outcome !== undefined) return { ...identity, ...inputs };
 
-  const rewriteBody = { prompt: caseInfo.prompt, ...(clarifications.length > 0 ? { clarifications } : {}) };
-  const rewriteResponse = await postWithRetries(`${baseUrl}/v1/rewrite`, rewriteBody, deviceId, retries, timeoutMs);
-  const rewriteBodyParsed = rewriteResponse.status === 200 ? parseRewrite(rewriteResponse.body) : undefined;
-  const rewrite: PhaseReport = {
-    status: rewriteResponse.status,
-    durationMs: rewriteResponse.durationMs,
-    retries: rewriteResponse.retries,
-    ...(rewriteResponse.status !== 200 || rewriteBodyParsed === undefined ? { error: rewriteResponse.status === 200 ? { error: 'invalid_response', hint: 'The rewrite response did not match the contract.' } : apiErrorFrom(rewriteResponse.body, rewriteResponse.status) } : {}),
-  };
-  if (rewriteBodyParsed === undefined) {
-    const failed = phaseFailure('rewrite', rewrite, clarifications, caseInfo, run, deviceId, offered);
-    return { ...failed, phases: { clarify, rewrite } };
-  }
+  const { app, ...generate } = await generateWithRetries(baseUrl, requestBody(inputs.rewrittenPrompt, inputs.clarifications), deviceId, options);
+  const built = { ...identity, ...inputs, phases: { ...inputs.phases, generate } };
+  if (generate.terminal?.type !== 'result' || app === undefined) return { ...built, outcome: { type: 'failure', phase: 'generate', ...terminalFailure(generate) } };
 
-  const generateBody = { prompt: rewriteBodyParsed.rewrittenPrompt, ...(clarifications.length > 0 ? { clarifications } : {}) };
-  const generated = await generateWithRetries(baseUrl, generateBody, deviceId, retries, timeoutMs);
-  const { app, ...generate } = generated;
-  const delivered = { ...identity, clarifications, options: offered, phases: { clarify, rewrite, generate } };
-  if (generate.terminal?.type === 'result' && app !== undefined) {
-    saveSource(saveSources, caseInfo.caseId, app);
-    const tile = assessTile(app);
-    if (caseInfo.change === undefined) return { ...delivered, tile, outcome: { type: 'result' } };
-    const change = await runChange(baseUrl, caseInfo, caseInfo.change, app, tile, deviceId, options);
-    const failed = change.kept === undefined ? terminalFailure(change.generate) : undefined;
-    return { ...delivered, tile, change, outcome: failed === undefined ? { type: 'result' } : { type: 'failure', phase: 'change', ...failed } };
-  }
-  return { ...delivered, outcome: { type: 'failure', phase: 'generate', ...terminalFailure(generate) } };
+  saveSource(options.saveSources, caseInfo.caseId, app);
+  const tile = assessTile(app);
+  if (caseInfo.change === undefined) return { ...built, tile, outcome: { type: 'result' } };
+  const change = await runChange(baseUrl, caseInfo, caseInfo.change, app, tile, deviceId, options);
+  const failed = change.kept === undefined ? terminalFailure(change.generate) : undefined;
+  return { ...built, tile, change, outcome: failed === undefined ? { type: 'result' } : { type: 'failure', phase: 'change', ...failed } };
 }
 
 function saveSource(dir: string | undefined, name: string, app: WireAppRecord): void {
@@ -428,9 +456,12 @@ function saveSource(dir: string | undefined, name: string, app: WireAppRecord): 
 }
 
 /** Why a generate phase delivered nothing: its `failure` terminal, else its transport error. */
-function terminalFailure(generate: GenerateReport): { reason: string; attempts: number } {
-  if (generate.terminal?.type === 'failure') return { reason: generate.terminal.reason, attempts: generate.terminal.attempts };
-  return { reason: generate.error?.error ?? 'no_terminal_event', attempts: generate.retries + 1 };
+function terminalFailure(generate: GenerateReport): Pick<Extract<CaseOutcome, { type: 'failure' }>, 'reason' | 'attempts' | 'cause'> {
+  if (generate.terminal?.type === 'failure') {
+    const { reason, attempts, cause } = generate.terminal;
+    return { reason, attempts, ...(cause === undefined ? {} : { cause }) };
+  }
+  return { reason: generate.error?.error ?? 'no_terminal_event', attempts: generate.retries + 1, ...causeOf(generate.error) };
 }
 
 /** Sends the delivered app back to generate with the case's change, as the device does for "Change
@@ -438,7 +469,7 @@ function terminalFailure(generate: GenerateReport): { reason: string; attempts: 
  *  app kept its tile. */
 async function runChange(baseUrl: string, caseInfo: EvalCase, prompt: string, app: WireAppRecord, before: TileReport, deviceId: string, options: RunOptions): Promise<ChangeReport> {
   const body = { prompt, app: { source: app.source, manifest: app.manifest, schema: app.schema } };
-  const { app: changed, ...generate } = await generateWithRetries(baseUrl, body, deviceId, options.retries, options.timeoutMs);
+  const { app: changed, ...generate } = await generateWithRetries(baseUrl, body, deviceId, options);
   if (generate.terminal?.type !== 'result' || changed === undefined) return { prompt, generate };
   saveSource(options.saveSources, `${caseInfo.caseId}.change`, changed);
   const tile = assessTile(changed);
@@ -472,6 +503,29 @@ function selectedCases(evalSet: EvalSet, wanted: readonly string[] | undefined):
   return selected as EvalCase[];
 }
 
+/** The answers and rewritten prompt an earlier run's `--json` report recorded for each case, so two
+ *  configurations build from the same inputs (`--inputs`). A case's first recorded run is used for every
+ *  run. Refuses a report that can't serve a selected case, before anything is sent. */
+function recordedInputs(reportPath: string, cases: readonly EvalCase[]): ReadonlyMap<string, Preparation> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(reportPath, 'utf8')) as unknown;
+  } catch (error) {
+    throw new Error(`could not read the --inputs report ${reportPath}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const reported = asRecord(parsed)?.cases;
+  const recorded = Array.isArray(reported) ? (reported as (Partial<CaseReport> | null)[]) : [];
+  const inputs = new Map<string, Preparation>();
+  for (const { caseId, prompt } of cases) {
+    const found = recorded.find((item) => item?.caseId === caseId && item.prompt === prompt && typeof item.rewrittenPrompt === 'string' && Array.isArray(item.clarifications));
+    if (found?.rewrittenPrompt === undefined || found.clarifications === undefined) {
+      throw new Error(`the --inputs report ${reportPath} holds no rewritten prompt for case ${caseId} as the eval set words it`);
+    }
+    inputs.set(caseId, { clarifications: found.clarifications, options: NO_OPTIONS, phases: {}, rewrittenPrompt: found.rewrittenPrompt });
+  }
+  return inputs;
+}
+
 /** Every case `repeat` times, its runs together and numbered from 1, shared out to `parallel` workers. */
 async function runCases(baseUrl: string, cases: readonly EvalCase[], repeat: number, parallel: number, options: RunOptions): Promise<CaseReport[]> {
   const runs = cases.flatMap((caseInfo) => Array.from({ length: repeat }, (_, index) => ({ caseInfo, run: index + 1 })));
@@ -490,12 +544,15 @@ async function runCases(baseUrl: string, cases: readonly EvalCase[], repeat: num
   return output;
 }
 
-export async function runFlowBenchmark(args: FlowbenchArgs, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<FlowBenchmarkReport> {
+const realPause: Pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+export async function runFlowBenchmark(args: FlowbenchArgs, timeoutMs = DEFAULT_TIMEOUT_MS, pause = realPause): Promise<FlowBenchmarkReport> {
   const evalSet = readManifest(args.evalSet);
   const cases = selectedCases(evalSet, args.cases);
   if (cases.length === 0) throw new Error('the eval set has no cases to run');
+  const inputs = args.inputsPath === undefined ? undefined : recordedInputs(args.inputsPath, cases);
   const startedAt = new Date().toISOString();
-  const reports = await runCases(args.url, cases, args.repeat, args.parallel, { retries: args.retries, saveSources: args.saveSources, stopAfter: args.stopAfter, timeoutMs });
+  const reports = await runCases(args.url, cases, args.repeat, args.parallel, { retries: args.retries, saveSources: args.saveSources, stopAfter: args.stopAfter, timeoutMs, pause, inputs });
   return buildReport(evalSet.setId, args.url, startedAt, reports);
 }
 
