@@ -81,7 +81,8 @@ the supplied `manifest`/`appliedSchema` rather than treat compiled output as sou
 
 `app.appliedSchema` SHALL be optional, carrying the **accumulated** applied-schema union of the
 database the app writes to — the storage group's `_meta` union, not the app's own snapshot artifact
-(decision #52 D5). It is the diff baseline the harness's schema checks run against and the source of the
+(decision #52 D5); for a change on a copy that starts fresh, whose database does not exist yet, what the version it is
+made from makes of an empty one (`linked-apps`). It is the diff baseline the harness's schema checks run against and the source of the
 burned-ID allocation floor; when it is absent the baseline is the empty applied schema. It SHALL hold only
 what the database holds, as the storage engine keeps it: `collections`, each with its burned `id` and its `active` and `retired` columns of
 `{ id, type }`. A request with any other shape is refused as `invalid_request` before admission.

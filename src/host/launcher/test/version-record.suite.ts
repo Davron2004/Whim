@@ -411,7 +411,57 @@ export async function runVersionRecordTests(h: Harness): Promise<void> {
       const onCopy = async (copy: 'fresh' | 'copy') => buildGenerateRequest(access, readApplied(state), await changeFrom(access, index.get(WATER)!, copy), 'add a mood');
       h.eq((await onCopy('copy')).app?.appliedSchema, request.app?.appliedSchema, 'a change asked for on a copy with the data is written for the store the copy begins as');
       const fresh = await onCopy('fresh');
-      h.eq([(fresh.app?.appliedSchema as { collections: unknown[] }).collections, burnedIdFloor(burnedOf(fresh)).c1], [[], 2], 'one that starts fresh is written for an empty store, its ids still above every id the versions declare');
+      h.eq([fresh.app?.appliedSchema, fresh.app?.declaredFields], [{ collections: [{ id: 'c1', active: [{ id: 'f1', type: 'date' }], retired: [] }] }, undefined], 'one that starts fresh is written for the store its own version makes, and v2, which the copy never holds, burns nothing in it');
+    } finally {
+      disposeDeviceState(state);
+    }
+  });
+
+  for (const id of [WATER, 'reading-list', 'sleep-log']) {
+    for (const newer of [false, true]) {
+      await h.test(`version record: the server’s checker takes the ${id} source unchanged as a change on a copy that starts fresh${newer ? ', though a newer version of the app stores more' : ''}`, async () => {
+        const state = newDeviceState();
+        try {
+          const { access } = accessOver(state);
+          const source = fs.readFileSync(path.join(process.cwd(), `fixtures/${id}.app.tsx`), 'utf8');
+          const schema = structuredClone(runStaticChecks(source).manifest?.schema) as SchemaArtifact;
+          const record = { appId: id, name: id, manifest: { capabilities: ['storage'] }, schemaArtifact: structuredClone(schema) };
+          const app = await access.install({ id, name: id, prompt: 'v1', record, bundleSource: 'V1', source });
+          const change = await changeFrom(access, app, 'fresh');
+          if (newer) {
+            for (const collection of Object.values(schema.collections)) collection.fields.mood = { id: 'f90', type: 'text', default: '' };
+            schema.collections.Moods = { id: 'c90', tombstones: [], fields: { mood: { id: 'f1', type: 'text' } } };
+            await deliverResult({ access, appId: 'unused', change: await changeFrom(access, app), text: 'moods', wire: { ...pourOverDelivery(), manifest: record.manifest, schema: schema as unknown as WireAppRecord['schema'] } });
+            await within(state, access, app, async () => null); // the app's own store holds the newer fields
+          }
+          const request = await buildGenerateRequest(access, readApplied(state), change, 'bigger text');
+          h.eq(request.app?.source, source, 'setup: the request carries the version the change is made from');
+          h.eq(serverErrors(request, source), [], 'nothing in it is refused');
+        } finally {
+          disposeDeviceState(state);
+        }
+      });
+    }
+  }
+
+  await h.test('version record: a change on a copy that starts fresh keeps clear of the field its version had dropped, which only a default lets it name again, as on the copy’s own store', async () => {
+    const state = newDeviceState();
+    try {
+      const { access, index } = accessOver(state);
+      const [, v2, v3] = await waterCounterChanged(state, access, index, [waterWithAmountDelivery(), waterWith(drinksWith({}))]);
+      h.eq(await access.activeId(index.get(WATER)!), v3, 'setup: v3 no longer declares v2’s f2');
+      const change = await changeFrom(access, index.get(WATER)!, 'fresh');
+      const request = await buildGenerateRequest(access, readApplied(state), change, 'count the amount');
+      h.eq(request.app?.declaredFields, [{ collection: 'c1', id: 'f2', type: 'int' }], 'v2’s field goes as one the copy’s versions declare');
+      h.eq(serverCheck(request, waterSource({ mood: { id: 'f2', type: 'text', default: "''" } })), ['type_change'], 'its id is not free');
+      h.eq(serverCheck(request, waterSource({ amount: { id: 'f2', type: 'int' } })), ['missing_default'], 'the same field needs a default');
+      const landed = await deliverResult({ access, appId: 'app-copy', change, text: 'count the amount', wire: waterWith(drinksWithout({ f2: 'int' })) });
+      await access.rollback(landed, v3);
+      await within(state, access, index.get(landed.id)!, async () => null); // the copy's store as v3 makes it
+      await access.rollback(landed, (await access.timeline(landed))[0].id);
+      const refused = await within(state, access, index.get(landed.id)!, async () => null).catch((e: unknown) => (e as Error).message);
+      h.eq(refused, 'launch refused: missing_default', 'without one, the change could not open once the version before it had');
+      h.ok((await access.timeline(landed)).some((version) => version.id === v2), 'setup: v2 is a version of the copy, so its field stays burned there');
     } finally {
       disposeDeviceState(state);
     }
@@ -552,6 +602,12 @@ function burnedOf(request: GenerateRequest): AppliedSchema {
 function serverCheck(request: GenerateRequest, source: string): string[] {
   const report = runStaticChecks(source, { appliedSchema: request.app?.appliedSchema as unknown as AppliedSchema, declaredFields: request.app?.declaredFields });
   return report.diagnostics.map((d) => d.kind).filter((kind) => SCHEMA_KINDS.has(kind));
+}
+
+/** Every error the server's checker reports for `source` as the change `request` asks for. */
+function serverErrors(request: GenerateRequest, source: string): string[] {
+  const report = runStaticChecks(source, { appliedSchema: request.app?.appliedSchema as unknown as AppliedSchema, declaredFields: request.app?.declaredFields });
+  return report.diagnostics.filter((d) => d.severity === 'error').map((d) => `${d.kind}: ${d.message}`);
 }
 
 const SCHEMA_KINDS = new Set(['id_reuse', 'type_change', 'tombstone_violation', 'missing_default', 'id_below_floor', 'schema_identity_drift']);
