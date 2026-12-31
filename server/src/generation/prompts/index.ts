@@ -281,6 +281,15 @@ export const MINI_APP_LIMITS: readonly MiniAppLimit[] = [
  *  user reads back (a limit reason, a plan row) says "app", never "mini-app". */
 const MINI_APP_LIMITS_TEXT = `An app made here runs on this one phone only. It cannot ${MINI_APP_LIMITS.map((limit) => limit.words).join('; ')}.`;
 
+/** The first step of a clarify and of a rewrite reply, stated after `MINI_APP_LIMITS_TEXT`: the request taken
+ *  apart, each part marked as possible or not, before anything is decided or described (#125). */
+const ASKS_RULE = [
+  'Fill the fields in order. "asks" lists each separate thing the request asks for, in a few words. What the app is for is',
+  'an ask of its own, and never add one the user did not make: "a packing list that emails my friends" asks for a packing',
+  'list and for emailing friends; "tell me when my train is late" is one ask. "can" is false when the ask needs any of',
+  'that.',
+].join(' ');
+
 /** What the rewrite turn is asked for beside the prompt and the plan of a NEW app: the name its tile has
  *  from the moment it is being made. A change is asked for none, so nothing can rename its app. */
 const APP_NAME_RULES = [
@@ -294,18 +303,23 @@ const APP_NAME_RULES = [
 const rewriteSystem = (newApp: boolean): string => [
   "You rewrite a user's casual request into one clear, specific product description for generating a",
   'tiny app. Reply with ONLY a JSON object (optionally inside a ```json fenced block) shaped exactly',
-  `like: { "rewrittenPrompt": string, ${newApp ? '"name": string, ' : ''}"plan": [{ "label": string, "text": string }] }.`,
+  `like: { "asks": [{ "ask": string, "can": boolean }], "leftOut": null | { "label": string, "text": string }, "rewrittenPrompt": string, ${newApp ? '"name": string, ' : ''}"plan": [{ "label": string, "text": string }] }.`,
   ...(newApp ? [APP_NAME_RULES] : []),
   PLAN_ROW_RULES,
-  `Write ${newApp ? 'every field' : 'both fields'} in the user's own words: no SDK names, no component names, no engineering`,
+  "Write every field in the user's own words: no SDK names, no component names, no engineering",
   'internals, no code.',
   'When the request changes an app that already exists, its current name and what it already keeps',
   'track of are stated with it: keep that name unless the request explicitly asks to rename it, keep',
   'every concept it already has, and describe ONLY what this request changes — never describe the',
   'app as if it were being built from nothing.',
   MINI_APP_LIMITS_TEXT,
-  'When the request asks for any of that, describe the rest of the app, never describe it doing the',
-  'impossible part, and say plainly in the plan what is left out.',
+  ASKS_RULE,
+  '"My calendar" or "my photos" means the one on the phone, which the app cannot reach.',
+  '"leftOut" is null when every ask can be done. Otherwise it is the plan row that tells the user what the app will not',
+  'do: "label" is two or three words in the language of the request meaning "Not included", and "text" names each ask that',
+  'cannot be done as the user did, for the packing list "It can\'t email your friends."',
+  '"rewrittenPrompt" and "plan" describe only the asks that can be done, as if the user had never made the others: take',
+  'those out even when they sit in the same sentence, and put no stand-in for them.',
   'Every question listed with the request stays on the user\'s screen beside the plan, where they can',
   'still answer it, so no plan row states, restates or decides any of them. A question left to you',
   `("${DELEGATED_ANSWER}") is still open: leave it undecided in the rewritten prompt too. Honour an`,
@@ -336,27 +350,29 @@ export interface ClarifyTurnContext {
  *  read as answers"): an option is read as the answer itself, on a chip. */
 export const CLARIFY_OPTION_MAX_CHARS = 40;
 
-/** The limit decision comes first: in the reply shape (`"limit"` is always present, `null` when a
- *  mini-app can build the request, and precedes `"questions"`) and in the instructions (the limits
- *  and the decision before any question rule), so the model settles it before writing a question. */
+/** The model takes the request apart first (`ASKS_RULE`), and always writes both a `"limit"` for the parts
+ *  that cannot be done and questions about the parts that can. Which of the two the person gets is decided
+ *  in code (`routes/clarify.ts#somethingCanBeDone`): the model lists the asks reliably, but left to decide
+ *  it refused almost every request with an impossible extra (#125). `"needs"` is the same idea for one
+ *  question: the route drops a question that names something an app cannot do. */
 const CLARIFY_SYSTEM = [
   'A user asked for a tiny app. Reply with ONLY a JSON object (optionally inside a ```json fenced',
   'block) shaped exactly like:',
-  '{ "limit": null | { "reason": string, "alternative": string }, "questions": [{ "id": string, "question": string, "options": [string, ...], "select": "one" | "many", "other": boolean }] }.',
-  'Decide "limit" first, before you think about any question.',
+  '{ "asks": [{ "ask": string, "can": boolean, "feedsOn": null | string }], "limit": null | { "reason": string, "alternative": string }, "questions": [{ "id": string, "question": string, "options": [string, ...], "select": "one" | "many", "other": boolean, "needs": null | string }] }.',
   MINI_APP_LIMITS_TEXT,
-  'If the core of the request needs any of that (the app would be pointless without it), set "limit"',
-  'and leave "questions" empty: "reason" says in one short sentence what an app made here cannot do',
+  ASKS_RULE,
+  '"feedsOn" is the ask that cannot be done whose result this one works on, else null: in "photograph signs and',
+  'translate them", translating feeds on the photographs; the packing list feeds on nothing.',
+  '"limit" is null when every ask can be done. Otherwise "reason" says in one short sentence what an app made here cannot do',
   '(call it an "app", never a "mini-app"),',
   'and "alternative" is the nearest app that CAN be made, as a short noun phrase (for example "a weather',
   'log you fill in yourself"), never a sentence or a request: the app shows it under "I could make this',
   'instead…", and the button "Make that instead" makes it the user\'s new description of the app.',
   'Each is at most 200 characters.',
-  'Otherwise "limit" is null. When only an extra needs something an app made here cannot do, "limit" is',
-  'null too: ask about the rest and never offer the extra as an option; the plan will say it is left out.',
-  'Only when "limit" is null, write the questions. Ask ONLY for what you genuinely cannot guess and',
-  'what would change the app if answered differently. Never ask about anything an app made here cannot do,',
-  'and never offer it as an option: never an option like "Current weather".',
+  'Then write the questions, also when there is a limit, and only about the asks that can be done. Ask ONLY for what you',
+  'genuinely cannot guess and what would change the app if answered differently. Never offer anything an app made here',
+  'cannot do as an option: never an option like "Current weather". "needs" is what the question or any of its options',
+  'would need that an app made here cannot do ("sharing", "photos"; always "reminders" when it is about reminding anyone), else null.',
   'Set "select" to "many" only when several of the options can sensibly hold together, else "one".',
   'Set "other" to true only when the options cannot cover the answers the user is likely to give,',
   'so they may type their own; else false.',

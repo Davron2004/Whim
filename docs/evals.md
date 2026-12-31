@@ -176,7 +176,8 @@ It makes eight builds, about $0.15 at the averages measured in December 2026.
 
 Production `https://api.whim.anycognition.ca`, parallel 2, no retries. Before = image `0fb65d51`
 (pre-beta-1 server); after = staging tip `78e59059`; rate runs after fix-6. Sets: `evals/sets/visible`
-(22 cases) and a 4-case impossible-prompt set (2 live-weather, 2 ping-a-roommate). Phase times are
+(22 cases) and a 4-case impossible-prompt set (2 live-weather, 2 ping-a-roommate; the last
+two are no longer filed as impossible, see the next section). Phase times are
 medians (max in brackets), in ms. The raw JSON reports are in `beta-1/flowbench.tar.zst`
 (`docs/EVIDENCE.md`).
 
@@ -194,3 +195,35 @@ Before failures: `habit-tracker-p1` repair exhausted; `tip-splitter-p2` clarify 
 (a city-name "forecast", a reminder log pretending to send). After failure: `recipe-box-p1` repair
 exhausted. One clarify sample per prompt overstated the limit rate (the app saw `limit` on ~27% of
 weather prompts), hence the repeated-sample rate runs above; see "Measuring a clarify rate".
+
+## Recorded result: impossible extras (2026-12-31, #125)
+
+A chore rotation that pings the roommates is an app with one impossible extra, not an impossible app: the right answer is no `limit`,
+and a plan that says what is left out. So the two ping-a-roommate cases above belong with the buildable prompts, and their `limit`
+answers were wrong. `evals/sets/visible` has no such prompt, and its two chore-rotation cases stay as they are. The line is drawn in
+the generation-pipeline spec, "Clarify and plan writing stay inside what a mini-app can do".
+
+Wrong answers in 10 clarify calls each, `deepseek/deepseek-v4.1-flash-1214`, local server:
+
+| Request | Right answer | Before | After |
+|---|---|---|---|
+| Dish wheel, ping the roommates | no limit | 10 | 0 |
+| Chore tracker, notify the roommates | no limit | 10 | 0 |
+| Split the rent, text each roommate | no limit | 10 | 0 |
+| Grocery list the wife sees on her phone | no limit | 10 | 0 |
+| Track water, remind me hourly | no limit | 10 | 0 |
+| Workout log that fills the calendar | no limit | 10 | 0 |
+| Recipe box with photos | no limit | 10 | 0 |
+| Chore list, notify the husband (Russian) | no limit | 10 | 0 |
+| Live weather | limit | 0 | 0 |
+| Read and summarise my texts | limit | 0 | 0 |
+| Remind me to drink water hourly | limit | 0 | 0 |
+| Chat with my friends (French) | limit | 0 | 0 |
+| Scan receipts with the camera | limit | 0 | 0 |
+| Where are my kids on a map | limit | 0 | 0 |
+
+Three wordings that left the verdict to the model failed: it listed the parts of a request correctly and still answered `limit`, or, worded
+more loosely, let real limits through. So the model lists the parts and the server decides (`somethingCanBeDone`).
+
+Ten plain requests, twice each: the old prompt offered a reminder without saying that it works only while the app is open in 5 of 20 runs,
+the new one in 1 of 20 (a medication tracker).

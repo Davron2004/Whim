@@ -1075,6 +1075,22 @@ function testMiniAppLimits(): void {
   );
 }
 
+/** Told only to "describe the rest and say what is left out", the rewrite went on asking for the
+ *  notification in the rewritten prompt, which is what gets built (#125). */
+function testRewriteTakesTheRequestApartFirst(): void {
+  section('Tripwire: the rewrite takes the request apart and writes the left-out row before the prompt that gets built');
+
+  for (const app of [undefined, { name: 'Dish Wheel' }]) {
+    const system = buildRewriteMessages({ request: { prompt: 'a dish wheel that pings us', app } }).find((m) => m.role === 'system')?.content ?? '';
+    const shape = system.slice(system.indexOf('{ "'));
+    check(
+      `${app === undefined ? 'a new app' : 'a change'}: the reply shape opens with "asks", then "leftOut", then "rewrittenPrompt"`,
+      shape.startsWith('{ "asks": [{ "ask": string, "can": boolean }], "leftOut": null | { "label": string, "text": string }, "rewrittenPrompt": string, '),
+      shape.slice(0, 160),
+    );
+  }
+}
+
 /** The device's limit page (`PlanPage.tsx`) shows the `alternative` in a card under
  *  `COPY.planLimitCardLead`, and its `COPY.planMakeInstead` button makes the alternative the
  *  person's new description (`LauncherRoot.tsx#onBuildInstead`). The clarify prompt must describe that
@@ -1102,7 +1118,8 @@ function examplesNamedBy(limit: MiniAppLimit): string[] {
 
 /** The clarify call is stochastic, and a `limit` offered after "an empty list is a good answer" lost
  *  to it most of the time (beta-1 fix-6): the reply shape and the instructions both settle the limit
- *  before any question. */
+ *  before any question. Before the limit the model takes the request apart, which is what the route
+ *  decides from (#125). */
 function testLimitDecisionComesFirst(): void {
   section('Tripwire: clarify settles the limit before any question, in the reply shape and in the instructions');
 
@@ -1110,22 +1127,22 @@ function testLimitDecisionComesFirst(): void {
   const shape = clarifySystem.slice(clarifySystem.indexOf('{ "'));
   const limitShape = `{ ${Object.keys(ClarifyLimit.shape).map((key) => JSON.stringify(key) + ': string').join(', ')} }`;
   check(
-    'the reply shape opens with "limit", null or the contract’s limit object, before "questions"',
-    shape.startsWith(`{ "limit": null | ${limitShape}, "questions": [`),
-    shape.slice(0, 90),
+    'the reply shape takes the request apart, then settles "limit" (null or the contract’s limit object), before "questions"',
+    shape.startsWith(`{ "asks": [{ "ask": string, "can": boolean, "feedsOn": null | string }], "limit": null | ${limitShape}, "questions": [`),
+    shape.slice(0, 160),
   );
 
-  const decision = clarifySystem.indexOf('Only when "limit" is null');
+  const decision = clarifySystem.indexOf('Then write the questions');
   const questionRules = [clarifySystem.indexOf('Set "select"'), clarifySystem.indexOf('a good answer')];
   const limitsAt = MINI_APP_LIMITS.map((limit) => clarifySystem.indexOf(limit.words));
-  check('questions are allowed only when "limit" is null', decision >= 0);
+  check('the questions come as their own step', decision >= 0);
   check(
-    'every mini-app limit is stated before questions are allowed',
+    'every mini-app limit is stated before the questions',
     limitsAt.every((at) => at >= 0 && at < decision),
     JSON.stringify({ limitsAt, decision }),
   );
   check(
-    'the decision precedes the answer-mode rules and the empty-list reassurance',
+    'that step precedes the answer-mode rules and the empty-list reassurance',
     questionRules.every((at) => at > decision),
     JSON.stringify({ questionRules, decision }),
   );
@@ -1263,6 +1280,7 @@ export async function runPromptsTests(): Promise<void> {
   await testContentPolicyNotDuplicatedInSource();
   testJsonBlockParsing();
   testMiniAppLimits();
+  testRewriteTakesTheRequestApartFirst();
   testLimitAlternativeFitsTheButton();
   testLimitDecisionComesFirst();
   testAnswerModeInstructions();

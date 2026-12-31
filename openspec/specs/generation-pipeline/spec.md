@@ -768,6 +768,7 @@ model.
 
 ### Requirement: Clarify and plan writing stay inside what a mini-app can do
 The clarify and plan-writing prompts SHALL be built from one list of things a mini-app cannot do (at least: network and live data, notifications while closed, other people's devices), SHALL instruct the model not to offer them, and clarify SHALL answer a request whose core needs one of them with a `limit` naming the reason and the nearest buildable alternative instead of questions.
+The core is what is left when every impossible part is taken out of the request. If anything the person asked for is left and useful on its own, the impossible parts are extras and there is no `limit`, however many there are. If all that is left is something the person did not ask for, or a step that needs the part taken out, it is a `limit`. Both prompts SHALL have the model first list what the request asks for and mark what an app can't do. The server SHALL decide from that list whether there is a `limit`, SHALL drop a clarify question the model marks as needing something an app can't do, and SHALL put the row that says what is left out last in the plan.
 
 #### Scenario: Weather request
 - **WHEN** a user asks for a weather app
@@ -775,7 +776,31 @@ The clarify and plan-writing prompts SHALL be built from one list of things a mi
 
 #### Scenario: Partly impossible request
 - **WHEN** a request is buildable except for one impossible extra (e.g. reminders while the app is closed)
-- **THEN** clarify offers no option for the extra and the plan says plainly it is left out
+- **THEN** clarify returns no `limit`, even if the model wrote one, and offers no option for the extra, the rewritten prompt does not ask for it, and the last plan row says it is left out, in the person's own words
+
+#### Scenario: A roommate wheel with a ping
+- **WHEN** a user asks "who does the dishes tonight, spin a wheel with my roommates and ping them when it's their turn"
+- **THEN** there is no `limit`: any questions are about the wheel, and the plan says the app can't ping the roommates
+
+#### Scenario: A reminder on its own is the core
+- **WHEN** a user asks "remind me to drink water every hour"
+- **THEN** clarify returns a `limit`, because without the reminder nothing they asked for is left, and a water log is only the alternative
+
+#### Scenario: A reminder beside something to keep is an extra
+- **WHEN** a user asks "track how much water I drink and remind me every hour"
+- **THEN** there is no `limit`: the tracker is what is left, and the plan says the reminder is left out
+
+#### Scenario: No reminders are offered
+- **WHEN** a user asks for "a habit tracker with streaks" and the model writes a question that offers reminders, marked as needing them
+- **THEN** the question is dropped, because an app can't remind anyone while it is closed
+
+#### Scenario: A change with an impossible extra
+- **WHEN** a user asks to change an app they have with "add a monthly total and put each workout in my calendar"
+- **THEN** there is no `limit`, the rewritten prompt asks for the total only, and the last plan row says workouts can't be put in the calendar
+
+#### Scenario: What is left feeds on the impossible part
+- **WHEN** a user asks for "an app that reads my text messages and summarises them"
+- **THEN** clarify returns a `limit`, because there is nothing to summarise without reading the messages
 
 #### Scenario: List and registry agree
 - **WHEN** the capability registry gains a capability that the list names as missing
