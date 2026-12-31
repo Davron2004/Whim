@@ -102,6 +102,8 @@ const styles = makeStyles((t) => ({
     paddingVertical: ROW.paddingVertical,
     paddingHorizontal: ROW.paddingHorizontal,
   },
+  /** The icon (or dot) and the texts, centred in the row as one block beside whatever trails it. */
+  lead: { flex: 1, flexDirection: 'row' as const, gap: SPACE[3] },
   texts: { flex: 1 },
   title: { ...wrappingType('body') },
   subtitle: { ...wrappingType('footnote'), color: t.colors['text-2'], marginTop: LAYOUT.gapTitleToSubtitle / 2 },
@@ -114,8 +116,8 @@ const styles = makeStyles((t) => ({
   dot: { width: ROW.dot, height: ROW.dot, borderRadius: ROW.dot / 2 },
 }));
 
-/** How far a 20 pt icon sits below the row's content top to centre on the title's first line: with a
- *  subtitle the row is taller than that line, and the icon belongs beside the title, not mid-row.
+/** How far a 20 pt icon (or the dot's slot) sits below the title's top to centre on its first line: a
+ *  title that wraps or has a subtitle is taller than that line, and the icon belongs beside the line.
  *  The title scales with the text size (up to `MAX_FONT_SCALE`); the icon does not. */
 function iconTopOffset(fontScale: number): number {
   return Math.max(0, (TYPE_SCALE.body.lineHeight * Math.min(fontScale, MAX_FONT_SCALE) - ROW.icon) / 2);
@@ -254,7 +256,7 @@ export function GroupedRow(props: Readonly<GroupedRowProps>) {
   // A trailing value takes width the title needs: at large text (system.md §6, paired things stack)
   // it goes under the title instead.
   const stacked = trailing?.kind === 'value' && t.largeText;
-  const iconPlace = subtitle ? { alignSelf: 'flex-start' as const, marginTop: iconTopOffset(t.fontScale) } : undefined;
+  const iconPlace = { alignSelf: 'flex-start' as const, marginTop: iconTopOffset(t.fontScale) };
   return (
     <View style={s.line}>
       <Pressable
@@ -266,30 +268,32 @@ export function GroupedRow(props: Readonly<GroupedRowProps>) {
         accessibilityHint={accessibilityHint ?? subtitle}
         accessibilityState={rowState(trailing, disabled)}
       >
-        {icon ? (
-          <View style={iconPlace}>
-            <Icon name={icon} size={ROW.icon} color={t.colors['text-2']} />
-          </View>
-        ) : null}
-        {dot ? (
-          <View style={s.dotSlot} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            <View style={[s.dot, { backgroundColor: t.colors[dot] }]} />
-          </View>
-        ) : null}
-        <View style={s.texts}>
-          <RNText style={[s.title, { color: titleColor(t, destructive, disabled) }]} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-            {title}
-          </RNText>
-          {stacked ? (
-            <RNText style={s.valueStacked} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-              {trailing.text}
-            </RNText>
+        <View style={s.lead}>
+          {icon ? (
+            <View style={iconPlace}>
+              <Icon name={icon} size={ROW.icon} color={t.colors['text-2']} />
+            </View>
           ) : null}
-          {subtitle ? (
-            <RNText style={s.subtitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
-              {subtitle}
-            </RNText>
+          {dot ? (
+            <View style={[s.dotSlot, iconPlace]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <View style={[s.dot, { backgroundColor: t.colors[dot] }]} />
+            </View>
           ) : null}
+          <View style={s.texts}>
+            <RNText style={[s.title, { color: titleColor(t, destructive, disabled) }]} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              {title}
+            </RNText>
+            {stacked ? (
+              <RNText style={s.valueStacked} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                {trailing.text}
+              </RNText>
+            ) : null}
+            {subtitle ? (
+              <RNText style={s.subtitle} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+                {subtitle}
+              </RNText>
+            ) : null}
+          </View>
         </View>
         {trailing && !stacked ? <TrailingMark t={t} trailing={trailing} /> : null}
         {trailing?.kind === 'switch' && switchFlip ? <RowSwitch t={t} value={trailing.value} onFlip={switchFlip} disabled={disabled} /> : null}

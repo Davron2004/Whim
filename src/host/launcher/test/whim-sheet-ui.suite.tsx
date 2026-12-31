@@ -9,7 +9,7 @@ import type React from 'react';
 import TestRenderer from 'react-test-renderer';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { Harness } from './harness';
-import { COLORS } from '../../../design/tokens';
+import { COLORS, TYPE_SCALE } from '../../../design/tokens';
 import { COPY } from '../copy';
 import { Icon } from '../../ui/Icon';
 import HomeScreen from '../HomeScreen';
@@ -184,7 +184,7 @@ export async function runWhimSheetUiTests(h: Harness): Promise<void> {
     });
   });
 
-  await h.test('whim sheet: an icon row with no subtitle keeps its icon centred on the row, not pinned to the top', async () => {
+  await h.test('whim sheet: an icon row with no subtitle keeps its icon in the middle of the row, level with its title', async () => {
     await withLauncher({ examples: true, server: never }, async ({ tree }) => {
       await openTipSplitter(tree);
       await openSheet(tree);
@@ -192,8 +192,10 @@ export async function runWhimSheetUiTests(h: Harness): Promise<void> {
         let wrapper = button(tree, label).findAllByType(Icon)[0].parent;
         while (wrapper && hostType(wrapper) !== 'View') wrapper = wrapper.parent;
         const placed = StyleSheet.flatten(wrapper!.props.style as StyleProp<ViewStyle>) ?? {};
-        h.eq(placed.alignSelf, undefined, `${label}: the icon is not pinned to the top`);
-        h.eq(placed.marginTop, undefined, `${label}: the icon is not nudged down`);
+        // The icon and the title are one block, centred in the row's height; in it, the icon's middle is the title line's.
+        const row = StyleSheet.flatten(button(tree, label).props.style({ pressed: false }) as StyleProp<ViewStyle>) ?? {};
+        h.eq(row.alignItems, 'center', `${label}: the block is centred in the row`);
+        h.eq(Number(placed.marginTop ?? 0) + 20 / 2, TYPE_SCALE.body.lineHeight / 2, `${label}: the icon is level with the middle of the title`);
       }
     });
   });
