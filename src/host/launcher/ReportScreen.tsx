@@ -142,11 +142,12 @@ const styles = makeStyles((t) => ({
   preview: { gap: SPACE[3], paddingHorizontal: SPACE[4], marginBottom: LAYOUT.gapBetweenGroups },
   previewRow: { gap: SPACE[1] },
   previewHeader: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const },
-  footer: { gap: SPACE[2] },
   // A plain button's label sits inside its capsule's padding: pulled out by it, the link lines up
   // with the text above.
   privacy: { alignSelf: 'flex-start' as const, marginTop: SPACE[1], marginBottom: SPACE[4], marginLeft: -buttonMetrics('small').paddingHorizontal },
   actions: { paddingHorizontal: LAYOUT.gutter, paddingBottom: LAYOUT.actionAreaBottom, gap: SPACE[2] },
+  // On a screen the frame spaces the actions from the content; in a sheet they space themselves.
+  sheetActions: { paddingTop: LAYOUT.actionAreaTop },
   done: { flex: 1, paddingHorizontal: LAYOUT.gutter, justifyContent: 'center' as const, gap: SPACE[4] },
   check: { alignSelf: 'flex-start' as const },
   bg: { backgroundColor: t.colors.bg },
@@ -253,7 +254,7 @@ function ReportForm({
       scrollRef={scroll}
       onContentSizeChange={onContentSizeChange}
       footer={
-        <View style={[s.actions, s.footer]}>
+        <View style={[s.actions, host === 'sheet' && s.sheetActions]}>
           <Button
             label={COPY.reportSend}
             variant="ink"

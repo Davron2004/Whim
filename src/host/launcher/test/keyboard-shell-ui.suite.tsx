@@ -13,6 +13,7 @@ import { COPY } from '../copy';
 import { DescribePage } from '../DescribePage';
 import { PlanPage } from '../PlanPage';
 import type { PlanScreen } from '../prompt-flow';
+import ReportScreen from '../ReportScreen';
 import { WhimReportPage } from '../WhimSheet';
 import KeyboardShell, { KeyboardTextInput } from '../KeyboardShell';
 import AdvancedScreen from '../AdvancedScreen';
@@ -1725,6 +1726,23 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
       h.eq(await dismissBoth(tree), 2, 'Done and the footer’s empty space put the keyboard away');
       h.eq(s.count('close'), 0, 'without closing the sheet');
     });
+  });
+
+  await h.test('Send report keeps 16 pt above it, in the Whim sheet and on its own screen: the space system.md §2.8 gives every bottom action', async () => {
+    const hosts: [string, React.ReactElement][] = [
+      ['Whim sheet', report()],
+      ['screen', <ReportScreen app={APP} access={ACCESS} options={reportClientOptions({ kind: 'absent' }, 'https://server.test', 'device', testAppInfo)} onLeave={noop} onUpdateRequired={noop} legalLanguage="en" />],
+    ];
+    for (const [name, element] of hosts) {
+      await on(IOS, element, async ({ tree }) => {
+        await draftLoaded();
+        const send = button(tree, COPY.reportSend);
+        const footer = measuredFooterAround(send);
+        let above = 0;
+        for (let at = hostParent(send); at; at = at === footer ? null : hostParent(at)) above += Number(flat(at).paddingTop ?? 0);
+        h.eq(above, LAYOUT.actionAreaTop, `${name}: the space over Send`);
+      });
+    }
   });
 
   await h.test('the footer hairline shows while content continues below, in a sheet’s page, and no hairline sits under the sheet’s header', async () => {
