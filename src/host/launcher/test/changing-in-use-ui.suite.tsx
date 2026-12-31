@@ -136,8 +136,8 @@ async function landChange(tree: Tree, kv: KVBackend, streams: readonly ReturnTyp
 }
 
 /** From the running app: orb → History → the version before the current one → Use this version →
- *  History's Back. The app opens again, now behind its own tip, and paints. */
-async function runBehindTip(tree: Tree, app: InstalledApp): Promise<void> {
+ *  History's Back. The app opens again, now behind its own tip, and paints. Resolves the shell's store. */
+async function runBehindTip(tree: Tree, app: InstalledApp): Promise<StoreAccess> {
   await openSheet(tree);
   await press(button(tree, COPY.actionHistory));
   await waitFor(() => showing(tree, HistoryScreen), 'History');
@@ -153,6 +153,7 @@ async function runBehindTip(tree: Tree, app: InstalledApp): Promise<void> {
   await press(button(tree, COPY.backLabel));
   await waitFor(() => showing(tree, MiniAppView) && !showing(tree, HistoryScreen), 'the app to open again');
   await paintRunningApp(tree);
+  return access;
 }
 
 /** A change landing for an app deleted meanwhile: where the app is, what the person is looking at, and
@@ -827,6 +828,34 @@ export async function runChangingInUseUiTests(h: Harness): Promise<void> {
       }
     });
   }
+
+  await h.test('changing in use: an Undo that lands while the Whim sheet is open puts "New version ready" in it without reopening (#219)', async () => {
+    const streams: ReturnType<typeof sseStream>[] = [];
+    await withLauncher({ examples: true, server: streamingServer(streams) }, async ({ tree, kv }) => {
+      const app = await openTipSplitter(tree);
+      await paintRunningApp(tree);
+      await makeChange(tree, streams);
+      await landChange(tree, kv, streams, 0);
+      await dismissToast(tree);
+      const access = await runBehindTip(tree, app);
+      await waitFor(() => toastOf(tree)?.action === COPY.toastUndo, 'the switch’s toast, with Undo');
+      // The Undo is slow: it starts now and lands once the test lets it.
+      const rollback = access.rollback.bind(access);
+      let land: () => void = () => {};
+      const held = new Promise<void>((resolve) => { land = resolve; });
+      access.rollback = async (...args: Parameters<StoreAccess['rollback']>) => {
+        await held;
+        return rollback(...args);
+      };
+      await pressToastAction(tree);
+      await openSheet(tree);
+      await waitFor(() => versionLine(tree) !== null, 'the version line');
+      h.ok(!hasButton(tree, RELOAD_ROW), 'the running version is still the current one');
+      await TestRenderer.act(async () => land());
+      await waitFor(() => hasButton(tree, RELOAD_ROW), 'the Reload row, in the sheet as it is open');
+      h.eq(controlsIn(tree)[0], RELOAD_ROW, 'on top of the sheet');
+    });
+  });
 
   await h.test('changing in use: the "<name> changed" toast’s Reload, pressed after the app was opened again behind its tip, opens the continuation the toast told of', async () => {
     const streams: ReturnType<typeof sseStream>[] = [];
