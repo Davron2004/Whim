@@ -258,6 +258,18 @@ export async function runAgeSignalUiTests(h: Harness): Promise<void> {
     });
   });
 
+  await h.test('age signal: a terms change reaches the guardian even when the age was checked days ago (#124)', async () => {
+    const sheet = guardianSheet(() => Promise.resolve('acknowledged'));
+    const store = scripted(() => 'minor-approved');
+    const prepare = (kv: Parameters<typeof olderTerms>[0]) => { olderTerms(kv); storedCheck('allowed', 2)(kv); };
+    await withLauncher({ prepare, ageSignal: store.ask, significantUpdate: sheet, server: clarifyServer }, async ({ tree, sent }) => {
+      await describeAnApp(tree);
+      await waitFor(() => termsShown(tree), 'the terms step');
+      h.eq([store.calls, sheet.shown.length], [1, 1], 'the store was asked, then the guardian, before the terms step');
+      h.eq(sent.length, 0, 'nothing was sent');
+    });
+  });
+
   await h.test('age signal: the guardian declines — the parental-approval message, no terms step, nothing sent', async () => {
     const sheet = guardianSheet(() => Promise.resolve('declined'));
     await withLauncher({ consent: false, prepare: olderTerms, ageSignal: () => Promise.resolve('minor-approved'), significantUpdate: sheet, server: clarifyServer }, async ({ tree, kv, sent, probes }) => {
