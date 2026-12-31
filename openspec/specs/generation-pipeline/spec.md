@@ -297,6 +297,12 @@ channel.
 - **THEN** the run ends with a single `failure` terminal event, no repair prompt is built, and no candidate
   source or diagnostic derived from the escape attempt is sent back to the model
 
+#### Scenario: An escape attempt that ends in a throw is a containment failure
+
+- **WHEN** a candidate that throws at module scope is judged with a negative containment verdict
+- **THEN** the run ends as a containment failure, and the candidate's error text reaches no prompt and no
+  `diagnostic` event
+
 #### Scenario: An unobserved verdict short-circuits with its own reason
 
 - **WHEN** a candidate's run report carries an unobserved containment verdict with phase `probes`, and its
@@ -315,8 +321,9 @@ channel.
 
 #### Scenario: A candidate that throws while its module loads is repaired
 
-- **WHEN** the engineer's candidate throws at module scope, so the harness reports an unobserved verdict
-  with phase `module-eval` and a `runtime_throw`, and the repair turn returns a working candidate
+- **WHEN** the engineer's candidate throws at module scope, so the harness reports a `runtime_throw` with
+  an affirmative verdict (or, when no verdict arrived, an unobserved one with phase `module-eval`), and
+  the repair turn returns a working candidate
 - **THEN** a `repair` stage runs with that `runtime_throw` (message, line, hint) in the repair prompt and no
   `containment_unobserved` detail, one repair attempt is spent, and the run ends in `result` with the
   repaired candidate

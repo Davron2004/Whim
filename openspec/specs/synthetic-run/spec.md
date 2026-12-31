@@ -439,8 +439,12 @@ A replacement launch that fails SHALL surface as a named error to the run that n
 A run report whose containment verdict is `null` SHALL carry `unobservedPhase`, one of `module-eval | bundle | mount | deliver | probes | mount-timeout | none`, and a report with a boolean verdict SHALL carry none. The phase SHALL be the first cause the harness recorded and SHALL carry no message, source or symbol. Adding it SHALL leave the three-valued verdict, the diagnostics list and the `containment_unobserved` diagnostic unchanged.
 
 #### Scenario: A module-scope throw is attributed to module evaluation
-- **WHEN** a candidate throws at module scope (for example `new Intl.NumberFormat('en-US', { style: 'currency' })` outside any component), so it never paints and no probes frame arrives
+- **WHEN** a candidate throws at module scope (for example `new Intl.NumberFormat('en-US', { style: 'currency' })` outside any component), so it never paints, and no probes frame arrives either
 - **THEN** the report's verdict is `null`, its diagnostics hold the `runtime_throw` and `containment_unobserved`, and `unobservedPhase` is `module-eval`
+
+#### Scenario: A module-scope throw is judged and reported
+- **WHEN** a candidate throws at module scope and the loader reports its verdict as it does for every ending of a bundle (specs/sandbox-isolation "Every ending of a bundle gets a verdict")
+- **THEN** the report carries that boolean verdict and no `unobservedPhase`, and it is not `ok`: it holds a `runtime_throw` error diagnostic even when the candidate kept the window's own error report from being raised
 
 #### Scenario: An observed verdict carries no phase
 - **WHEN** a nonce-authenticated probes frame reports a boolean verdict

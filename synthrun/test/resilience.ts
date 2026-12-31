@@ -44,12 +44,15 @@ function Slow() { return <Screen><Stack><Heading size="title">Slow</Heading></St
 export default defineApp({ name: 'Slow', initial: 'Slow', screens: { Slow }, capabilities: [] });
 `;
 
-/** Throws while its module is evaluated, so the loader's `__whimAfterBundle()` never runs. */
+/** Throws while its module is evaluated, so the bundle's script never reaches its last line. */
 const MODULE_EVAL_THROW = `import { defineApp, Screen, Stack, Heading } from 'vc-sdk';
 const price = new Intl.NumberFormat('en-US', { style: 'currency' });
 function Home() { return <Screen><Stack><Heading size="title">{price.format(1)}</Heading></Stack></Screen>; }
 export default defineApp({ name: 'Eval', initial: 'Home', screens: { Home }, capabilities: [] });
 `;
+
+/** The same, by an app that first keeps the window's own error report from being raised. */
+const HIDDEN_MODULE_EVAL_THROW = MODULE_EVAL_THROW.replace('const price', "(globalThis as any).addEventListener('error', (e: any) => e.preventDefault());\nconst price");
 
 /** Paints, then throws from a timer its first-render effect armed. The delay clears the paint frame
  *  (a double rAF, tens of ms), so the exception lands after `paintAtMs` is set. A throw from the
@@ -209,6 +212,7 @@ async function startHangingRun(runCandidate: ReturnType<typeof createRunCandidat
 }
 
 export async function testResilience(): Promise<void> {
+  await testVerdictWithoutAMount();
   await testUnobservedPhase();
   await testSemaphore();
   await testAbortWhileQueued();
@@ -495,6 +499,23 @@ async function testFailedRelaunch(): Promise<void> {
   });
 }
 
+async function testVerdictWithoutAMount(): Promise<void> {
+  await test('verdict: a candidate that throws at module scope is still judged, and its report is never ok (spec "A module-scope throw is judged and reported")', async () => {
+    const session = await SynthRunSession.launch({ concurrency: 1 });
+    try {
+      const runCandidate = createRunCandidate(session);
+      for (const [name, source] of [['a plain throw', MODULE_EVAL_THROW], ['a throw the app hides', HIDDEN_MODULE_EVAL_THROW]]) {
+        const report = await within(runCandidate(source), 30000, name);
+        ok(report.contained === true, `${name}: the authenticated verdict arrived (got ${JSON.stringify(report.contained)})`);
+        ok(!('unobservedPhase' in report), `${name}: so the report has no unobservedPhase`);
+        ok(!report.ok && report.diagnostics.some((d) => d.kind === 'runtime_throw' && d.severity === 'error'), `${name}: the report carries the error (got ${JSON.stringify(report.diagnostics)})`);
+      }
+    } finally {
+      await session.close();
+    }
+  });
+}
+
 async function testUnobservedPhase(): Promise<void> {
   await test('unobserved phase: each cause is named by the channel it arrived on, and an observed verdict carries none (spec "An unobserved verdict names the phase that kept it away")', async () => {
     const session = await SynthRunSession.launch({ concurrency: 1 });
@@ -502,8 +523,8 @@ async function testUnobservedPhase(): Promise<void> {
       const runCandidate = createRunCandidate(session);
       const budgets = { mountBudgetMs: 600, actionQuietMs: 40, actionHardCapMs: 250 };
 
-      const evalReport = await within(runCandidate(MODULE_EVAL_THROW, { budgets }), 30000, 'the module-scope throw run');
-      ok(evalReport.contained === null, `precondition: a module-scope throw leaves the verdict unobserved (got ${JSON.stringify(evalReport.contained)})`);
+      const evalReport = await within(runCandidate(MODULE_EVAL_THROW, { budgets, beforeNavigate: rewriteProbesFrames('drop') }), 30000, 'the module-scope throw run with no probes frame');
+      ok(evalReport.contained === null, `precondition: with the probes frame dropped, a module-scope throw leaves the verdict unobserved (got ${JSON.stringify(evalReport.contained)})`);
       ok(evalReport.diagnostics.some((d) => d.kind === 'runtime_throw'), 'precondition: the throw itself is a runtime_throw');
       ok(evalReport.unobservedPhase === 'module-eval', `a module-scope Intl.NumberFormat throw is attributed to module-eval (got ${evalReport.unobservedPhase})`);
 

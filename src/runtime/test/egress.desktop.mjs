@@ -10,6 +10,9 @@
 // The last cases read those headers from the Kotlin and serve the page with them: the allowlist has to
 // reach a child frame by itself, and a capability call has to be answered.
 //
+// The verdict cases check that every ending of a bundle is judged: an app that throws, doesn't compile,
+// exports nothing or fails to mount gets the same authenticated verdict as one that paints.
+//
 // WHAT THIS SUITE CAN'T SEE. Playwright's headless shell never acts on `<link rel="dns-prefetch">` or
 // `<link rel="preconnect">`, so both of those, the dead proxy, blockNetworkLoads and the Kotlin code
 // that serves the header are proven on a device only (decision #92's table) and held in place by
@@ -18,7 +21,7 @@
 //   npm run build && npm run runtime:egress-verify
 import { chromium } from 'playwright';
 import { build as esbuild } from 'esbuild';
-import { withoutScriptSeal } from '../../../build/assemble.mjs';
+import { buildOuterHtml, buildSrcdoc, withoutScriptSeal } from '../../../build/assemble.mjs';
 import assert from 'node:assert';
 import dgram from 'node:dgram';
 import http from 'node:http';
@@ -210,6 +213,71 @@ await test('if the tightened policy does not take, no app code runs', async () =
     await new Promise((r) => setTimeout(r, 500));
     const all = await frames(page);
     assert.deepStrictEqual({ acted: labels(all), painted: all.some((f) => f.kind === 'paint') }, { acted: [], painted: false });
+    assert.ok(!all.some((f) => f.kind === 'probes'), 'a realm whose seal failed was given a verdict');
+  } finally { await page.close(); }
+});
+
+// ── Every ending of a bundle gets a verdict ──────────────────────────────────
+const APP_MODULE = `var React = require('react'), sdk = require('vc-sdk');
+function Home() { return React.createElement(sdk.Heading, null, 'x'); }`;
+const EXPORTED = `${APP_MODULE}
+var __WHIM_APP_MODULE__ = { default: sdk.defineApp({ name: 'E', initial: 'Home', screens: { Home: Home }, capabilities: [] }) };`;
+/** What each ending reports as its fatal error: the site, and the error's name when there was one. */
+const ENDINGS = {
+  'throws at module scope': [`null.x;`, { where: 'bundle', name: 'TypeError' }],
+  'throws after it defined its app': [`${EXPORTED}\nnull.x;`, { where: 'bundle', name: 'TypeError' }],
+  'hides its own throw': [`window.addEventListener('error', function (e) { e.preventDefault(); e.stopImmediatePropagation(); }, true); null.x;`, { where: 'bundle', name: 'TypeError' }],
+  'throws a value whose accessors throw': [`throw { get name() { throw 1; }, get message() { throw 1; } };`, { where: 'bundle', name: 'NonError' }],
+  'does not compile': [`var = ;`, { where: 'bundle', name: 'SyntaxError' }],
+  'exports no app': [`var __WHIM_APP_MODULE__ = {};`, { where: 'bundle' }],
+  'exports an app that cannot be read': [`var __WHIM_APP_MODULE__ = { get default() { throw { get message() { throw 1; } }; } };`, { where: 'mount', name: 'NonError' }],
+};
+const fatal = (all) => all.filter((f) => f.kind === 'error' && f.trusted && f.payload.where !== 'runtime')
+  .map(({ payload: { where, name } }) => (name === undefined ? { where } : { where, name }));
+const probes = (all) => all.filter((f) => f.kind === 'probes' && f.trusted).map((f) => f.payload.contained);
+
+for (const [ending, [source, reported]] of Object.entries(ENDINGS)) {
+  await test(`an app that ${ending} is reported and still gets its verdict, without a paint`, async () => {
+    const page = await openPage(RUNTIME_HTML);
+    try {
+      await reinject(page, source);
+      assert.ok(await until(async () => probes(await frames(page)).length > 0, 3000), 'no verdict arrived');
+      const all = await frames(page);
+      assert.deepStrictEqual({ fatal: fatal(all), contained: probes(all), painted: all.some((f) => f.kind === 'paint') }, { fatal: [reported], contained: [true], painted: false });
+    } finally { await page.close(); }
+  });
+}
+
+await test('the verdict of an app that threw is measured, not assumed: a realm with a hole reports a breach', async () => {
+  const weak = RUNTIME_HTML.replaceAll("script-src 'unsafe-inline'", "script-src 'unsafe-inline' 'unsafe-eval'");
+  assert.notStrictEqual(weak, RUNTIME_HTML);
+  const page = await openPage(withoutScriptSeal(weak));
+  try {
+    await reinject(page, 'null.x;');
+    assert.ok(await until(async () => probes(await frames(page)).length > 0, 3000), 'no verdict arrived');
+    assert.deepStrictEqual(probes(await frames(page)), [false]);
+  } finally { await page.close(); }
+});
+
+await test('an app that ends the run early by itself is judged after its script, not before', async () => {
+  // It calls the loader's own entry point first and only then leaves something behind.
+  const page = await openPage(RUNTIME_HTML);
+  try {
+    await reinject(page, `window.__whimAfterBundle(); window.webkit = { messageHandlers: { x: 1 } }; ${EXPORTED}`);
+    assert.ok(await until(async () => probes(await frames(page)).length > 0, 3000), 'no verdict arrived');
+    const all = await frames(page);
+    assert.deepStrictEqual({ fatal: fatal(all), contained: probes(all) }, { fatal: [{ where: 'bundle' }], contained: [false] });
+  } finally { await page.close(); }
+});
+
+await test('a baked bundle (channel a) that throws is reported and gets its verdict too', async () => {
+  const { parts } = JSON.parse(readFileSync(join(ROOT, 'src/runtime/generated/runtime-artifacts.json'), 'utf8'));
+  const srcdocHtml = buildSrcdoc({ parts, channel: 'a', bakedBundle: 'null.x;' });
+  const page = await openPage(buildOuterHtml({ srcdoc: srcdocHtml, bundles: {}, initial: 'x', channel: 'a', showDiagnostics: false }));
+  try {
+    assert.ok(await until(async () => probes(await frames(page)).length > 0, 3000), 'no verdict arrived');
+    const all = await frames(page);
+    assert.deepStrictEqual({ fatal: fatal(all), contained: probes(all) }, { fatal: [{ where: 'bundle', name: 'TypeError' }], contained: [true] });
   } finally { await page.close(); }
 });
 
