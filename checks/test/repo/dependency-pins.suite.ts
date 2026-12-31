@@ -1,7 +1,8 @@
 /**
- * The dependency pin register (spec `dependency-currency`): `dependency-pins.json` at the repo root
- * holds one entry per dependency held below its npm `latest`, and this offline check validates it
- * against every workspace `package.json` and the lockfile. The scenarios run against temp repos
+ * The dependency register (spec `dependency-currency`): `dependency-pins.json` at the repo root
+ * holds one entry per dependency held below its npm `latest` and one per npm override, and this
+ * offline check validates it against every workspace `package.json` and the lockfile. The
+ * scenarios run against temp repos
  * (manifests, lockfile, register) so each spec failure is driven through the real file reading.
  */
 
@@ -16,7 +17,7 @@ const ROOT = process.cwd();
 interface TempRepo {
   rootManifest: Record<string, unknown>;
   serverManifest: Record<string, unknown>;
-  lockPackages: Record<string, { version?: string; link?: boolean }>;
+  lockPackages: Record<string, { version?: string; link?: boolean; dependencies?: Record<string, string> }>;
   register: unknown;
 }
 
@@ -33,10 +34,13 @@ function validRepo(): TempRepo {
       'node_modules/esbuild': { version: '0.28.2' },
       'server/node_modules/esbuild': { version: '0.25.12' },
     },
-    register: [
-      { package: 'typescript', range: '^6.0.3', reason: 'typescript 7 ships no compiler API', lift: 'A 7.x with a compiler API' },
-      { package: 'esbuild', range: '~0.25.12', reason: 'server bundles pin 0.25', lift: 'The server build moves to 0.28' },
-    ],
+    register: {
+      pins: [
+        { package: 'typescript', range: '^6.0.3', reason: 'typescript 7 ships no compiler API', lift: 'A 7.x with a compiler API' },
+        { package: 'esbuild', range: '~0.25.12', reason: 'server bundles pin 0.25', lift: 'The server build moves to 0.28' },
+      ],
+      overrides: [],
+    },
   };
 }
 
@@ -57,10 +61,34 @@ function findingsFor(repo: TempRepo): string[] {
   }
 }
 
-/** The repo with the register's entries replaced. */
-function withRegister(register: unknown): TempRepo {
+/** The repo with the register file replaced. */
+function withRegisterFile(register: unknown): TempRepo {
   return { ...validRepo(), register };
 }
+
+/** The repo with the register's pin entries replaced. */
+function withRegister(pins: unknown[]): TempRepo {
+  return withRegisterFile({ pins, overrides: [] });
+}
+
+const OVERRIDE = { override: 'cli > http > ids', reason: 'http asks for a vulnerable ids', lift: 'An http that asks for a fixed one' };
+
+/** The repo with `overrides` in its root manifest, `entries` registering them, and a lockfile in
+ *  which `cli` depends on `http`, `http` on `ids`, and an unrelated `other` sits beside them. */
+function overridingRepo(overrides: Record<string, unknown>, entries: unknown[]): TempRepo {
+  const repo = validRepo();
+  repo.rootManifest.overrides = overrides;
+  Object.assign(repo.lockPackages, {
+    'node_modules/cli': { version: '1.0.0', dependencies: { http: '^6' } },
+    'node_modules/cli/node_modules/http': { version: '6.0.0', dependencies: { ids: '^9' } },
+    'node_modules/ids': { version: '11.0.0' },
+    'node_modules/other': { version: '1.0.0' },
+  });
+  repo.register = { pins: (repo.register as { pins: unknown[] }).pins, overrides: entries };
+  return repo;
+}
+
+const NESTED = { cli: { http: { ids: '^11' } } };
 
 const ENTRY = { package: 'typescript', range: '^6.0.3', reason: 'typescript 7 ships no compiler API', lift: 'A 7.x with a compiler API' };
 
@@ -101,7 +129,7 @@ export async function run(): Promise<void> {
 
   await test('dependency pins: a lockfile version outside the pinned range fails, naming the package and both versions', () => {
     const repo = validRepo();
-    repo.register = [{ ...ENTRY, range: '^6.0.0' }];
+    repo.register = { pins: [{ ...ENTRY, range: '^6.0.0' }], overrides: [] };
     repo.lockPackages['node_modules/typescript'] = { version: '7.0.2' };
     assertOneFindingNaming(findingsFor(repo), ['typescript', '7.0.2', '^6.0.0'], 'lockfile drift');
   });
@@ -112,12 +140,14 @@ export async function run(): Promise<void> {
     assertOneFindingNaming(findingsFor(hoistedOnly), ['esbuild', '0.28.2', '~0.25.12', 'server'], 'server without its nested esbuild');
   });
 
-  await test('dependency pins: an unknown field, an unreadable range or a non-array register fails', () => {
+  await test('dependency pins: an unknown field, an unreadable range or a register without its two lists fails', () => {
     assertOneFindingNaming(findingsFor(withRegister([{ ...ENTRY, until: '2027' }])), ['typescript', '"until"'], 'unknown field');
     assertOneFindingNaming(findingsFor(withRegister([{ ...ENTRY, range: 'latest-ish' }])), ['typescript', 'latest-ish'], 'unreadable range');
-    assertOneFindingNaming(findingsFor(withRegister({ typescript: ENTRY })), ['must be a JSON array'], 'object register');
-    assertOneFindingNaming(findingsFor(withRegister('[{"package": ')), ['dependency-pins.json'], 'malformed JSON');
-    assertOneFindingNaming(findingsFor(withRegister(undefined)), ['dependency-pins.json'], 'missing register');
+    for (const file of [[ENTRY], { pins: [ENTRY] }, { pins: [ENTRY], overrides: {} }, { pins: [ENTRY], overrides: [], extra: [] }]) {
+      assertOneFindingNaming(findingsFor(withRegisterFile(file)), ['"pins" and "overrides"'], `register ${JSON.stringify(file)}`);
+    }
+    assertOneFindingNaming(findingsFor(withRegisterFile('[{"package": ')), ['dependency-pins.json'], 'malformed JSON');
+    assertOneFindingNaming(findingsFor(withRegisterFile(undefined)), ['dependency-pins.json'], 'missing register');
   });
 
   await test('dependency pins: a range with no upper bound fails, naming the package', () => {
@@ -128,6 +158,40 @@ export async function run(): Promise<void> {
       const findings = findingsFor(withRegister([{ ...ENTRY, range }]));
       assert(findings.every((f) => !f.includes('upper bound')), `${range} is bounded but drew ${JSON.stringify(findings)}`);
     }
+  });
+
+  await test('dependency overrides: a registered override that the lockfile installs draws no finding', () => {
+    const findings = findingsFor(overridingRepo(NESTED, [OVERRIDE]));
+    assert(findings.length === 0, `expected no finding, got ${JSON.stringify(findings)}`);
+  });
+
+  await test('dependency overrides: an override with no entry fails, naming its path', () => {
+    assertOneFindingNaming(findingsFor(overridingRepo(NESTED, [])), ['cli > http > ids', 'no "overrides" entry'], 'unregistered nested override');
+    const twoForms = { 'cli@^1': { '.': '1.0.0', http: '6.0.0' } };
+    const findings = findingsFor(overridingRepo(twoForms, []));
+    assertOneFindingNaming(findings, ['cli:', 'no "overrides" entry'], 'the "." key is the package itself, without its selector');
+    assertOneFindingNaming(findings, ['cli > http:', 'no "overrides" entry'], 'a child beside "."');
+    assert(findings.length === 2, `expected those two, got ${JSON.stringify(findings)}`);
+  });
+
+  await test('dependency overrides: an entry whose override package.json no longer has is stale', () => {
+    assertOneFindingNaming(findingsFor(overridingRepo({}, [OVERRIDE])), ['cli > http > ids', 'stale entry'], 'entry without override');
+  });
+
+  await test('dependency overrides: an override of a package the lockfile no longer installs is stale, registered or not', () => {
+    const dead = { override: 'gone', reason: 'was needed', lift: 'never' };
+    assertOneFindingNaming(findingsFor(overridingRepo({ gone: '^6.2.2' }, [dead])), ['gone', 'stale override'], 'no such package');
+    // `other` is installed, but nothing under `cli` depends on it any more.
+    const moved = { override: 'cli > other', reason: 'was needed', lift: 'never' };
+    assertOneFindingNaming(findingsFor(overridingRepo({ cli: { other: '^1' } }, [moved])), ['cli > other', 'stale override'], 'installed elsewhere only');
+  });
+
+  await test('dependency overrides: an entry without a reason or lift, with an unknown field, or given twice fails', () => {
+    for (const field of ['reason', 'lift'] as const) {
+      assertOneFindingNaming(findingsFor(overridingRepo(NESTED, [{ ...OVERRIDE, [field]: ' ' }])), ['cli > http > ids', `"${field}"`], `blank ${field}`);
+    }
+    assertOneFindingNaming(findingsFor(overridingRepo(NESTED, [{ ...OVERRIDE, range: '^11' }])), ['cli > http > ids', '"range"'], 'unknown field');
+    assertOneFindingNaming(findingsFor(overridingRepo(NESTED, [OVERRIDE, OVERRIDE])), ['cli > http > ids', 'duplicate'], 'duplicate entry');
   });
 
   await test('dependency pins: the range matcher reads the forms a register uses', () => {

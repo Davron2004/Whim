@@ -35,7 +35,7 @@ function writeRepo(dir: string, resolved: Record<string, string>): void {
   for (const [name, version] of Object.entries(resolved)) packages[`node_modules/${name}`] = { version };
   fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages }));
   const register = [{ package: 'typescript', range: '^6.0.0', reason: 'typescript 7 ships no compiler API', lift: 'A stable 7.x with a compiler API' }];
-  fs.writeFileSync(path.join(dir, 'dependency-pins.json'), JSON.stringify(register));
+  fs.writeFileSync(path.join(dir, 'dependency-pins.json'), JSON.stringify({ pins: register, overrides: [] }));
 }
 
 /** Runs the audit against a temp repo resolving `resolved`, with a stub registry answering `tags`
