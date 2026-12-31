@@ -1,12 +1,16 @@
 /**
- * The dependency pin register (`dependency-pins.json`, spec `dependency-currency`) and what reads
+ * The dependency register (`dependency-pins.json`, spec `dependency-currency`) and what reads
  * it: the offline check the fast gate runs (`checks/test/repo/dependency-pins.suite.ts`) and the
  * networked `npm run deps:audit` (`scripts/deps-audit.mjs`).
  *
  * Every direct dependency of every workspace resolves to its npm `latest` dist-tag, or the register
- * holds an entry for it. An entry is one flat object:
+ * holds an entry for it. The file has two lists. `pins` holds one flat object per package held back:
  *
  *   { "package": "@babel/core", "range": "^7", "reason": "<the blocker>", "lift": "<the event>" }
+ *
+ * `overrides` holds one per npm override in the root `package.json`, named by its path:
+ *
+ *   { "override": "firebase-tools > gaxios > uuid", "reason": "<why>", "lift": "<the event>" }
  *
  * `range` is a semver range the lockfile's resolved version must satisfy. The matcher below covers
  * what a register needs (`^`, `~`, exact, x-ranges, `>= <` comparators, `||`) and refuses anything
@@ -18,7 +22,9 @@ import path from 'node:path';
 
 export const PIN_REGISTER_FILE = 'dependency-pins.json';
 
-const ENTRY_FIELDS = new Set(['package', 'range', 'reason', 'lift']);
+const PIN_FIELDS = new Set(['package', 'range', 'reason', 'lift']);
+const OVERRIDE_FIELDS = new Set(['override', 'reason', 'lift']);
+const REGISTER_LISTS = ['pins', 'overrides'];
 const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 const OPERATOR = /^(\^|~|>=|<=|>|<|=)?v?/;
 const NUMBER = /^\d+$/;
@@ -204,61 +210,138 @@ export function resolvedVersion(lock, workspace, name) {
   return null;
 }
 
-/** The register's entries. Throws when the file is missing, is not JSON, or is not an array. */
-export function readPinRegister(root) {
-  const file = path.join(root, PIN_REGISTER_FILE);
-  const register = readJson(file);
-  if (!Array.isArray(register)) throw new Error(`${PIN_REGISTER_FILE} must be a JSON array of entries`);
+/** The register's two lists. Throws when the file is missing, is not JSON, or is not that object. */
+function readRegister(root) {
+  const register = readJson(path.join(root, PIN_REGISTER_FILE));
+  const lists = register !== null && typeof register === 'object' && !Array.isArray(register) ? Object.keys(register) : [];
+  if (lists.length !== REGISTER_LISTS.length || !REGISTER_LISTS.every((name) => Array.isArray(register[name]))) {
+    throw new Error(`${PIN_REGISTER_FILE} must be a JSON object with exactly the arrays "pins" and "overrides"`);
+  }
   return register;
+}
+
+/** The register's pin entries; throws as `readRegister` does. */
+export function readPinRegister(root) {
+  return readRegister(root).pins;
 }
 
 const filled = (value) => typeof value === 'string' && value.trim() !== '';
 
-/**
- * Every way the register at `root` breaks the spec, one message per finding, each naming the
- * package: missing/empty fields, unknown fields, an unreadable or unbounded range, duplicates, stale entries (no
- * workspace declares the package), and a lockfile version outside the entry's range.
- */
-export function pinRegisterFindings(root) {
-  let register;
-  try {
-    register = readPinRegister(root);
-  } catch (err) {
-    return [`${PIN_REGISTER_FILE}: ${err instanceof Error ? err.message : String(err)}`];
-  }
-  const workspaces = readWorkspaces(root);
-  const declared = declaredDependencies(workspaces);
-  const lock = readJson(path.join(root, 'package-lock.json'));
-  const findings = [];
+/** The entries of one list that name their subject in `key`, each checked for unknown fields, empty
+ *  `required` ones and duplicates. */
+function namedEntries(entries, { list, key, fields, required }, findings) {
+  const named = [];
   const seen = new Map();
-
-  register.forEach((entry, index) => {
+  entries.forEach((entry, index) => {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
-      findings.push(`${PIN_REGISTER_FILE}: entry #${index + 1} is not an object`);
+      findings.push(`${PIN_REGISTER_FILE}: ${list} entry #${index + 1} is not an object`);
       return;
     }
-    if (!filled(entry.package)) {
-      findings.push(`${PIN_REGISTER_FILE}: entry #${index + 1} has a missing or empty "package"`);
+    const name = entry[key];
+    if (!filled(name)) {
+      findings.push(`${PIN_REGISTER_FILE}: ${list} entry #${index + 1} has a missing or empty "${key}"`);
       return;
     }
-    const name = entry.package;
     seen.set(name, (seen.get(name) ?? 0) + 1);
-    for (const key of Object.keys(entry)) {
-      if (!ENTRY_FIELDS.has(key)) findings.push(`${PIN_REGISTER_FILE}: ${name}: unknown field "${key}"`);
+    for (const field of Object.keys(entry)) {
+      if (!fields.has(field)) findings.push(`${PIN_REGISTER_FILE}: ${name}: unknown field "${field}"`);
     }
-    for (const key of ['range', 'reason', 'lift']) {
-      if (!filled(entry[key])) findings.push(`${PIN_REGISTER_FILE}: ${name}: missing or empty "${key}"`);
+    for (const field of required) {
+      if (!filled(entry[field])) findings.push(`${PIN_REGISTER_FILE}: ${name}: missing or empty "${field}"`);
     }
+    named.push(entry);
+  });
+  for (const [name, count] of seen) {
+    if (count > 1) findings.push(`${PIN_REGISTER_FILE}: ${name}: duplicate entry (${count} entries name it)`);
+  }
+  return named;
+}
+
+/** Every override in an npm `overrides` object as the list of package names on its path. A key may
+ *  carry a version selector (`foo@^1`), and `.` stands for the package of the enclosing key. */
+function overridePaths(overrides, above = []) {
+  return Object.entries(overrides).flatMap(([key, value]) => {
+    const selector = key.indexOf('@', 1);
+    const chain = key === '.' ? above : [...above, selector === -1 ? key : key.slice(0, selector)];
+    return typeof value === 'object' && value !== null ? overridePaths(value, chain) : [chain];
+  });
+}
+
+/** The lockfile key `name` resolves to for the package installed at `from`, the way Node walks up. */
+function lockKeyFor(packages, from, name) {
+  let dir = from;
+  while (dir !== '') {
+    const key = `${dir}/node_modules/${name}`;
+    if (Object.hasOwn(packages, key)) return key;
+    const above = dir.lastIndexOf('node_modules/');
+    dir = above > 0 ? dir.slice(0, above - 1) : '';
+  }
+  const hoisted = `node_modules/${name}`;
+  return Object.hasOwn(packages, hoisted) ? hoisted : null;
+}
+
+/** Every package installed at or below `starts` in the dependency graph, as lockfile keys. */
+function reachableFrom(packages, starts) {
+  const found = new Set();
+  const queue = [...starts];
+  while (queue.length > 0) {
+    const from = queue.pop();
+    const entry = packages[from];
+    const names = Object.keys({ ...entry.dependencies, ...entry.optionalDependencies, ...entry.peerDependencies });
+    for (const name of names) {
+      const key = lockKeyFor(packages, from, name);
+      if (key !== null && !found.has(key)) {
+        found.add(key);
+        queue.push(key);
+      }
+    }
+  }
+  return [...found];
+}
+
+/** Whether the lockfile still installs the path: its first package, then each next one somewhere in
+ *  the dependencies of the one before. An override of a path that is gone changes nothing. */
+function installsPath(lock, chain) {
+  const packages = lock.packages ?? {};
+  const named = (keys, name) => keys.filter((key) => key === `node_modules/${name}` || key.endsWith(`/node_modules/${name}`));
+  let matches = named(Object.keys(packages), chain[0]);
+  for (const name of chain.slice(1)) matches = named(reachableFrom(packages, matches), name);
+  return matches.length > 0;
+}
+
+/** Every way the `overrides` list and the root manifest's npm overrides disagree. */
+function overrideFindings(entries, rootManifest, lock) {
+  const findings = [];
+  const shape = { list: 'overrides', key: 'override', fields: OVERRIDE_FIELDS, required: ['reason', 'lift'] };
+  const registered = new Set(namedEntries(entries, shape, findings).map((entry) => entry.override));
+  const declared = new Map(overridePaths(rootManifest.overrides ?? {}).map((chain) => [chain.join(' > '), chain]));
+  for (const [name, chain] of declared) {
+    if (!registered.has(name)) findings.push(`${PIN_REGISTER_FILE}: ${name}: package.json overrides it, and no "overrides" entry says why`);
+    if (!installsPath(lock, chain)) findings.push(`${PIN_REGISTER_FILE}: ${name}: stale override, the lockfile installs no such package: drop it from package.json`);
+  }
+  for (const name of registered) {
+    if (!declared.has(name)) findings.push(`${PIN_REGISTER_FILE}: ${name}: stale entry, package.json has no such override`);
+  }
+  return findings;
+}
+
+/** Every way the pin entries break the spec: an unreadable or unbounded range, a stale entry (no
+ *  workspace declares the package) or a lockfile version outside the entry's range. */
+function pinFindings(entries, declared, lock) {
+  const findings = [];
+  const shape = { list: 'pins', key: 'package', fields: PIN_FIELDS, required: ['range', 'reason', 'lift'] };
+  for (const entry of namedEntries(entries, shape, findings)) {
+    const name = entry.package;
     const users = declared.filter((d) => d.name === name);
     if (users.length === 0) {
       findings.push(`${PIN_REGISTER_FILE}: ${name}: stale entry, no workspace package.json declares it`);
-      return;
+      continue;
     }
-    if (!filled(entry.range)) return;
+    if (!filled(entry.range)) continue;
     const rangeFinding = rangeFindingFor(name, entry.range);
     if (rangeFinding !== null) {
       findings.push(rangeFinding);
-      return;
+      continue;
     }
     for (const { workspace } of users) {
       const resolved = resolvedVersion(lock, workspace, name);
@@ -267,9 +350,23 @@ export function pinRegisterFindings(root) {
         findings.push(`${PIN_REGISTER_FILE}: ${name}: the lockfile resolves ${resolved} (workspace ${workspace}), outside the pinned range ${entry.range}`);
       }
     }
-  });
-  for (const [name, count] of seen) {
-    if (count > 1) findings.push(`${PIN_REGISTER_FILE}: ${name}: duplicate entry (${count} entries name it)`);
   }
   return findings;
+}
+
+/** Every way the register at `root` breaks the spec, one message per finding, each naming the
+ *  package or the override. */
+export function pinRegisterFindings(root) {
+  let register;
+  try {
+    register = readRegister(root);
+  } catch (err) {
+    return [`${PIN_REGISTER_FILE}: ${err instanceof Error ? err.message : String(err)}`];
+  }
+  const workspaces = readWorkspaces(root);
+  const lock = readJson(path.join(root, 'package-lock.json'));
+  return [
+    ...pinFindings(register.pins, declaredDependencies(workspaces), lock),
+    ...overrideFindings(register.overrides, workspaces[0].manifest, lock),
+  ];
 }

@@ -838,6 +838,7 @@ The archive keeps only `proposal.md` and `design.md` per change; these came out 
 
 ## Root `overrides` in package.json — 2026-11-21
 
+- 2026-12-30: overrides are now registered with their reason and lift in `dependency-pins.json` (`overrides`), which the fast gate checks. The notes below are the history.
 - 2026-11-21 (`upgrade-to-latest-dependencies`): all three root npm `overrides` live in one place here; `dependency-pins.json` cannot hold them (its contract rejects a package no workspace declares).
   - `@react-native/eslint-config` > `eslint-plugin-ft-flow` `^3.0.11`: 2.0.3, the version `@react-native/eslint-config` 0.88.1 ships, calls `context.getAllComments`, which ESLint 9 removed, so it crashes on every `.js` file. 3.0.11 is what RN config 0.89.0-rc.2 depends on. Lift: remove it when `@react-native/eslint-config` 0.89+ stable is adopted.
   - `basic-ftp` `^6.2.2`: reason not recorded; added in a8ce4dd4 (chore(ci): CI health, 2026-10-31). Lift: unrecorded; re-check with `npm explain basic-ftp` and drop it if no parent resolves below 6.2.2.

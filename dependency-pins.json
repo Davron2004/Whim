@@ -1,50 +1,64 @@
-[
-  {
-    "package": "@fission-ai/openspec",
-    "range": "^1",
-    "reason": "Under 2.x, `openspec validate --all --strict` (gate-full.sh) fails 66 of 67 specs (302 requirements over 500 characters, 46 placeholder Purposes), and 2.x moves skill delivery to .agents/skills/, so `openspec update` would overwrite the repo's customized skills and commands.",
-    "lift": "The follow-up change that migrates the spec corpus to OpenSpec 2.x validation"
-  },
-  {
-    "package": "@babel/core",
-    "range": "^7",
-    "reason": "@react-native/babel-preset and Metro (metro-transform-worker) depend on @babel/core ^7.25.2; Babel 8 is ESM-only and its presets and plugins peer @babel/core ^8.",
-    "lift": "A React Native release whose babel preset and Metro support Babel 8"
-  },
-  {
-    "package": "@babel/runtime",
-    "range": "^7",
-    "reason": "metro-runtime depends on @babel/runtime ^7.25.0, and the helpers @babel/plugin-transform-runtime 7 injects must resolve to @babel/runtime 7; it moves with @babel/core.",
-    "lift": "A React Native release whose babel preset and Metro support Babel 8"
-  },
-  {
-    "package": "typescript",
-    "range": "^6.0.3",
-    "reason": "TypeScript 7.0 ships no compiler API, and the server's static checker, checks/, typescript-eslint and knip import `typescript` as a library; the React Native 0.88 template pins ^6.0.3.",
-    "lift": "A stable TypeScript 7.x with a compiler API that typescript-eslint supports"
-  },
-  {
-    "package": "metro-symbolicate",
-    "range": "^0.87",
-    "reason": "It must match the Metro line React Native 0.88.1 resolves: react-native depends on metro-runtime and metro-source-map ^0.87.1, and @react-native/metro-config 0.88.1 on metro ^0.87.1, so metro-symbolicate 0.88 would read source maps from a Metro version the app does not run.",
-    "lift": "A React Native release that moves to Metro 0.88 or newer"
-  },
-  {
-    "package": "@react-native-community/cli",
-    "range": "~20.2.0",
-    "reason": "The React Native 0.88 template pins @react-native-community/cli 20.2.0, and CLI 21 states no React Native 0.88 support.",
-    "lift": "A React Native release whose template pins CLI 21, or CLI release notes stating React Native 0.88 support"
-  },
-  {
-    "package": "@react-native-community/cli-platform-android",
-    "range": "~20.2.0",
-    "reason": "It moves in lockstep with @react-native-community/cli: the React Native 0.88 template pins 20.2.0, and CLI 21 states no React Native 0.88 support.",
-    "lift": "A React Native release whose template pins CLI 21, or CLI release notes stating React Native 0.88 support"
-  },
-  {
-    "package": "eslint",
-    "range": "^9.39",
-    "reason": "@react-native/eslint-config 0.88.1 peers eslint ^8.0.0 || ^9.0.0 and eslint-plugin-react-native 5.0.0 (its dependency, also the latest release) peers eslint up to ^9, so ESLint 10 is outside both peer ranges. eslint-plugin-react 7.37.5 (the locked version) peers eslint ^9.7 at most is a third blocker. npm marks eslint 9.39.5 deprecated (\"no longer supported\"), so this pin holds an end-of-life line.",
-    "lift": "An @react-native/eslint-config release that peers ESLint 10"
-  }
-]
+{
+  "pins": [
+    {
+      "package": "@fission-ai/openspec",
+      "range": "^1",
+      "reason": "The repo stays on 1.x by decision. 2.x strict validation (gate-full.sh, CI) fails nearly every spec, mostly for requirements over 500 characters: requirement length is not a rule here, and rewriting requirements to fit it risks changing what they mean. 2.x also moves skill delivery to .agents/skills/, so `openspec update` would overwrite the repo's customized skills and commands.",
+      "lift": "1.x stops working for this repo"
+    },
+    {
+      "package": "@babel/core",
+      "range": "^7",
+      "reason": "@react-native/babel-preset and Metro (metro-transform-worker) depend on @babel/core ^7.25.2; Babel 8 is ESM-only and its presets and plugins peer @babel/core ^8.",
+      "lift": "A React Native release whose babel preset and Metro support Babel 8"
+    },
+    {
+      "package": "@babel/runtime",
+      "range": "^7",
+      "reason": "metro-runtime depends on @babel/runtime ^7.25.0, and the helpers @babel/plugin-transform-runtime 7 injects must resolve to @babel/runtime 7; it moves with @babel/core.",
+      "lift": "A React Native release whose babel preset and Metro support Babel 8"
+    },
+    {
+      "package": "typescript",
+      "range": "^6.0.3",
+      "reason": "TypeScript 7.0 ships no compiler API, and the server's static checker, checks/, typescript-eslint and knip import `typescript` as a library; the React Native 0.88 template pins ^6.0.3.",
+      "lift": "A stable TypeScript 7.x with a compiler API that typescript-eslint supports"
+    },
+    {
+      "package": "metro-symbolicate",
+      "range": "^0.87",
+      "reason": "It must match the Metro line React Native 0.88.1 resolves: react-native depends on metro-runtime and metro-source-map ^0.87.1, and @react-native/metro-config 0.88.1 on metro ^0.87.1, so metro-symbolicate 0.88 would read source maps from a Metro version the app does not run.",
+      "lift": "A React Native release that moves to Metro 0.88 or newer"
+    },
+    {
+      "package": "@react-native-community/cli",
+      "range": "~20.2.0",
+      "reason": "The React Native 0.88 template pins @react-native-community/cli 20.2.0, and CLI 21 states no React Native 0.88 support.",
+      "lift": "A React Native release whose template pins CLI 21, or CLI release notes stating React Native 0.88 support"
+    },
+    {
+      "package": "@react-native-community/cli-platform-android",
+      "range": "~20.2.0",
+      "reason": "It moves in lockstep with @react-native-community/cli: the React Native 0.88 template pins 20.2.0, and CLI 21 states no React Native 0.88 support.",
+      "lift": "A React Native release whose template pins CLI 21, or CLI release notes stating React Native 0.88 support"
+    },
+    {
+      "package": "eslint",
+      "range": "^9.39",
+      "reason": "@react-native/eslint-config 0.88.1 peers eslint ^8.0.0 || ^9.0.0 and eslint-plugin-react-native 5.0.0 (its dependency, also the latest release) peers eslint up to ^9, so ESLint 10 is outside both peer ranges. eslint-plugin-react 7.37.5 (the locked version) peers eslint ^9.7 at most is a third blocker. npm marks eslint 9.39.5 deprecated (\"no longer supported\"), so this pin holds an end-of-life line.",
+      "lift": "An @react-native/eslint-config release that peers ESLint 10"
+    }
+  ],
+  "overrides": [
+    {
+      "override": "@react-native/eslint-config > eslint-plugin-ft-flow",
+      "reason": "@react-native/eslint-config 0.88.1 ships eslint-plugin-ft-flow 2.0.3, which calls context.getAllComments; ESLint 9 removed it, so lint crashes on every .js file.",
+      "lift": "Adopting @react-native/eslint-config 0.89 or newer, which depends on ft-flow 3"
+    },
+    {
+      "override": "firebase-tools > gaxios > uuid",
+      "reason": "gaxios 6, under firebase-tools 15, asks for uuid ^9, and uuid below 11.1.1 has advisory GHSA-w5hq-g745-h8pq. gaxios only calls v4, which the advisory does not cover, so this keeps npm audit clean.",
+      "lift": "A firebase-tools release whose gaxios no longer depends on uuid below 11.1.1 (firebase-tools 16 moves to gaxios 8)"
+    }
+  ]
+}

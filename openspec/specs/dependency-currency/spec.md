@@ -1,7 +1,7 @@
 # dependency-currency Specification
 
 ## Purpose
-Keep every dependency in the root, `contract/` and `server/` workspaces on its latest stable release. A dependency may stay older only if the pin register (`dependency-pins.json`) gives the reason and the condition for lifting the pin. The fast gate validates the register offline, and a networked `npm run deps:audit` reports undeclared lag.
+Keep every dependency in the root, `contract/` and `server/` workspaces on its latest stable release. A dependency may stay older only if the pin register (`dependency-pins.json`) gives the reason and the condition for lifting the pin, and every npm override is registered there the same way. The fast gate validates the register offline, and a networked `npm run deps:audit` reports undeclared lag.
 ## Requirements
 ### Requirement: Every dependency is on its latest stable release or carries a documented pin
 Every direct dependency and devDependency in the root, `contract/` and `server/` `package.json` files SHALL resolve to the version npm publishes under the package's `latest` dist-tag, unless the pin register lists the package.
@@ -46,6 +46,21 @@ The pin register SHALL be the committed file `dependency-pins.json` at the repos
 #### Scenario: The lockfile drifts outside the declared range
 - **WHEN** an entry allows `^6.0.0` and the lockfile resolves 7.0.2
 - **THEN** the static check fails and names the package and both versions
+
+### Requirement: Every npm override is registered and still does something
+The static check SHALL fail for any override in the root `package.json` without a reason and lift condition in the register's `overrides` list, and for any stale override or entry.
+
+#### Scenario: An unregistered override fails the gate
+- **WHEN** `package.json` overrides `firebase-tools > gaxios > uuid` and no `overrides` entry names that path
+- **THEN** the static check fails and names the path
+
+#### Scenario: An override the lockfile no longer installs fails the gate
+- **WHEN** an override names a package that nothing on its path depends on
+- **THEN** the static check fails and names the override as stale
+
+#### Scenario: An entry without its override fails the gate
+- **WHEN** an override is removed from `package.json` and its entry stays
+- **THEN** the static check fails and names the entry
 
 ### Requirement: A networked audit reports undeclared lag
 The repo SHALL provide `npm run deps:audit`, which queries the registry for every declared dependency in every workspace and exits non-zero when any dependency resolves below its `latest` dist-tag without a pin register entry.
