@@ -466,6 +466,16 @@ const MUTATION_CASES: readonly MutationCase[] = [
     expect: ['ios/Whim/AppDelegate.swift', 'setStyle:animated:'],
   },
   {
+    name: 'an AppDelegate.swift that builds the reconnect link and starts the surface without it fails',
+    overrides: { appDelegate: appDelegateWithout(/^ {6}initialProperties: initialProperties,$/) },
+    expect: ['ios/Whim/AppDelegate.swift', 'reconnectLink'],
+  },
+  {
+    name: 'an AppDelegate.swift that reattaches a surface without a link fails',
+    overrides: { appDelegate: appDelegateWithout(/initialProperties = \["reconnectLink"/) },
+    expect: ['ios/Whim/AppDelegate.swift', 'reconnectLink'],
+  },
+  {
     name: 'an AppDelegate.swift whose root view controller is not WhimRootViewController fails (the class alone still names it)',
     overrides: { appDelegate: appDelegateReplacing(/ {2}override func createRootViewController\(\) -> UIViewController \{\n {4}WhimRootViewController\(\)\n {2}\}\n\n/, '') },
     expect: ['ios/Whim/AppDelegate.swift', 'WhimRootViewController'],
@@ -484,6 +494,12 @@ export async function run(): Promise<void> {
       const findings = checkIosProject(dir, FIXTURE_CONFIG);
       assert(findings.length === 0, `expected the baseline fixture to pass, got ${JSON.stringify(findings)}`);
     });
+  });
+
+  await test('ios-project: the property AppDelegate.swift hands a reattached surface is the one App reads', () => {
+    const name = /initialProperties = \["(\w+)": /.exec(REAL_APP_DELEGATE)?.[1];
+    const app = fs.readFileSync(path.join(REPO_ROOT, 'App.tsx'), 'utf8');
+    assert(name !== undefined && app.includes(`<LauncherRoot ${name}={${name}} />`), `App.tsx must pass ${name} on to the launcher`);
   });
 
   for (const c of MUTATION_CASES) {

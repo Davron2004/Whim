@@ -703,12 +703,16 @@ export default function LauncherRoot({
   ageSignal = installedAgeSignal,
   significantUpdate = installedSignificantUpdate,
   hideLaunchScreen = nativeHideLaunchScreen,
+  reconnectLink,
 }: Readonly<{
   appInfo?: () => AppInfo;
   deviceLocale?: () => string | undefined;
   ageSignal?: () => Promise<unknown>;
   significantUpdate?: SignificantUpdateSheet;
   hideLaunchScreen?: () => void;
+  /** Set when iOS attached this launcher to a runtime that was already running: the link it was
+   *  attached with, or null. `Linking.getInitialURL` then still answers the first launch's link. */
+  reconnectLink?: string | null;
 }>) {
   // Construct the persistent host services once (device native modules — lazy under the hood).
   // The device id and server address both read from the SAME `whim.launcher`
@@ -755,6 +759,7 @@ export default function LauncherRoot({
       ageSignal={ageSignal}
       significantUpdate={significantUpdate}
       hideLaunchScreen={hideLaunchScreen}
+      reconnectLink={reconnectLink}
     />
   );
 }
@@ -902,6 +907,7 @@ function LauncherShell({
   ageSignal,
   significantUpdate,
   hideLaunchScreen,
+  reconnectLink,
 }: Readonly<{
   index: AppIndex;
   access: StoreAccess;
@@ -914,6 +920,7 @@ function LauncherShell({
   ageSignal: () => Promise<unknown>;
   significantUpdate: SignificantUpdateSheet | undefined;
   hideLaunchScreen: () => void;
+  reconnectLink: string | null | undefined;
 }>) {
   const tokens = useTokens();
   // Reduce Motion as the stream handlers read it: they outlive the render that started them.
@@ -1330,9 +1337,9 @@ function LauncherShell({
   }, []);
 
   // The app-link listener (design D15; spec app-links): registered ONCE — `Linking.getInitialURL`
-  // for a cold start, `Linking`'s `url` event for one that arrives while the process runs. Both
-  // funnel through the SAME rejection/hold/open handling, so a cold-start link and a warm one
-  // behave identically. `openAppLink` (below, among the ghost-tile handlers) is referenced here
+  // for a cold start (or `reconnectLink` in its place, for a scene iOS reconnected), `Linking`'s
+  // `url` event for one that arrives while the process runs. All funnel through the SAME
+  // rejection/hold/open handling, so a cold-start link and a warm one behave identically. `openAppLink` (below, among the ghost-tile handlers) is referenced here
   // only through `openAppLinkRef`, which every render keeps pointed at the CURRENT closure — the
   // same "declared later, reached only through a ref/deferred closure" pattern `runContinuation`
   // already relies on for `onRetryPending`.
@@ -1350,7 +1357,8 @@ function LauncherShell({
       }
       openAppLinkRef.current(id);
     };
-    Linking.getInitialURL().then(handleIncomingUrl);
+    if (reconnectLink === undefined) Linking.getInitialURL().then(handleIncomingUrl);
+    else handleIncomingUrl(reconnectLink);
     const sub = Linking.addEventListener('url', (event) => handleIncomingUrl(event.url));
     return () => sub.remove();
     // eslint-disable-next-line react-hooks/exhaustive-deps

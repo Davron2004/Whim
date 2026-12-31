@@ -16,8 +16,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     let window = UIWindow(windowScene: windowScene)
     self.window = window
-    let launchOptions = Self.launchOptions(from: connectionOptions)
-    appDelegate.startReactNative(in: window, launchOptions: launchOptions)
+    let userActivity = Self.linkActivity(in: connectionOptions)
+    appDelegate.startReactNative(
+      in: window,
+      launchOptions: Self.launchOptions(from: connectionOptions),
+      link: userActivity?.webpageURL ?? connectionOptions.urlContexts.first?.url
+    )
   }
 
   // A link that arrives while the app runs. Since React Native 0.88 the linking manager's
@@ -30,12 +34,17 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     RCTLinkingManager.scene(scene, openURLContexts: URLContexts)
   }
 
+  /// The universal link the scene was connected with, if any.
+  private static func linkActivity(in connectionOptions: UIScene.ConnectionOptions) -> NSUserActivity? {
+    connectionOptions.userActivities.first(
+      where: { $0.activityType == NSUserActivityTypeBrowsingWeb && $0.webpageURL != nil }
+    )
+  }
+
   private static func launchOptions(
     from connectionOptions: UIScene.ConnectionOptions
   ) -> [UIApplication.LaunchOptionsKey: Any]? {
-    if let userActivity = connectionOptions.userActivities.first(
-      where: { $0.activityType == NSUserActivityTypeBrowsingWeb && $0.webpageURL != nil }
-    ) {
+    if let userActivity = linkActivity(in: connectionOptions) {
       return [
         UIApplication.LaunchOptionsKey.userActivityDictionary: [
           UIApplication.LaunchOptionsKey.userActivityType: userActivity.activityType,

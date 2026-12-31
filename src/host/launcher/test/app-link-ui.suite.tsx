@@ -56,6 +56,28 @@ export async function runAppLinkUiTests(h: Harness): Promise<void> {
       h.eq(linkListenerCount(), 0, 'unmount removes the native URL subscription');
     });
   }
+  await h.test('App link: a launcher iOS reattached opens the link it was attached with, never the first launch’s again', async () => {
+    resetNativeStorage();
+    const kv = createMmkvBackend('whim.launcher');
+    new AppIndex(kv).markSeeded(SEED_VERSION);
+    const pending = new PendingBuildStore(kv);
+    pending.create({ id: 'failed', prompt: 'Timer', workingTitle: 'Timer' });
+    pending.setFailed('failed', { reason: 'Server stopped', diagnostics: '' });
+    // What `getInitialURL` keeps answering for as long as the runtime lives.
+    Linking.initialURL = appLinkFor('missing');
+    try {
+      const linked = await renderScreen(<LauncherRoot deviceLocale={() => 'en-US'} reconnectLink={appLinkFor('failed')} />);
+      try {
+        h.eq(linked.root.findAllByType(FailurePage).length, 1, 'the reconnect link opened its own target');
+        h.eq(linked.root.findAllByType(AppLinkMissingScreen).length, 0, 'and the first launch’s link was not opened again');
+      } finally { await unmountScreen(linked); }
+      const plain = await renderScreen(<LauncherRoot deviceLocale={() => 'en-US'} reconnectLink={null} />);
+      try {
+        h.eq(plain.root.findAllByType(HomeScreen).length, 1, 'a reconnect without a link shows Home');
+        h.eq(plain.root.findAllByType(AppLinkMissingScreen).length, 0, 'and opens nothing');
+      } finally { await unmountScreen(plain); }
+    } finally { Linking.initialURL = null; }
+  });
   await h.test('App link: installed target opens and a second link leaves its mounted app unchanged', async () => {
     resetNativeStorage();
     const index = new AppIndex(createMmkvBackend('whim.launcher'));

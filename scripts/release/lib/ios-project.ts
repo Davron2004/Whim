@@ -615,6 +615,15 @@ function checkStatusBarWiring(repoRoot: string): IosProjectFinding[] {
   }));
 }
 
+/** A surface attached to a running React Native host gets its link as a property (spec app-links): the
+ *  host ignores the launch options of every start but its first. `App` reads it by the same name. */
+function checkReconnectLink(repoRoot: string): IosProjectFinding[] {
+  const source = swiftCode(readRepoFile(repoRoot, APP_DELEGATE_PATH));
+  const reattach = /if let existingFactory = reactNativeFactory \{([^}]*)\}/.exec(source)?.[1] ?? '';
+  const passes = /initialProperties = \["reconnectLink": /.test(reattach) && /\binitialProperties: initialProperties,/.test(source);
+  return passes ? [] : [{ file: APP_DELEGATE_PATH, message: 'must start a reattached surface with its link in the reconnectLink property, or a link that reconnects the scene is lost' }];
+}
+
 function checkEntitlements(repoRoot: string, config: NativeReleaseConfig): IosProjectFinding[] {
   const findings: IosProjectFinding[] = [];
   const plist = parseXmlPlist(readRepoFile(repoRoot, ENTITLEMENTS_PATH));
@@ -677,5 +686,6 @@ export function checkIosProject(repoRoot: string, config: NativeReleaseConfig): 
     ...checkEntitlements(repoRoot, config),
     ...checkPrivacyManifest(repoRoot),
     ...checkStatusBarWiring(repoRoot),
+    ...checkReconnectLink(repoRoot),
   ];
 }

@@ -45,8 +45,10 @@ const RUN_BRIDGE_PROBE = false;
 // module failed to link.
 enableScreens(true);
 
-export default function App() {
-  let content = <LauncherRoot />;
+/** `reconnectLink` comes from iOS alone, on a surface attached to a runtime that was already running
+ *  (`AppDelegate.startReactNative`): the link that scene connection carried, or null. */
+export default function App({ reconnectLink }: Readonly<{ reconnectLink?: string | null }>) {
+  let content = <LauncherRoot reconnectLink={reconnectLink} />;
   if (RUN_NETDENY_PROBE) content = <NetworkDenyProbeScreen />;
   else if (RUN_BRIDGE_PROBE) content = <BridgeProbeScreen />;
   else if (RUN_STORAGE_PROBE) content = <StorageProbeScreen />;

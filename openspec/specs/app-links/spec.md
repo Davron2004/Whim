@@ -79,6 +79,7 @@ The tile long-press action sheet of an installed app SHALL carry an `App link` a
 The iOS app SHALL declare the associated domain `applinks:whim.<WHIM_DOMAIN>` through the `Whim` target's entitlements file, and its `SceneDelegate` SHALL forward both `scene(_:continue:)` and `scene(_:openURLContexts:)` to React Native's linking manager (`RCTLinkingManager.scene(_:continue:)` and `RCTLinkingManager.scene(_:openURLContexts:)`).
 When a link launches the app, the `SceneDelegate` SHALL convert the scene's connection options (a browsing-web user activity, or else the first URL context) into the launch options it starts React Native with.
 The launcher SHALL receive the full, unmodified `https` URL: through `Linking.getInitialURL()` when the link launched the app, and through the `url` event when the app was already running.
+When iOS reconnects a scene to an app whose React Native runtime survived, the app SHALL start the new surface with that connection's link, or null, as its `reconnectLink` property, and the launcher SHALL open that link once and SHALL NOT read the initial URL, which still names the link of the first launch.
 
 #### Scenario: Cold start from a universal link
 - **WHEN** Whim isn't running and the user taps `https://whim.<domain>/a/app-abc` on an iPhone where the association file is served
@@ -87,6 +88,14 @@ The launcher SHALL receive the full, unmodified `https` URL: through `Linking.ge
 #### Scenario: Warm link
 - **WHEN** Whim is in the background and the user taps an app link
 - **THEN** Whim comes forward and the launcher's `url` listener receives exactly that URL
+
+#### Scenario: A link reconnects the scene
+- **WHEN** iOS disconnected Whim's scene in the background, kept its process, and the user taps an app link
+- **THEN** the launcher that iOS attaches opens that link once
+
+#### Scenario: A plain reconnect after a launch from a link
+- **WHEN** Whim was launched by an app link, its scene was disconnected, and the user comes back from the app switcher
+- **THEN** the launcher shows Home and does not open the first link again
 
 ### Requirement: The Android app verifies and delivers app links
 The Android launcher activity SHALL declare, next to MAIN/LAUNCHER, an intent filter with `android:autoVerify="true"`, action `VIEW`, categories `DEFAULT` and `BROWSABLE`, scheme `https`, host `whim.<WHIM_DOMAIN>` and path prefix `/a/`, and SHALL keep `launchMode="singleTask"`.
