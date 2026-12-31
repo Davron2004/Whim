@@ -1,8 +1,8 @@
 /**
  * Checks the Android project's identity-independent shape: the app-link intent filter,
  * `singleTask` + portrait + the handled config changes on `MainActivity`, its opting out of the
- * navigation bar's contrast scrim, the new-architecture flag the native libraries read, and the one
- * network security config every build type uses (specs/app-links/spec.md "The Android app verifies and delivers app links";
+ * navigation bar's contrast scrim, the new-architecture flag the native libraries read, app data
+ * staying out of every phone backup and transfer, and the one network security config every build type uses (specs/app-links/spec.md "The Android app verifies and delivers app links";
  * specs/native-release-config/spec.md "Store builds carry no cleartext exception" as beta-1 D20
  * amends it, "The iOS app declares its export, device and permission surface" Android portrait
  * sentence; design D4, D5). Pure text reading, no shelling out, so it runs in the Linux
@@ -14,6 +14,7 @@ import path from 'node:path';
 
 export const ANDROID_MANIFEST_PATH = 'android/app/src/main/AndroidManifest.xml';
 export const ANDROID_MAIN_NETWORK_CONFIG_PATH = 'android/app/src/main/res/xml/network_security_config.xml';
+export const ANDROID_DATA_EXTRACTION_RULES_PATH = 'android/app/src/main/res/xml/data_extraction_rules.xml';
 export const ANDROID_MAIN_ACTIVITY_PATH = 'android/app/src/main/java/com/whim/MainActivity.kt';
 export const ANDROID_GRADLE_PROPERTIES_PATH = 'android/gradle.properties';
 /** The least time `MainActivity`'s scrim walk may keep looking for an unwatched window's Modal host. */
@@ -121,6 +122,37 @@ function checkManifest(repoRoot: string): AndroidProjectFinding[] {
     }
   }
   return problems.map((message) => ({ file: ANDROID_MANIFEST_PATH, message }));
+}
+
+/** Every place an Android app keeps data, as the platform's backup rules name them. The rules back up
+ *  whatever they don't exclude, so one name left out is that place backed up. */
+export const BACKUP_DOMAINS = [
+  'root', 'file', 'database', 'sharedpref', 'external',
+  'device_root', 'device_file', 'device_database', 'device_sharedpref',
+] as const;
+
+/** Apps and saved data stay on the phone (decision "What a phone's own backup takes"; the site and the
+ *  privacy page say so): no cloud backup and no move to a new phone. `allowBackup="false"` alone
+ *  leaves the second open from Android 12 on, where phone makers may move app data all the same. */
+function checkBackups(repoRoot: string): AndroidProjectFinding[] {
+  const application = /<application\b([^>]*)>/.exec(readXml(repoRoot, ANDROID_MANIFEST_PATH) ?? '')?.[1] ?? '';
+  const findings = [
+    'android:allowBackup="false"',
+    'android:fullBackupContent="false"',
+    'android:dataExtractionRules="@xml/data_extraction_rules"',
+  ]
+    .filter((attribute) => !application.includes(attribute))
+    .map((attribute) => ({ file: ANDROID_MANIFEST_PATH, message: `<application> must declare ${attribute}` }));
+
+  const rules = readXml(repoRoot, ANDROID_DATA_EXTRACTION_RULES_PATH);
+  if (rules === undefined) return [...findings, { file: ANDROID_DATA_EXTRACTION_RULES_PATH, message: 'file not found' }];
+  const problems = /<include\b/.test(rules) ? ['must include nothing: an <include> backs that up'] : [];
+  for (const section of ['cloud-backup', 'device-transfer']) {
+    const body = new RegExp(`<${section}\\b[^>]*>([\\s\\S]*?)</${section}>`).exec(rules)?.[1] ?? '';
+    const missing = BACKUP_DOMAINS.filter((domain) => !body.includes(`<exclude domain="${domain}" path="." />`));
+    if (missing.length > 0) problems.push(`<${section}> must exclude all of ${missing.join(', ')}`);
+  }
+  return [...findings, ...problems.map((message) => ({ file: ANDROID_DATA_EXTRACTION_RULES_PATH, message }))];
 }
 
 /** The config every build type uses (beta-1 design D20): cleartext permitted at the base, so a user's own
@@ -423,6 +455,7 @@ export function checkAndroidProject(repoRoot: string): AndroidProjectFinding[] {
   return [
     ...checkNewArchitecture(repoRoot),
     ...checkManifest(repoRoot),
+    ...checkBackups(repoRoot),
     ...checkNavigationBarScrim(repoRoot),
     ...checkMainNetworkConfig(repoRoot),
     ...checkVariantNetworkConfigs(repoRoot),

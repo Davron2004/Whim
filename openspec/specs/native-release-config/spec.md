@@ -133,6 +133,19 @@ SHALL preserve cold and warm app-link delivery.
 - **WHEN** the scene manifest or the scene delegate's target source membership is removed
 - **THEN** the portable release checks fail and identify the missing declaration
 
+### Requirement: Android keeps apps and saved data out of phone backups and transfers
+The Android app SHALL let no app data into a cloud backup or a transfer to a new phone, and SHALL say so in every form Android reads: `allowBackup="false"`, `fullBackupContent="false"`, and `dataExtractionRules` that exclude every data domain for both `cloud-backup` and `device-transfer`.
+
+From Android 12 a phone maker's transfer may ignore `allowBackup`, and the rules carry whatever they don't exclude, so each is stated. iOS keeps the default: an iPhone's own backup can include Whim's data.
+
+#### Scenario: A backup carries nothing
+- **WHEN** an Android phone with apps and saved values is backed up, and Whim is installed again and restored
+- **THEN** Whim starts empty, as on a first install
+
+#### Scenario: One place is left out of the rules
+- **WHEN** the rules stop excluding one data domain, from either section, or include anything
+- **THEN** the portable release checks fail and name it
+
 ### Requirement: Store builds permit cleartext only for a user-chosen local server
 The Android `release` build type SHALL permit cleartext traffic only so that a user-chosen local server is reachable, with the launcher's address rule (see `app-launcher`) as the guard: it accepts `http://` only for a loopback or private-range IP literal, `localhost`, a `.local` name or a non-numeric single-label host, and nothing in the launcher sends a request to any other `http://` address.
 The iOS app SHALL keep App Transport Security's arbitrary loads disabled, with local networking as its only exception, and SHALL declare a non-empty local-network usage description. Mini-app bundles SHALL stay off the network in every build through the sandbox's content security policy, whatever the platform's cleartext setting.
