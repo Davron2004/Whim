@@ -148,7 +148,10 @@ export interface PurgeDeps {
 /**
  * Carry out one armed purge, then clear its marker. An app goes through `StoreAccess.remove` (the
  * index entry, then its user data and history when nothing else shares them) along with its
- * retained last-run report; an attempt goes the way a dismiss goes (record and journal), unless a
+ * retained last-run report and the change made of it, if one failed or was stopped (a change's
+ * attempt id is its app's id). A change still running is left to end by itself, since its stream
+ * would write its journal again: the marker stays, and the next launch removes what it leaves. An
+ * attempt goes the way a dismiss goes (record and journal), unless a
  * later run now holds its id: that run's record and journal are its own, and the marker just goes —
  * unless it now names that later run (its own leftovers armed since), which keeps it.
  */
@@ -157,6 +160,8 @@ export async function completePurge(deps: PurgeDeps, marker: PurgeMarker): Promi
     const entry = deps.index.get(marker.id) ?? marker.entry;
     if (entry) await deps.access.remove(entry);
     deps.journal.deleteLastRun(marker.id);
+    if (deps.pending.hasLiveAttempt(marker.id)) return;
+    removeAttempt(deps, marker.id);
   } else if (!heldByLaterRun(deps.pending, marker)) {
     removeAttempt(deps, marker.id);
   }
@@ -172,7 +177,7 @@ function heldByLaterRun(pending: PendingBuildStore, marker: PurgeMarker): boolea
 }
 
 /**
- * Remove a discarded attempt: its record and order entry, then its journal, each tried whatever
+ * Remove an attempt: its record and order entry, then its journal, each tried whatever
  * the other did, then read back. Anything still there (a removal that threw, or one the store
  * reported and did not do) throws, so the marker stays armed, the attempt stays hidden, and a later
  * launch finishes it. Once everything reads back gone, the store's in-memory view of the attempt (a
@@ -197,7 +202,7 @@ function removeAttempt({ pending, journal }: PurgeDeps, id: string): void {
   ];
   if (left.length > 0) {
     const why = errors.length > 0 ? ` (${errors.join('; ')})` : '';
-    throw new Error(`the discarded attempt still has its ${left.join(', ')}${why}`);
+    throw new Error(`the attempt still has its ${left.join(', ')}${why}`);
   }
   pending.forgetRetained(id);
 }

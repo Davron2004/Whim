@@ -765,6 +765,44 @@ export async function runStoreAccessTests(h: Harness): Promise<void> {
     h.eq(r.purges.list(), [], 'then the marker goes');
   });
 
+  await h.test('purge: deleting an app takes its failed change with it, and a removal storage refuses is finished at the next launch', async () => {
+    const { kv, index, access, pending, journal, purges, deps } = purgeRig();
+    const app = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
+    const other = await access.install({ id: 'tt', name: 'TT', record: REC('tt'), bundleSource: 'V1', prompt: 'p1' });
+    for (const { id } of [app, other]) {
+      pending.create({ id, prompt: 'bigger numbers', workingTitle: 'bigger numbers', editingAppId: id });
+      journal.create(id);
+      pending.setFailed(id, { reason: 'It did not build.' });
+    }
+    const traces = (id: string) => kv.getAllKeys().filter((k) => k.endsWith(`:${id}`)).sort((a, b) => a.localeCompare(b));
+    h.eq(traces('wc'), ['app:wc', 'journal:wc', 'pending:wc'], 'precondition: the app, and its failed change with its journal');
+
+    purges.armApp(app);
+    const remove = kv.delete.bind(kv);
+    kv.delete = (key) => { if (key !== 'journal:wc') remove(key); };
+    await completeInterruptedPurges(deps);
+    h.eq(traces('wc'), ['journal:wc', 'purge:app:wc'], 'a journal storage kept leaves the purge armed');
+    kv.delete = remove;
+    await completeInterruptedPurges({ ...deps, pending: new PendingBuildStore(kv) });
+    h.eq(traces('wc'), [], 'and the next launch leaves nothing of the app or its change');
+    h.eq([index.has('wc'), new PendingBuildStore(kv).list().map((r) => r.id)], [false, ['tt']], 'the app is gone, and another app’s failed change is not');
+  });
+
+  await h.test('purge: a change still running when its app’s delete ends is left to end; the next launch removes what it leaves', async () => {
+    const { kv, access, pending, journal, purges, deps } = purgeRig();
+    const app = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
+    pending.create({ id: 'wc', prompt: 'bigger numbers', workingTitle: 'bigger numbers', editingAppId: 'wc' });
+    journal.create('wc');
+    const lease = pending.activateAttempt('wc');
+    purges.armApp(app);
+    await completeInterruptedPurges(deps);
+    h.ok(pending.isCurrentAttempt(lease), 'the running change still owns its record');
+    journal.appendStage('wc', 'check');
+    pending.setFailed('wc', { reason: 'It did not build.' });
+    await completeInterruptedPurges({ ...deps, pending: new PendingBuildStore(kv) });
+    h.eq(kv.getAllKeys().filter((k) => k.endsWith(':wc')), [], 'after a relaunch nothing of the app or of that change remains');
+  });
+
   await h.test('purge: a discard armed when Whim closed completes, and never touches the app the attempt changes', async () => {
     const r = purgeRig();
     await r.access.install({ id: 'app-1', name: 'Timer', record: REC('app-1'), bundleSource: 'V1', prompt: 'p1' });
