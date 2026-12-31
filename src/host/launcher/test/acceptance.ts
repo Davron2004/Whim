@@ -227,6 +227,7 @@ await runShellControlsUiTests(h);
 await runShellStatusUiTests(h);
 await runShellSurfacesUiTests(h);
 await runNativeReanimatedTests(h);
+h.checkConsole('after the last test');
 
 if (onlyRanNothing(h.passed + h.failures.length)) process.exit(1);
 console.log(`\n${h.passed} checks passed, ${h.failures.length} failed.`);

@@ -346,7 +346,7 @@ export async function runWhimSheetUiTests(h: Harness): Promise<void> {
       await waitFor(() => changeFailed(kv), 'the change to fail');
       await settle();
       h.eq(toastOf(tree)?.action, COPY.toastSeeWhy, 'setup: the failed-change toast is up');
-      clock.fire(toastDuration({ message: COPY.changeFailedToast, action: { label: COPY.toastSeeWhy, onPress: () => undefined } }));
+      await TestRenderer.act(async () => clock.fire(toastDuration({ message: COPY.changeFailedToast, action: { label: COPY.toastSeeWhy, onPress: () => undefined } })));
       await waitFor(() => toastOf(tree) === null, 'the toast to expire');
 
       await openSheet(tree);
@@ -383,7 +383,7 @@ export async function runWhimSheetUiTests(h: Harness): Promise<void> {
       streams[0].push(stubFutureFrame('update'));
       await waitFor(() => changeFailed(kv), 'the change to fail');
       await settle();
-      clock.fire(toastDuration({ message: COPY.changeFailedToast, action: { label: COPY.toastSeeWhy, onPress: () => undefined } }));
+      await TestRenderer.act(async () => clock.fire(toastDuration({ message: COPY.changeFailedToast, action: { label: COPY.toastSeeWhy, onPress: () => undefined } })));
       await waitFor(() => toastOf(tree) === null, 'the toast to expire');
       await openSheet(tree);
       await press(button(tree, SEE_WHY_ROW));

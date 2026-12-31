@@ -36,7 +36,7 @@ import { consentStatus, revokeConsent } from '../ai-consent';
 import { termsStatus } from '../terms-acceptance';
 import { createMmkvBackend } from '../../version-store/fs/mmkv-backend';
 import { hardwareBack } from './native-host';
-import { androidBack, button, hostType, press, screenReaderElement, textOf, unmountScreen } from './react-screen';
+import { inAct, androidBack, button, hostType, press, screenReaderElement, textOf, unmountScreen } from './react-screen';
 import { chooseRow, dismissToast, longPress, pressToastAction, tileLabels, toastOf } from './home-rig';
 import { firstRunOpen, makingSheetOpen, json, planLoaded, resultEvent, settle, sseStream, waitFor, withLauncher, type Launcher, type SentRequest, type Tree } from './rendered-launcher';
 import { streamingServer } from './prompt-flow-ui.suite';
@@ -57,7 +57,7 @@ function phoneOf(tree: Tree): { index: AppIndex; access: StoreAccess } {
   return { index: shell.props.index, access: shell.props.access };
 }
 
-const idsOf = async (read: Promise<{ id: string }[]>) => (await read).map((version) => version.id);
+const idsOf = async (read: Promise<{ id: string }[]>) => (await inAct(() => read)).map((version) => version.id);
 
 /** The example `id` with three versions, on version `on`; every version id, oldest first. */
 async function threeVersions(tree: Tree, id: string, on: 1 | 2 | 3): Promise<string[]> {
@@ -203,7 +203,7 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
         await press(row(tree, COPY.olderVersionNewest));
         await waitFor(() => aiRequests(sent).includes('/v1/clarify'), 'the change to be asked about');
         const { access, index } = phoneOf(tree);
-        h.eq(await access.activeId(index.get(TIPS)!), v3, 'the app is on its newest version');
+        h.eq(await inAct(() => access.activeId(index.get(TIPS)!)), v3, 'the app is on its newest version');
         const clarify = bodyOf(sent, '/v1/clarify');
         h.ok(String(clarify?.prompt).startsWith(words) && clarify?.app?.description === 'version 3 words', `the words, about the version they now change (${clarify?.app?.description})`);
         await makeIt(tree, streams);
@@ -211,7 +211,7 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
         await land(kv, streams[0]);
         const line = await idsOf(access.history(index.get(TIPS)!));
         h.eq([line.slice(1), index.list().filter((app) => app.name === NAMES[TIPS]).length], [[v3, v2, v1], 1], 'the change is the app’s next version, after the newest, with no second app');
-        h.eq(await access.activeId(index.get(TIPS)!), line[0], 'which it is on');
+        h.eq(await inAct(() => access.activeId(index.get(TIPS)!)), line[0], 'which it is on');
       });
     });
 
@@ -242,8 +242,8 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
         const copy = index.get(record.id)!;
         h.eq([copy.name, copy.storageGroupId, access.engineAppId(copy)], [NAMES[TIPS], undefined, copy.id], 'the copy is an app of its own, on its own data');
         const [own, ...before] = await idsOf(access.history(copy));
-        h.eq([before, await access.activeId(copy)], [[v2, v1], own], 'the version the person was on, then the change');
-        h.eq([(await idsOf(access.timeline(index.get(TIPS)!))), await access.activeId(index.get(TIPS)!)], [[v3, v2, v1], v2], 'the app gained nothing, lost nothing and stayed where it was');
+        h.eq([before, await inAct(() => access.activeId(copy))], [[v2, v1], own], 'the version the person was on, then the change');
+        h.eq([(await idsOf(access.timeline(index.get(TIPS)!))), await inAct(() => access.activeId(index.get(TIPS)!))], [[v3, v2, v1], v2], 'the app gained nothing, lost nothing and stayed where it was');
         if (inApp) {
           h.eq([runningApp(tree).props.installedApp.id, toastOf(tree)], [TIPS, { message: copyReadyTitle(NAMES[TIPS]), action: COPY.actionOpen }], 'the app still runs, and a toast says the copy is ready');
           h.eq(orbState(tree), COPY.orbStateFinished, 'with the orb’s dot: another app finished, not a newer version of this one');
@@ -343,7 +343,7 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
       await waitFor(() => showing(tree, FailurePage), 'the Failure page');
       await press(button(tree, COPY.sheetClose));
       const { access, index } = phoneOf(tree);
-      await access.rollback(index.get(TIPS)!, v1);
+      await inAct(() => access.rollback(index.get(TIPS)!, v1));
       revokeConsent(kv);
       const before = sent.length;
       await longPress(tree, NAMES[TIPS]);
@@ -477,7 +477,7 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
         h.ok(tileLabels(next).includes(`${NAMES[TIPS]}, example`), `its tile reads as before (${tileLabels(next).join(' | ')})`);
         h.eq([new PendingBuildStore(kv).list(), kv.getString(LAST_RUN_KEY(TIPS)) != null], [[], true], 'its record is gone and its journal is the app’s last-run report');
         const { access, index } = phoneOf(next);
-        h.eq((await access.history(index.get(TIPS)!)).length, 2, 'and the change is there, once');
+        h.eq((await inAct(() => access.history(index.get(TIPS)!))).length, 2, 'and the change is there, once');
       });
     });
   });
@@ -497,7 +497,7 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
       await press(button(tree, COPY.historyUseVersion));
       await waitFor(() => toastOf(tree)?.action === COPY.toastUndo, 'the switch to land');
       const { access, index } = phoneOf(tree);
-      h.eq(await access.activeId(index.get(TIPS)!), v1, 'precondition: the app is on version 1');
+      h.eq(await inAct(() => access.activeId(index.get(TIPS)!)), v1, 'precondition: the app is on version 1');
       await press(button(tree, COPY.backLabel));
       await waitFor(() => showing(tree, MiniAppView) && !showing(tree, HistoryScreen), 'the app again');
       await paintRunningApp(tree);
@@ -510,7 +510,7 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
       h.eq(toastOf(tree), { message: changedTitle(NAMES[TIPS]), action: COPY.actionReload }, 'and is offered as the app’s change');
       await pressToastAction(tree);
       await waitFor(() => runningApp(tree).props.tappedAt !== launch, 'Reload');
-      h.eq([runningApp(tree).props.installedApp.id, await access.activeId(index.get(TIPS)!)], [TIPS, line[0]], 'which Reload opens');
+      h.eq([runningApp(tree).props.installedApp.id, await inAct(() => access.activeId(index.get(TIPS)!))], [TIPS, line[0]], 'which Reload opens');
     });
   });
 
@@ -518,7 +518,7 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
     await scenario(async ({ tree, kv }, streams) => {
       const [v1, v2, v3] = await threeVersions(tree, TIPS, 3);
       const { access, index } = phoneOf(tree);
-      const copy = await access.fork(index.get(TIPS)!, v2);
+      const copy = await inAct(() => access.fork(index.get(TIPS)!, v2));
       const installed = index.list().length;
       await TestRenderer.act(async () => home(tree).props.onHistory(copy));
       const listed = () => [...new Set(tree.root.findAll((n) => typeof n.type === 'function' && n.props.row?.id !== undefined && typeof n.props.onToggle === 'function').map((n) => n.props.row.id))];
@@ -529,7 +529,7 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
       await press(button(tree, COPY.historyUseVersion));
       await waitFor(() => toastOf(tree)?.action === COPY.toastUndo, 'the switch to land');
       await settle();
-      h.eq([listed(), await access.activeId(copy)], [[v2, v1], v1], 'on version 1, version 2 is still there to go back to');
+      h.eq([listed(), await inAct(() => access.activeId(copy))], [[v2, v1], v1], 'on version 1, version 2 is still there to go back to');
       await press(button(tree, COPY.actionChangeIt));
       await describeWords(tree, WORDS);
       await waitFor(() => asked(tree), 'the older-version page');
@@ -561,12 +561,12 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
         StoreAccess.prototype.rollback = original;
       }
       const { access, index } = phoneOf(tree);
-      h.eq([aiRequests(sent), await access.activeId(index.get(TIPS)!), textOf(older(tree)).includes(WORDS)], [[], v2, true], 'nothing was sent, the app is where it was and the words are kept');
+      h.eq([aiRequests(sent), await inAct(() => access.activeId(index.get(TIPS)!)), textOf(older(tree)).includes(WORDS)], [[], v2, true], 'nothing was sent, the app is where it was and the words are kept');
       h.eq(runningApp(tree).props.tappedAt, launch, 'and runs on');
 
       await press(row(tree, COPY.olderVersionNewest));
       await waitFor(() => planLoaded(tree) && runningApp(tree).props.tappedAt !== launch, 'the plan, and the app opened again');
-      h.eq([await access.activeId(index.get(TIPS)!), String(runningApp(tree).props.bundleSource).endsWith('// version 3')], [v3, true], 'on its newest version');
+      h.eq([await inAct(() => access.activeId(index.get(TIPS)!)), String(runningApp(tree).props.bundleSource).endsWith('// version 3')], [v3, true], 'on its newest version');
       await press(button(tree, COPY.sheetClose));
       h.ok(showing(tree, MiniAppView) && !makingSheetOpen(tree), 'closing the sheet leaves the person in it');
     });
@@ -584,7 +584,7 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
       await waitFor(() => showing(tree, FailurePage), 'the Failure page');
       await press(button(tree, COPY.sheetClose));
       const { access, index } = phoneOf(tree);
-      await access.rollback(index.get(TIPS)!, v1);
+      await inAct(() => access.rollback(index.get(TIPS)!, v1));
       const before = sent.length;
       await longPress(tree, NAMES[TIPS]);
       await chooseRow(tree, COPY.actionTryAgain);
@@ -671,7 +671,7 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
       await press(button(tree, COPY.sheetClose));
       await land(kv, streams[1]);
       const { access, index } = phoneOf(tree);
-      h.eq((await access.timeline(index.get(TIPS)!)).length, 4, 'setup: it landed as version 4');
+      h.eq((await inAct(() => access.timeline(index.get(TIPS)!))).length, 4, 'setup: it landed as version 4');
       await dismissToast(tree);
 
       await longPress(tree, NAMES[TIPS]);
@@ -680,7 +680,7 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
       await press(button(tree, COPY.flowContinue));
       await makeIt(tree, streams);
       await land(kv, streams[2]);
-      h.eq([(await access.timeline(index.get(TIPS)!)).length, index.list().filter((app) => app.name === NAMES[TIPS]).length], [5, 1], 'and the change they ask for is the app’s version 5, not a copy nobody asked for');
+      h.eq([(await inAct(() => access.timeline(index.get(TIPS)!))).length, index.list().filter((app) => app.name === NAMES[TIPS]).length], [5, 1], 'and the change they ask for is the app’s version 5, not a copy nobody asked for');
     });
   });
 
@@ -694,7 +694,7 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
       await press(row(tree, COPY.olderVersionCopy));
       await makeIt(tree, streams);
       const { access, index } = phoneOf(tree);
-      await access.remove(index.get(TIPS)!);
+      await inAct(() => access.remove(index.get(TIPS)!));
       streams[0].push(resultEvent(NAMES[TIPS]));
       streams[0].end();
       await waitFor(() => showing(tree, FailurePage), 'the Failure page');

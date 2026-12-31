@@ -17,7 +17,7 @@ import { CRASH_CLASS_MAX } from '../crash-report';
 import HistoryScreen from '../HistoryScreen';
 import { PendingBuildStore } from '../pending-builds';
 import type { StoreAccess } from '../store-access';
-import { button, hostType, isHost, press, renderScreen, textOf, unmountScreen } from './react-screen';
+import { inAct, button, hostType, isHost, press, renderScreen, textOf, unmountScreen } from './react-screen';
 import { Platform, setColorScheme } from './native-host';
 import { resolveTokens } from '../../ui/tokens-pure';
 import { COLORS } from '../../../design/tokens';
@@ -267,7 +267,7 @@ export async function runAppCrashedUiTests(h: Harness): Promise<void> {
         await press(button(tree, COPY.actionHistory));
         await waitFor(() => showing(tree, HistoryScreen), 'History');
         const access: StoreAccess = tree.root.findByType(HistoryScreen).props.access;
-        const [tip, older] = await access.timeline(app);
+        const [tip, older] = await inAct(() => access.timeline(app));
         await waitFor(() => versionRows(tree, older.id).length > 0, 'the older version’s row');
         const row = versionRows(tree, older.id).find((n) => typeof n.props.onUseVersion === 'function');
         await TestRenderer.act(async () => row?.props.onToggle());
@@ -277,7 +277,7 @@ export async function runAppCrashedUiTests(h: Harness): Promise<void> {
         await waitFor(() => showing(tree, MiniAppView) && !showing(tree, HistoryScreen), 'the app to open again');
         const web = await paintRunningApp(tree);
         const readActive = access.activeId.bind(access);
-        h.eq(await readActive(app), older.id, 'setup: the app runs the older version, current');
+        h.eq(await inAct(() => readActive(app)), older.id, 'setup: the app runs the older version, current');
         // The switch's Undo, after the app opened again on the version it left. Its toast follows
         // History's own read of the versions, which the app opening again may come before.
         await waitFor(() => toastOf(tree)?.action === COPY.toastUndo, 'the switch’s toast, with Undo');
@@ -287,7 +287,7 @@ export async function runAppCrashedUiTests(h: Harness): Promise<void> {
         access.activeId = slowed(readActive, slowReads);
         await pressToastAction(tree);
         // Read after the Undo's move in the store's order, so it has landed once this answers.
-        h.eq(await readActive(app), tip.id, 'setup: the Undo made the newer version current again');
+        h.eq(await inAct(() => readActive(app)), tip.id, 'setup: the Undo made the newer version current again');
         await send(pageOf(web), RENDER_ERROR_FRAME);
         await waitFor(() => crashShown(tree), 'the crash screen');
         h.ok(textOf(tree.root.findByType(AppCrashed)).includes(COPY.appCrashedBehindBody), 'it says a newer version is ready');

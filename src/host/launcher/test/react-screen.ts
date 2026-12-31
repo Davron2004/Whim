@@ -19,6 +19,13 @@ export async function renderScreen(element: React.ReactElement, options?: TestRe
   await TestRenderer.act(async () => { tree = TestRenderer.create(element, options); });
   return tree;
 }
+/** Awaits `work` with React's act open. Waiting on the store or the engine while a screen is mounted
+ *  also lets what the screen has under way land, and those updates belong in act like any other. */
+export async function inAct<T>(work: () => Promise<T>): Promise<T> {
+  let result!: T;
+  await TestRenderer.act(async () => { result = await work(); });
+  return result;
+}
 export async function unmountScreen(tree: TestRenderer.ReactTestRenderer): Promise<void> {
   await TestRenderer.act(async () => tree.unmount());
 }

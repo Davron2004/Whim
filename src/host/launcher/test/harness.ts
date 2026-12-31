@@ -7,6 +7,7 @@
 
 import nodeAssert from 'node:assert';
 import { inspect, isDeepStrictEqual } from 'node:util';
+import { takeConsoleProblems } from '../../../../scripts/lib/console-guard.mjs';
 
 /** The most characters of a value one failure message shows: a value that reaches a rendered tree
  *  prints every fiber's debug stack. */
@@ -44,6 +45,7 @@ export class Harness {
   }
 
   async test(name: string, fn: () => unknown): Promise<void> {
+    this.checkConsole(`between the tests, before "${name}"`);
     try {
       await fn();
       console.log('• ' + name);
@@ -51,6 +53,13 @@ export class Harness {
       this.failures.push(`${name}: threw ${(err as Error).message}`);
       console.error(`  ✗ ${name} THREW: ${(err as Error).stack}`);
     }
+    this.checkConsole(name);
+  }
+
+  /** Fails `where` for each unexpected line printed on the console since the last check: a React
+   *  warning (an update outside `act`, a duplicate key) is a defect in the test or the product. */
+  checkConsole(where: string): void {
+    for (const problem of takeConsoleProblems()) this.ok(false, `${where}: ${problem}`);
   }
 
   /** Assert that calling `fn` throws (optionally matching a substring of the message). */

@@ -16,6 +16,7 @@
 
 import React from 'react';
 import TestRenderer from 'react-test-renderer';
+import { expectConsole } from '../../../../scripts/lib/console-guard.mjs';
 import { Harness } from './harness';
 import { COPY } from '../copy';
 import ScreenBoundary from '../ScreenBoundary';
@@ -73,6 +74,7 @@ export async function runObservabilityUiTests(h: Harness): Promise<void> {
   // ── the boundary, really rendered ───────────────────────────────────────────
 
   await h.test('boundary: a throwing screen renders the fallback, and the shell around it survives', () => {
+    expectConsole(/^TypeError: screen exploded\n/);
     const screen = 'boundary-catches';
     const Fallback = (props: Readonly<ScreenFallbackProps>) =>
       React.createElement('fallback', { screen: props.screen });
@@ -100,6 +102,7 @@ export async function runObservabilityUiTests(h: Harness): Promise<void> {
   });
 
   await h.test('boundary: the report reaches the seam BEFORE the fallback renders', () => {
+    expectConsole(/^TypeError: screen exploded\n/);
     const screen = 'boundary-reports-first';
     let seenAtFallbackRender: DevLogRecord[] = [];
     const Fallback = () => {
@@ -129,6 +132,7 @@ export async function runObservabilityUiTests(h: Harness): Promise<void> {
   });
 
   await h.test('boundary: retry remounts the failed subtree, and a transient failure then renders', () => {
+    expectConsole(/^TypeError: screen exploded\n/);
     const screen = 'boundary-retry';
     let retry: (() => void) | undefined;
     const Fallback = (props: Readonly<ScreenFallbackProps>) => {
@@ -160,6 +164,7 @@ export async function runObservabilityUiTests(h: Harness): Promise<void> {
   });
 
   await h.test('boundary: a changed reset key clears the error state without a retry tap', () => {
+    expectConsole(/^TypeError: screen exploded\n/);
     const Fallback = () => React.createElement('fallback');
     const failing = controlledChild({ throws: true });
 
@@ -204,6 +209,7 @@ export async function runObservabilityUiTests(h: Harness): Promise<void> {
   // ── the error screen, rendered ──────────────────────────────────────────────
 
   await h.test('error screen: plain words and a retry, and the thrown error never reaches the surface', () => {
+    expectConsole(/^TypeError: SENTINEL_BOOM at renderRow/);
     const control = { throws: true };
     let tree: TestRenderer.ReactTestRenderer | undefined;
     TestRenderer.act(() => {
@@ -318,6 +324,7 @@ export async function runObservabilityUiTests(h: Harness): Promise<void> {
   });
 
   await h.test('launcher: a screen that throws is replaced by the error screen inside the shell, whose way out returns Home; no log affordance ships', async () => {
+    expectConsole(/^TypeError: .*diagnostics.* is not a function/);
     // A failed build whose persisted journal is corrupt (a terminal entry whose hints are not a
     // list): opening its ghost renders a failure screen that throws while drawing the timeline.
     await withLauncher({

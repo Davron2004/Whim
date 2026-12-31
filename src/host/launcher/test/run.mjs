@@ -12,6 +12,7 @@ import path from 'node:path';
 import { tmpBundlePath } from '../../../../scripts/lib/tmp-bundle.mjs';
 import { parseOnly, entryFilter } from '../../../../scripts/lib/only-filter.mjs';
 import { runSuite } from '../../../../scripts/lib/run-suite.mjs';
+import { guardConsole } from '../../../../scripts/lib/console-guard.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const entry = path.join(here, 'acceptance.ts');
@@ -53,5 +54,9 @@ await build({
 });
 
 filter?.assertMatched();
+
+// Printed on purpose: the logging seam's console mirror (`[whim:gen] …`; tests read those records
+// from its ring), and the harness's own failure lines.
+guardConsole([/^\[whim(:[a-z]+)?\] /, /^ {2}✗ /]);
 
 await runSuite(outfile);
