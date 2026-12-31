@@ -148,7 +148,7 @@ function checkBackups(repoRoot: string): AndroidProjectFinding[] {
   if (rules === undefined) return [...findings, { file: ANDROID_DATA_EXTRACTION_RULES_PATH, message: 'file not found' }];
   const problems = /<include\b/.test(rules) ? ['must include nothing: an <include> backs that up'] : [];
   for (const section of ['cloud-backup', 'device-transfer']) {
-    const body = new RegExp(`<${section}\\b[^>]*>([\\s\\S]*?)</${section}>`).exec(rules)?.[1] ?? '';
+    const body = new RegExp(String.raw`<${section}\b[^>]*>([\s\S]*?)</${section}>`).exec(rules)?.[1] ?? '';
     const missing = BACKUP_DOMAINS.filter((domain) => !body.includes(`<exclude domain="${domain}" path="." />`));
     if (missing.length > 0) problems.push(`<${section}> must exclude all of ${missing.join(', ')}`);
   }
