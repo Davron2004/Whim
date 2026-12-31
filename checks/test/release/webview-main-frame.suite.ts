@@ -17,6 +17,7 @@ import {
   IOS_PROJECT_PATH,
   checkApplicationWiring,
   closingBraceIndex,
+  closingParenIndex,
   lexKotlin,
   maskComments,
   methodBody,
@@ -54,16 +55,6 @@ function compact(text: string): string {
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function closingParenIndex(source: string, start: number): number | undefined {
-  let depth = 0;
-  for (let index = start; index < source.length; index++) {
-    if (source[index] === '(') depth++;
-    if (source[index] === ')') depth--;
-    if (depth === 0) return index;
-  }
-  return undefined;
 }
 
 interface Block {

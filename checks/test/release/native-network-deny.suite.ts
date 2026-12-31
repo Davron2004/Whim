@@ -160,6 +160,16 @@ export function closingBraceIndex(source: string, start: number): number | undef
   return undefined;
 }
 
+export function closingParenIndex(source: string, start: number): number | undefined {
+  let depth = 0;
+  for (let index = start; index < source.length; index++) {
+    if (source[index] === '(') depth++;
+    if (source[index] === ')') depth--;
+    if (depth === 0) return index;
+  }
+  return undefined;
+}
+
 export function methodBody(source: string, signature: RegExp): string | undefined {
   const match = signature.exec(source);
   if (!match) return undefined;

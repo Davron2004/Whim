@@ -14,6 +14,7 @@ import {
   ANDROID_MANIFEST_PATH,
   ANDROID_MAIN_NETWORK_CONFIG_PATH,
   ANDROID_MAIN_ACTIVITY_PATH,
+  ANDROID_GRADLE_PROPERTIES_PATH,
 } from '../../../scripts/release/lib/android-project';
 
 const REPO_ROOT = process.cwd();
@@ -175,7 +176,16 @@ function mainActivityWith(pattern: RegExp, replacement: string): string {
   return changed;
 }
 
+/** The real `gradle.properties`, with its `newArchEnabled` line replaced. */
+function gradlePropertiesWith(line: string): string {
+  const real = fs.readFileSync(path.join(REPO_ROOT, ANDROID_GRADLE_PROPERTIES_PATH), 'utf8');
+  const changed = real.replace(/^newArchEnabled=true$/m, line);
+  if (changed === real) throw new Error(`${ANDROID_GRADLE_PROPERTIES_PATH} has no newArchEnabled=true line to change`);
+  return changed;
+}
+
 function writeValidFixture(root: string): void {
+  writeFile(root, ANDROID_GRADLE_PROPERTIES_PATH, 'newArchEnabled=true\n');
   writeFile(root, ANDROID_MANIFEST_PATH, VALID_MANIFEST);
   writeFile(root, ANDROID_MAIN_NETWORK_CONFIG_PATH, MAIN_NETWORK_CONFIG);
   writeFile(root, ANDROID_MAIN_ACTIVITY_PATH, REAL_MAIN_ACTIVITY);
@@ -205,6 +215,18 @@ export async function run(): Promise<void> {
     expectFile: string;
     matches: RegExp;
   }[] = [
+    ...([
+      ['newArchEnabled=false', 'newArchEnabled=false'],
+      ['the newArchEnabled line missing', ''],
+      ['newArchEnabled=true only in a comment', '# newArchEnabled=true'],
+      ['newArchEnabled turned off again further down', 'newArchEnabled=true\nnewArchEnabled=false'],
+    ] as const).map(([what, line]) => ({
+      name: `gradle.properties with ${what} fails`,
+      file: ANDROID_GRADLE_PROPERTIES_PATH,
+      content: () => gradlePropertiesWith(line),
+      expectFile: ANDROID_GRADLE_PROPERTIES_PATH,
+      matches: /newArchEnabled/,
+    })),
     {
       name: 'a VIEW intent-filter without autoVerify fails',
       file: ANDROID_MANIFEST_PATH,

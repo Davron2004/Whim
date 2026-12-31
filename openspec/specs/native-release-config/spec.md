@@ -60,6 +60,13 @@ When any of the four is missing, every task that packages the `release` variant 
 - **WHEN** the four properties point at the upload keystore and `bundleRelease` runs
 - **THEN** the AAB is signed by the upload certificate and its manifest doesn't declare the app debuggable
 
+### Requirement: Android libraries build for the new architecture
+The release checks SHALL fail unless `android/gradle.properties` sets `newArchEnabled` to `true`. React Native ignores the flag, but native libraries the app links read it in their own Gradle files and build their old-architecture sources when it is false or missing.
+
+#### Scenario: The flag is turned off or removed
+- **WHEN** `newArchEnabled` is `false`, commented out or missing
+- **THEN** the release checks fail and name the file and the flag
+
 ### Requirement: An offline build type serves the Android dev loop
 The Android build SHALL provide an `offline` build type that embeds the release JS bundle, signs with the debug key, is debuggable, and allows the dev cleartext hosts. `npm run android:release` SHALL build it and install it on exactly one device, the one named by `--device <serial>` or by `ANDROID_SERIAL`, and SHALL refuse before building or installing anything when neither is set or the named device is not attached. It SHALL never install on any other attached device or emulator.
 The store upload SHALL never accept an `offline` artifact.
@@ -87,6 +94,17 @@ The Android main activity SHALL also be portrait.
 #### Scenario: Upload skips the export question
 - **WHEN** a build is uploaded to App Store Connect
 - **THEN** App Store Connect doesn't ask the export-compliance question for it
+
+### Requirement: The library methods iOS code replaces exist in the installed libraries
+The checks SHALL resolve every class and selector that Whim's iOS code replaces on a React Native or react-native-webview class in the installed library sources, and SHALL fail naming the one that is missing. The list SHALL be read from Whim's own Swift and Objective-C, never kept a second time, and a replacement the check can't read SHALL fail too. At run time a missing one is only logged in a release build.
+
+#### Scenario: An upgrade renames a replaced method
+- **WHEN** the installed `RCTStatusBarManager` no longer defines `setStyle:animated:`
+- **THEN** the checks fail and name that class, that selector and the file that replaces it
+
+#### Scenario: A new replacement is added
+- **WHEN** iOS code starts replacing a method of another library class
+- **THEN** that class and selector are checked without editing the check
 
 ### Requirement: The iOS privacy manifest covers linked native code and collected data
 The app-level `PrivacyInfo.xcprivacy` SHALL declare an approved reason for every required-reason API category referenced by native code linked into the app that isn't already declared by a privacy manifest bundled with its pod.

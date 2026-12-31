@@ -3,6 +3,7 @@
 import { run as runNativeConfig } from './native-config.suite';
 import { run as runHermesEntry } from './hermes-entry.suite';
 import { run as runIosProject } from './ios-project.suite';
+import { run as runIosSeams } from './ios-seams.suite';
 import { run as runAndroidProject } from './android-project.suite';
 import { run as runAssets } from './assets.suite';
 import { run as runStoreListing } from './store-listing.suite';
@@ -22,6 +23,7 @@ export async function runReleaseSuites(): Promise<void> {
   await runNativeConfig();
   await runHermesEntry();
   await runIosProject();
+  await runIosSeams();
   await runAndroidProject();
   await runAssets();
   await runStoreListing();
