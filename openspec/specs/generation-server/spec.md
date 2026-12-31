@@ -60,7 +60,7 @@ Returning zero questions SHALL be a first-class successful answer, not an error 
 
 No `clarify` member SHALL be added to the `GenerationEvent` stage vocabulary, and the endpoint SHALL hold no per-device state between calls — the device carries the answers forward by value.
 
-An HTTP `402` from the model provider on the clarify model call SHALL yield `503` with `error: 'budget_exhausted'` instead of a generic model-failure response, and SHALL invalidate the operator-credit cache (specs/server-admission-control "The server refuses admission when the operator's provider credit is exhausted") so the next request refuses up front.
+When the clarify model call finds the operator's credit exhausted (`errorKind: 'credit'`: a `402`, or a `403` naming a spent key limit or budget), the server SHALL answer `503` with `error: 'budget_exhausted'` instead of a generic model-failure response, and SHALL invalidate the operator-credit cache (specs/server-admission-control "The server refuses admission when the operator's provider credit is exhausted") so the next request refuses up front. A temporary `402` (the provider account's in-flight budget is full, `errorKind: 'in_flight_budget'`) SHALL instead be waited out for up to 20 seconds (specs/generation-pipeline "A temporary refusal is waited out"), and after that SHALL yield `429` with `error: 'server_busy'` and no `Retry-After`, record `server_busy` on the ledger row, and leave the credit cache alone.
 
 An upstream failure of the clarify model call ("An upstream failure is exactly a server, rate-limit, network or timeout failure"), the server's own per-call timeout included, SHALL yield `503` with `error: 'provider_unavailable'` and no `Retry-After` instead of a generic model-failure response, and the ledger row SHALL record `provider_unavailable`.
 
@@ -87,6 +87,10 @@ An upstream failure of the clarify model call ("An upstream failure is exactly a
 #### Scenario: An upstream clarify failure is a provider-unavailable refusal
 - **WHEN** the model client raises a `503` stream error during a clarify call
 - **THEN** the response is `503` with `error: 'provider_unavailable'` and the provider hint, not `502 model_failure`
+
+#### Scenario: A full in-flight budget is not exhausted credit
+- **WHEN** the clarify call keeps being answered with the temporary `402` for longer than it may wait
+- **THEN** the response is `429` with `error: 'server_busy'` and the hint to try again in a few minutes, and the next request is admitted on the cached credit reading
 
 ### Requirement: SSE generation endpoint over the real generation pipeline
 
@@ -145,7 +149,7 @@ When the request carries `clarifications`, the rewrite SHALL reflect those answe
 `plan` rows — the labelled breakdown the device renders as its approval gate — and a response with no rows
 SHALL remain conforming, because the device falls back to rendering `rewrittenPrompt` as a single row.
 
-An HTTP `402` from the model provider on the rewrite model call SHALL yield `503` with `error: 'budget_exhausted'` in place of the generic `502`, and SHALL invalidate the operator-credit cache (specs/server-admission-control "The server refuses admission when the operator's provider credit is exhausted") so the next request refuses up front.
+When the rewrite model call finds the operator's credit exhausted (`errorKind: 'credit'`: a `402`, or a `403` naming a spent key limit or budget), the server SHALL answer `503` with `error: 'budget_exhausted'` in place of the generic `502`, and SHALL invalidate the operator-credit cache (specs/server-admission-control "The server refuses admission when the operator's provider credit is exhausted") so the next request refuses up front. A temporary `402` (the provider account's in-flight budget is full, `errorKind: 'in_flight_budget'`) SHALL instead be waited out for up to 20 seconds (specs/generation-pipeline "A temporary refusal is waited out"), and after that SHALL yield `429` with `error: 'server_busy'` and no `Retry-After`, record `server_busy` on the ledger row, and leave the credit cache alone.
 
 An upstream failure of the rewrite model call that remains after the endpoint's existing retries ("An upstream failure is exactly a server, rate-limit, network or timeout failure"), the server's own per-call timeout included, SHALL yield `503` with `error: 'provider_unavailable'` and no `Retry-After` in place of the generic `502`, and the ledger row SHALL record `provider_unavailable`.
 
@@ -174,6 +178,10 @@ An upstream failure of the rewrite model call that remains after the endpoint's 
 #### Scenario: An upstream rewrite failure is a provider-unavailable refusal
 - **WHEN** every rewrite attempt fails with a transport (network) failure
 - **THEN** the response is `503` with `error: 'provider_unavailable'`, not `502`, and no `RewriteResponse` is returned
+
+#### Scenario: A full in-flight budget clears while the rewrite waits
+- **WHEN** the rewrite call is answered with the temporary `402` and `Retry-After: 6`, and then normally
+- **THEN** the call goes out again after 6 seconds and the response is the rewrite
 
 ### Requirement: Client disconnect aborts the pipeline
 When the client of `/v1/generate` disconnects or cancels the SSE stream, the server SHALL promptly abort the underlying pipeline run via an `AbortSignal` threaded through `Pipeline.run`.
@@ -226,8 +234,12 @@ SHALL be injectable; tests run against a fake transport replaying recorded SSE f
 The wrapper SHALL send the caller's reasoning setting explicitly: `off` as `reasoning: { enabled: false }`,
 `on` as `reasoning: { enabled: true }`, `low`, `medium` or `high` as `reasoning: { effort: <level> }`, and it
 SHALL omit the `reasoning` field only for `default`. When the operator sets `WHIM_PROVIDER_SORT` to `price`,
-`throughput` or `latency`, every request SHALL carry `provider: { sort: <value> }`; when it is unset no
-provider preference SHALL be sent, and any other value SHALL fail configuration loading.
+`throughput` or `latency`, every request SHALL carry `provider.sort` with that
+value beside `provider.data_collection: 'deny'`, which every request carries; when it is unset no `sort` SHALL be
+sent, and any other value SHALL fail configuration loading. The exception is a request sent without its price
+cap because the cap may be why the call failed (specs/generation-pipeline "Provider prices are capped per kind
+of call, and a cap never fails a request"): it SHALL carry `sort: 'price'` whatever the operator set, unset
+included, except a short call's separate second attempt, which keeps the operator's sort.
 
 Every completion SHALL emit exactly one structured `model call` log line when its stream settles —
 completed, failed or aborted — carrying the call's role, the model id, the upstream provider when the stream
@@ -265,8 +277,8 @@ pipeline stage depends on the provider directly. `OPENROUTER_API_KEY` is read fr
 
 #### Scenario: The provider preference follows the operator setting
 - **WHEN** `WHIM_PROVIDER_SORT` is `throughput`
-- **THEN** every request body carries `provider: { sort: 'throughput' }`, and with the variable unset no
-  request body carries a `provider` field
+- **THEN** every request body carries `provider.sort: 'throughput'`, and with the variable unset no request
+  body carries a `sort`
 
 #### Scenario: One timing line per call, whatever its outcome
 - **WHEN** one completion streams recorded frames that report an upstream provider and reasoning tokens,
@@ -274,6 +286,10 @@ pipeline stage depends on the provider directly. `OPENROUTER_API_KEY` is read fr
 - **THEN** exactly one `model call` line is logged per completion: the first with its role, model,
   provider, time to first delta, duration, reasoning token count, generation id and a completed outcome,
   the second with an aborted outcome, and no message text from either request or reply appears in the log
+
+#### Scenario: The resend without a price cap is cheapest first
+- **WHEN** no provider under the price cap answers a call, with `WHIM_PROVIDER_SORT` at `throughput` and separately unset
+- **THEN** the call's second request carries `provider.sort: 'price'`, no `max_price` and `data_collection: 'deny'` both times
 
 ### Requirement: Blocking server suite in CI
 The deterministic server suite (`npm run server:test`) SHALL run the contract round-trip, middleware, metering, admission, content-policy, report, SSE-framing, pipeline-machine, stage, prompt-assembly, wrapper, production-build, and deploy-config tests. It SHALL use no external network and no browser; loopback sockets to a server the suite itself started are permitted. It SHALL include `tsc --noEmit` over `contract/` and `server/`, and SHALL be a blocking CI gate alongside the existing `build` + `invariants` gates (which it MUST NOT modify). It SHALL pass with `OPENROUTER_API_KEY` unset.
@@ -409,7 +425,7 @@ The generation server SHALL write a keepalive comment frame to a `POST /v1/gener
 - **THEN** no comment frame is written at open or after
 
 ### Requirement: A failed model call is classified and logged with its status and error kind
-The server SHALL give every model call that does not complete one closed `errorKind`: `server` (HTTP 5xx), `rate_limit` (429), `network` (transport or stream failure without status), `timeout` (signal aborted with a `TimeoutError` reason), `auth` (401), `credit` (402), `client` (other 4xx), `cancelled` (signal aborted otherwise) or `other`. Its `model call` line SHALL carry `errorKind` and the HTTP `status` when there was one, and still no message content.
+The server SHALL give every model call that does not complete one closed `errorKind`: `server` (HTTP 5xx), `rate_limit` (429), `network` (transport or stream failure without status), `timeout` (signal aborted with a `TimeoutError` reason), `auth` (401), `credit` (a 402, or a 403 whose `error.metadata.limit_source` is `openrouter_key_limit`, `openrouter_guardrail_budget` or `openrouter_workspace_budget`), `in_flight_budget` (a 402 whose `limit_source` is `openrouter_in_flight_budget`), `client` (other 4xx), `output_limit` (the answer was cut off at the call's `max_tokens`), `cancelled` (signal aborted otherwise) or `other`. Its `model call` line SHALL carry `errorKind` and the HTTP `status` when there was one, and still no message content.
 
 #### Scenario: A mid-stream 503 frame
 - **WHEN** a fake transport streams a few deltas and then a `data: {"error":{"code":503}}` frame
@@ -419,8 +435,12 @@ The server SHALL give every model call that does not complete one closed `errorK
 - **WHEN** the transport answers `401`, and separately `402`
 - **THEN** the lines carry `errorKind: 'auth'` with `status: 401` and `errorKind: 'credit'` with `status: 402`
 
+#### Scenario: A spent key limit is credit, a full in-flight budget is not
+- **WHEN** the transport answers `403` naming `openrouter_key_limit`, `403` naming no limit, and `402` naming `openrouter_in_flight_budget`
+- **THEN** the lines carry `errorKind: 'credit'` with `status: 403`, `errorKind: 'client'` with `status: 403`, and `errorKind: 'in_flight_budget'` with `status: 402`
+
 ### Requirement: An upstream failure is exactly a server, rate-limit, network or timeout failure
-A model call SHALL count as an upstream failure exactly when its `errorKind` is `server`, `rate_limit`, `network` or `timeout`: a client disconnect, the run-wide deadline (`cancelled`), `auth`, `credit`, `client` and `other` SHALL NOT. One shared function SHALL make this decision for the `model call` line, the pipeline's resend rule, the clarify and rewrite routes and the provider breaker, so they can never disagree.
+A model call SHALL count as an upstream failure exactly when its `errorKind` is `server`, `rate_limit`, `network` or `timeout`: a client disconnect, the run-wide deadline (`cancelled`), `auth`, `credit`, `in_flight_budget`, `client`, `output_limit` and `other` SHALL NOT. One shared function SHALL make this decision for the `model call` line, the pipeline's resend rule, the clarify and rewrite routes and the provider breaker, so they can never disagree.
 
 #### Scenario: A client disconnect is not upstream
 - **WHEN** a completion is aborted by its caller's signal with no timeout reason
