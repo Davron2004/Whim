@@ -18,15 +18,24 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
   /// UIKit creates the window through SceneDelegate. The application delegate retains both
   /// objects because RCTReactNativeFactory holds its delegate weakly.
+  ///
+  /// `link` is the URL this connection of the scene carries, if any. The first start gives it to
+  /// React Native in `launchOptions`. A later one can't: the running host keeps the options it was
+  /// made with, and a `url` event posted now would come before the new surface listens. So a
+  /// reattached surface gets its own link, or null, as the `reconnectLink` property, and the launcher
+  /// reads that instead of the first launch's URL.
   func startReactNative(
     in window: UIWindow,
-    launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+    launchOptions: [UIApplication.LaunchOptionsKey: Any]?,
+    link: URL?
   ) {
     let factory: RCTReactNativeFactory
+    var initialProperties: [AnyHashable: Any]?
     if let existingFactory = reactNativeFactory {
       // RCTRootViewFactory keeps its bridgeless ReactHost and its JS runtime after the first
       // start. Reattaching a scene creates a fresh surface without creating another runtime.
       factory = existingFactory
+      initialProperties = ["reconnectLink": link?.absoluteString as Any? ?? NSNull()]
     } else {
       let delegate = ReactNativeDelegate()
       let newFactory = RCTReactNativeFactory(delegate: delegate)
@@ -39,6 +48,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     factory.startReactNative(
       withModuleName: "Whim",
       in: window,
+      initialProperties: initialProperties,
       launchOptions: launchOptions
     )
 
