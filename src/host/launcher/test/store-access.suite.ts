@@ -810,6 +810,36 @@ export async function runStoreAccessTests(h: Harness): Promise<void> {
     h.eq(kv.getAllKeys().filter((k) => k.endsWith(':wc')), [], 'after a relaunch nothing of the app or of that change remains');
   });
 
+  await h.test('purge: a failed change an older Whim left behind when its app was deleted goes at the next launch; one whose app is there, unreadable or still being deleted stays', async () => {
+    const { kv, access, pending, journal, purges, deps } = purgeRig();
+    const failedChangeOf = async (id: string) => {
+      const app = await access.install({ id, name: id, record: REC(id), bundleSource: 'V1', prompt: 'p1' });
+      pending.create({ id, prompt: `words about ${id}`, workingTitle: id, editingAppId: id });
+      journal.create(id);
+      pending.setFailed(id, { reason: 'It did not build.' });
+      return app;
+    };
+    const deleted = await failedChangeOf('deleted');
+    await failedChangeOf('there');
+    await failedChangeOf('unreadable');
+    const leaving = await failedChangeOf('leaving');
+    // That Whim's delete: the app and its report went, the change stayed.
+    await access.remove(deleted);
+    kv.set('app:unreadable', '{"id":');
+    pending.create({ id: 'copy', prompt: 'a copy of it', workingTitle: 'deleted', copyOf: { id: 'deleted', data: 'fresh' }, baseVersionId: 'g1' });
+    pending.setFailed('copy', { reason: 'It did not build.' });
+    await access.remove(leaving);
+    purges.armApp(leaving);
+    const remove = kv.delete.bind(kv);
+    kv.delete = (key) => { if (key !== 'journal:leaving') remove(key); };
+
+    await completeInterruptedPurges({ ...deps, pending: new PendingBuildStore(kv) });
+    h.eq(kv.getAllKeys().filter((k) => k.endsWith(':deleted')), [], 'nothing is left of it, its words included');
+    h.eq(new PendingBuildStore(kv).list().map((r) => r.id).sort((x, y) => x.localeCompare(y)), ['copy', 'there', 'unreadable'], 'the other changes are as they were, and so is a copy that says why it could not be made');
+    h.eq([journal.has('there'), journal.has('unreadable')], [true, true], 'with their journals');
+    h.ok(purges.has('app', 'leaving'), 'and the delete that could not finish is still armed');
+  });
+
   await h.test('purge: a discard armed when Whim closed completes, and never touches the app the attempt changes', async () => {
     const r = purgeRig();
     await r.access.install({ id: 'app-1', name: 'Timer', record: REC('app-1'), bundleSource: 'V1', prompt: 'p1' });

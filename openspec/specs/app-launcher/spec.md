@@ -57,7 +57,7 @@ the baked-bundle path.
 
 ### Requirement: Deleting an app leaves no residue
 
-The launcher SHALL offer Delete on every installed app with no confirmation dialog: the tile SHALL leave the grid at once and a toast "<name> deleted" SHALL offer Undo for 10 seconds. Undo SHALL restore the tile, record, data and history unchanged. When the Undo window ends (or, if Whim was closed during it, at the next launch) the deletion SHALL complete and MUST remove the launcher record; the app's user data store when no other installed entry resolves to its storage group; and its version history when no other installed entry shares the underlying version data, leaving no unreferenced per-app storage behind. A failed or stopped change of the app, its journal and the app's last-run report SHALL be removed with it. A Delete, or a Discard, that cannot be written down SHALL change nothing and SHALL say "Couldn't remove this right now", and a Discard of several attempts SHALL hide all of them or none. Both shared resources are refcounted the same way (see `linked-apps`).
+The launcher SHALL offer Delete on every installed app with no confirmation dialog: the tile SHALL leave the grid at once and a toast "<name> deleted" SHALL offer Undo for 10 seconds. Undo SHALL restore the tile, record, data and history unchanged. When the Undo window ends (or, if Whim was closed during it, at the next launch) the deletion SHALL complete and MUST remove the launcher record; the app's user data store when no other installed entry resolves to its storage group; and its version history when no other installed entry shares the underlying version data, leaving no unreferenced per-app storage behind. A failed or stopped change of the app, its journal and the app's last-run report SHALL be removed with it. A failed or stopped change that an older build left when its app was deleted SHALL be removed at the next launch. A Delete, or a Discard, that cannot be written down SHALL change nothing and SHALL say "Couldn't remove this right now", and a Discard of several attempts SHALL hide all of them or none. Both shared resources are refcounted the same way (see `linked-apps`).
 
 #### Scenario: Delete removes record, data, and history
 
@@ -68,6 +68,11 @@ The launcher SHALL offer Delete on every installed app with no confirmation dial
 
 - **WHEN** an app whose last change failed is deleted and the deletion completes
 - **THEN** no attempt record, journal or last-run report remains for it
+
+#### Scenario: A change an older build left behind
+
+- **WHEN** Whim launches with a failed change whose app was deleted by a build that kept it
+- **THEN** the change's record and journal are gone, and a change whose app is still there is not
 
 #### Scenario: A delete that cannot be written down changes nothing
 
