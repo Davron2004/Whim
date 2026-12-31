@@ -76,7 +76,7 @@ async function json<T>(label: string, res: Response | typeof TIMED_OUT): Promise
 }
 
 /** What the stub's clarify and rewrite answer: the canned questions and options, the `[[limit]]`
- *  limit, and the canned plan rows. */
+ *  limit, the proposed name and the canned plan rows. */
 async function stubUnaryLines(): Promise<Line[]> {
   const app = stubApp();
   const lines: Line[] = [];
@@ -91,6 +91,7 @@ async function stubUnaryLines(): Promise<Line[]> {
   if (limited?.limit) lines.push(['stub limit reason', limited.limit.reason], ['stub limit alternative', limited.limit.alternative]);
   const planned = await json<RewriteResponse>('rewrite', await post(app, '/v1/rewrite', { prompt: 'a chore list' }));
   check('setup: the stub rewrite answers plan rows', (planned?.plan?.length ?? 0) > 0);
+  if (planned?.name !== undefined) lines.push(['stub app name', planned.name]);
   for (const row of planned?.plan ?? []) lines.push([`stub plan row ${row.label}`, `${row.label}: ${row.text}`]);
   return lines;
 }

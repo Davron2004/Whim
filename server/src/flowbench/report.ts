@@ -113,8 +113,9 @@ export interface CaseReport {
   prompt: string;
   deviceId: string;
   clarifications: Clarification[];
-  /** What rewrite answered: with `clarifications`, all a build was made from. `--inputs` reads both. */
+  /** What rewrite answered: with `clarifications`, all a build was made from. `--inputs` reads them all. */
   rewrittenPrompt?: string;
+  name?: string;
   /** Clarify's options for this run (none when clarify failed or set a limit). */
   options: OptionReport;
   /** The delivered app's tile, when generate delivered one. */

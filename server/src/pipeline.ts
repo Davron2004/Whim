@@ -182,13 +182,14 @@ async function* emitStage(
 }
 
 /** Emits the usage event followed by the single terminal (failure or result) event: the storage
- *  fixture version the prompt names, else the day checklist. */
+ *  fixture version the prompt names, else the day checklist under the name the request proposes. */
 async function* emitTerminal(
   delayMs: number,
   isFailure: boolean,
-  fixture: StorageFixtureVersion | undefined,
+  request: GenerateRequest,
   signal?: AbortSignal,
 ): AsyncGenerator<GenerationEvent, void> {
+  const fixture = storageFixtureVersion(request.prompt);
   // Usage event always precedes the terminal
   await delay(delayMs, signal);
   if (signal?.aborted) return;
@@ -212,7 +213,7 @@ async function* emitTerminal(
   } else {
     const { js, map } = await buildStubRecord();
     const app: WireAppRecord = {
-      name: 'Hello App',
+      name: (request.app === undefined ? request.name : undefined) ?? 'Hello App',
       source: STUB_APP_SOURCE,
       bundle: js,
       sourceMap: map,
@@ -253,5 +254,5 @@ async function* stubRun(
     }
   }
 
-  yield* emitTerminal(delayMs, isFailure, storageFixtureVersion(request.prompt), signal);
+  yield* emitTerminal(delayMs, isFailure, request, signal);
 }

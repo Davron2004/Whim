@@ -2583,6 +2583,30 @@ async function editRun(appSource: string | undefined, engineerReply: string, sum
   return { result, summaryPrompt: summaryRequest?.request.messages.find((m) => m.role === 'user')?.content ?? '' };
 }
 
+/** proposed-app-name: what the person saw on the plan is what the finished app is called, even from a
+ *  generator that declares something else. The summary is written for that name too. */
+async function testDeliveredNameIsThePlans(): Promise<void> {
+  section('machine — a new app is delivered under the name on its plan; a change under its own');
+
+  const run = async (request: GenerateRequest): Promise<{ name?: string; summarisedAs?: string }> => {
+    let summarisedAs: string | undefined;
+    const model = new ScriptedModelClient(ROSTER, [planTurn([VALID_PLAN_JSON]), engineerTurn([fencedReply(STARTING_SOURCE)])]);
+    const events = await collect(new GenerationMachine(baseDeps({
+      model,
+      summariser: { summarise: (input) => { summarisedAs = input.appName; return Promise.resolve({}); } },
+      check: scriptedCheck([{ diagnostics: [], manifest: { name: 'Water Counter', manifest: { capabilities: ['storage'] }, schema: {} } }]),
+      build: scriptedBuild([{ ok: true, result: BUILD_RESULT }]),
+      run: createRunStage(stubRunCandidate(fakeReport({ contained: true, diagnostics: [] }))),
+    })).run(request));
+    const result = events.find((e): e is Extract<GenerationEvent, { type: 'result' }> => e.type === 'result');
+    return { name: result?.app.name, summarisedAs };
+  };
+  const app = { source: STARTING_SOURCE, manifest: { capabilities: ['storage'] }, schema: {} };
+  eq('the plan’s name replaces the declared one', await run({ prompt: 'count my glasses', name: 'Glass Tally' }), { name: 'Glass Tally', summarisedAs: 'Glass Tally' });
+  eq('with no name on the plan the declared one stands', await run({ prompt: 'count my glasses' }), { name: 'Water Counter', summarisedAs: 'Water Counter' });
+  eq('a change is not renamed', await run({ prompt: 'bigger digits', name: 'Glass Tally', app }), { name: 'Water Counter', summarisedAs: 'Water Counter' });
+}
+
 /** Independent of the implementation's own detector: the wording #106 showed. */
 const SAYS_NO_CHANGE = /\bno changes?\b|\bnothing (?:was |has been )?changed\b|\bunchanged\b|\balready works\b/i;
 
@@ -2751,6 +2775,7 @@ export async function runMachineTests(): Promise<void> {
   await testSecondProviderDropIsTerminal();
   await testUpstreamShapedThrowOutsideATurnIsInternal();
   await testOnlyUpstreamGenerateAndRepairFailuresAreResent();
+  await testDeliveredNameIsThePlans();
   await testNoChangeSummaryNeedsUnchangedSource();
   await testRunTraceOutcomeAndBudgetDefaults();
 }

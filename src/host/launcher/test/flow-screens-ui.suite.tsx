@@ -9,7 +9,7 @@ import { ClarifyQuestion } from '@whim/contract';
 import { STUB_LIMIT } from '../../../../server/src/stub-markers';
 import { Harness } from './harness';
 import { COPY } from '../copy';
-import { describeStep, planStep, updatePlanRow, withPlan, withProblem, withQuestions, type FlowNotice, type FlowQuestion, type PlanScreen } from '../prompt-flow';
+import { describeStep, planStep, updatePlanName, updatePlanRow, withPlan, withProblem, withQuestions, type FlowNotice, type FlowQuestion, type PlanScreen } from '../prompt-flow';
 import { DescribePage } from '../DescribePage';
 import { OptionMark, PlanPage } from '../PlanPage';
 import MakingPage from '../MakingPage';
@@ -69,6 +69,7 @@ function planPage(screen: PlanScreen, s = spies()): React.ReactElement {
       screen={screen}
       onBack={s.fn('back')}
       onAnswer={s.fn('answer')}
+      onChangeName={s.fn('name')}
       onChangeRow={s.fn('row')}
       onMake={s.fn('make')}
       onTryAgain={s.fn('again')}
@@ -87,6 +88,7 @@ function HeldPlan({ initial, s }: Readonly<{ initial: PlanScreen; s: ReturnType<
         screen={screen}
         onBack={s.fn('back')}
         onAnswer={noop}
+        onChangeName={(text) => setScreen((current) => updatePlanName(current, text))}
         onChangeRow={(index, text) => setScreen((current) => updatePlanRow(current, index, text))}
         onMake={noop}
         onTryAgain={noop}
@@ -242,7 +244,7 @@ export async function runFlowScreensUiTests(h: Harness): Promise<void> {
       h.ok(textOf(tree.root).includes(COPY.planHeadline) && textOf(tree.root).includes(COPY.planMakeHeader), 'under "Here’s the plan", with "What I’ll make"');
     });
     const changing = { ...landed(), editing: APP };
-    await rendered(<PlanPage screen={changing} editing={APP} onBack={noop} onAnswer={noop} onChangeRow={noop} onMake={noop} onTryAgain={noop} onMakeInstead={noop} />, async (tree) => {
+    await rendered(<PlanPage screen={changing} editing={APP} onBack={noop} onAnswer={noop} onChangeName={noop} onChangeRow={noop} onMake={noop} onTryAgain={noop} onMakeInstead={noop} />, async (tree) => {
       h.ok(textOf(tree.root).includes(COPY.planHeadlineEdit) && textOf(tree.root).includes(COPY.planMakeHeaderEdit), 'the headline and section say change');
       h.ok(textOf(tree.root).includes('Changing Timer'), 'the page says which app it changes');
       h.eq(tree.root.findAllByType(TilePlate).map((tile) => TILE_SIDE[tile.props.size as keyof typeof TILE_SIDE]), [24], 'beside the app’s 24 pt tile');
@@ -333,6 +335,28 @@ export async function runFlowScreensUiTests(h: Harness): Promise<void> {
     await rendered(planPage(edited), async (tree) => {
       h.ok(textOf(button(tree, 'Timer, Counts down from 90s and then rings., Edited')).includes(COPY.planRowEdited), 'the edited row says Edited');
       h.eq(tree.root.findAllByType(WhimProse).length, 1, 'only the model’s other row goes through the prose renderer; the person’s own words are shown as typed');
+    });
+  });
+
+  await h.test('plan: a new app’s name is the first row, plain text, and edits in place as one line; Save waits for a name that can be used', async () => {
+    const named = withPlan(planStep(describeStep(undefined, 'A tea timer')), { rewrittenPrompt: 'A tea timer', name: 'Tea *Timer*', plan: ROWS });
+    await rendered(<HeldPlan initial={named} s={spies()} />, async (tree) => {
+      const row = button(tree, 'Name, Tea *Timer*');
+      h.ok(positionOf(tree, 'Tea *Timer*') > positionOf(tree, COPY.planMakeHeader) && positionOf(tree, 'Tea *Timer*') < positionOf(tree, 'Counts down'), 'under What I’ll make, over the plan’s rows');
+      h.eq(row.findAllByType(WhimProse).length, 0, 'and read as text, not as prose with marks in it');
+      await press(row);
+      h.eq([textField(tree).props.value, textField(tree).props.maxLength, textField(tree).props.multiline ?? false], ['Tea *Timer*', 24, false], 'it opens as one line that takes 24 characters');
+      for (const unusable of ['', '  ', '…', '☕️']) {
+        await TestRenderer.act(async () => textField(tree).props.onChangeText(unusable));
+        h.eq(button(tree, COPY.planRowSave).props.disabled, true, `“${unusable}” is no name to save`);
+      }
+      await TestRenderer.act(async () => textField(tree).props.onChangeText(' Brew Buddy ☕️ '));
+      await press(button(tree, COPY.planRowSave));
+      h.eq(labelled(tree, 'Name, Brew Buddy ☕️, Edited').length, 1, 'the saved name shows, and that the person wrote it');
+      h.eq(labelled(tree, 'Timer, Counts down').length, 1, 'the plan’s rows are untouched');
+    });
+    await rendered(planPage(landed()), async (tree) => {
+      h.eq(tree.root.findAll((n) => hostType(n) === 'Text' && textOf(n) === COPY.planNameLabel).length, 0, 'a plan with no name has no row for one');
     });
   });
 

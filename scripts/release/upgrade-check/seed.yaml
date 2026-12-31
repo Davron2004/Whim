@@ -17,13 +17,14 @@
 # the one below it (34pt padding under Cancel; a row is 16pt padding around a 25.5pt line).
 #
 #   -e SERVER_URL=http://127.0.0.1:8787  the stub server from the previous release's commit
-#   -e GENERATED_APP=Hello App           the name that server's stub pipeline gives every app
+#   -e GENERATED_APP=Hello App           the name the made app gets: "Hello App" from a release before
+#                                        proposed-app-name, the stub plan's "Day Checklist" after it
 #   -e SCREEN_HEIGHT=<points>            iOS only: the screen's height, for the tile menu's rows
 # A plain value under `env:` would override the -e one (Maestro 2.6), so each defaults with `||`.
 appId: com.anycognition.whim
 env:
   SERVER_URL: ${SERVER_URL || 'http://127.0.0.1:8787'}
-  GENERATED_APP: ${GENERATED_APP || 'Hello App'}
+  GENERATED_APP: ${GENERATED_APP || '(Hello App|Day Checklist)'}
 ---
 - launchApp
 - extendedWaitUntil:

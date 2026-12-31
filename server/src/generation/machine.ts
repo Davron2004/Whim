@@ -710,6 +710,13 @@ function isSameFile(repaired: string, before: string): boolean {
   return repaired.trim() === before.trim();
 }
 
+/** The record under the name the person saw on the plan of a new app. The generator is told to declare
+ *  it, but the promise that the finished app keeps it can't rest on that. A change keeps the name its
+ *  app declares. */
+function named(record: WireAppRecord, request: GenerateRequest): WireAppRecord {
+  return request.app === undefined && request.name !== undefined ? { ...record, name: request.name } : record;
+}
+
 /** Whether the delivered source is byte-identical to the source the request started from
  *  (beta-1 D13). A request without `app.source` gives nothing to compare with. */
 function sourceChangeOf(request: GenerateRequest, record: WireAppRecord): SourceChange {
@@ -1162,9 +1169,10 @@ export class GenerationMachine {
     state: RunState,
     signal: AbortSignal | undefined,
   ): AsyncGenerator<GenerationEvent, void> {
-    const summary = await this.summariseDelivery(request, plan, record, state, signal);
+    const app = named(record, request);
+    const summary = await this.summariseDelivery(request, plan, app, state, signal);
     yield* this.emitCompletion(state, signal, {
-      terminal: { type: 'result', app: record, ...(summary ? { summary } : {}) },
+      terminal: { type: 'result', app, ...(summary ? { summary } : {}) },
     });
   }
 

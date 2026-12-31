@@ -45,7 +45,7 @@ const asked = (questions: FlowQuestion[] = [ALERT, EXTRAS]) => withQuestions(ope
 const landed = (questions: FlowQuestion[] = [ALERT, EXTRAS]) => withPlan(asked(questions), { rewrittenPrompt: 'A tea timer', plan: ROWS });
 
 const page = (screen: PlanScreen) => (
-  <PlanPage screen={screen} onBack={noop} onAnswer={noop} onChangeRow={noop} onMake={noop} onTryAgain={noop} onMakeInstead={noop} />
+  <PlanPage screen={screen} onBack={noop} onAnswer={noop} onChangeName={noop} onChangeRow={noop} onMake={noop} onTryAgain={noop} onMakeInstead={noop} />
 );
 const show = (tree: Tree, screen: PlanScreen) => TestRenderer.act(async () => tree.update(page(screen)));
 const run = (fn: () => void) => TestRenderer.act(async () => { fn(); });

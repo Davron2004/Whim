@@ -160,6 +160,8 @@ export const COPY = {
   planBuildEdit: 'Make the change',
   /** The primary action's busy words while the plan is still being written. */
   planBusy: 'Writing the plan…',
+  /** The plan row holding a new app's proposed name. */
+  planNameLabel: 'Name',
   planRowSave: 'Save',
   planRowEdited: 'Edited',
   planRowEditHint: 'Edit this part of the plan',
@@ -580,7 +582,7 @@ export const COPY_KINDS: Readonly<Record<keyof typeof COPY, CopyKind>> = {
   olderVersionCopy: 'control', olderVersionFailed: 'prose', planHeadline: 'prose', planHeadlineEdit: 'prose', planChoicesHeader: 'prose',
   planMakeHeader: 'prose', planMakeHeaderEdit: 'prose', clarifyPickMany: 'prose', clarifyDecide: 'control',
   clarifyOtherPlaceholder: 'control', planQuestionReopenHint: 'prose', planBuild: 'control', planBuildEdit: 'control',
-  planBusy: 'control', planRowSave: 'control', planRowEdited: 'prose', planRowEditHint: 'prose', planRowFieldLabel: 'prose',
+  planBusy: 'control', planNameLabel: 'prose', planRowSave: 'control', planRowEdited: 'prose', planRowEditHint: 'prose', planRowFieldLabel: 'prose',
   planTryAgain: 'control', planLimitHeadline: 'prose', planLimitCardLead: 'prose', planMakeInstead: 'control',
   planChangeIdea: 'control', workingClarify: 'prose', workingPlan: 'prose', workingPlanEdit: 'prose',
   buildStepReading: 'prose', buildStepWriting: 'prose', buildStepChecking: 'prose', buildStepInstalling: 'prose',
@@ -1112,7 +1114,7 @@ export function quotedWords(text: string): string {
 }
 
 /** The Making page's headline: "Making Pour timer", or "Changing Water Counter". `name` is null
- *  while the app has no real name: "Making your app". */
+ *  for a new app whose plan proposed none: "Making your app". */
 export function makingTitle(name: string | null, changing: boolean): string {
   return `${changing ? 'Changing' : 'Making'} ${name ?? 'your app'}`;
 }

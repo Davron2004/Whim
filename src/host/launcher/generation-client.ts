@@ -92,7 +92,7 @@ function withRequestId<T extends object>(body: T, response: Response): WithReque
  * field-for-field; keep them in sync by hand if `contract/src/index.ts` changes. Two deliberate
  * differences: they judge a message after `withoutNullOptionals`, so `null` on an optional field
  * passes as absent where the zod schema would refuse it; and a result's `summary` and a rewrite's
- * `plan` are judged apart (`withoutMalformedOptional`), so a malformed one is dropped where the zod
+ * `plan` and `name` are judged apart (`withoutMalformedOptional`), so a malformed one is dropped where the zod
  * schema would refuse the whole message.
  */
 function isOptionalString(value: unknown): boolean {
@@ -125,7 +125,7 @@ function withoutNullOptionals<T>(value: T, optional: Readonly<Record<string, tru
 
 const DIAGNOSTIC_OPTIONAL: OptionalFields<Diagnostic> = { severity: true, message: true, symbol: true, line: true };
 const APP_RECORD_OPTIONAL: OptionalFields<WireAppRecord> = { sourceMap: true };
-const REWRITE_OPTIONAL: OptionalFields<RewriteResponse> = { plan: true, compat: true };
+const REWRITE_OPTIONAL: OptionalFields<RewriteResponse> = { name: true, plan: true, compat: true };
 const REPORT_OPTIONAL: OptionalFields<ReportResponse> = { compat: true };
 const CLARIFY_OPTIONAL: OptionalFields<ClarifyResponse> = { limit: true, compat: true };
 const QUESTION_OPTIONAL: OptionalFields<WireClarifyQuestion> = { select: true, other: true };
@@ -171,7 +171,7 @@ function eventWithoutNullOptionals(type: GenerationEvent['type'], frame: Record<
 
 /**
  * `message` without its optional `field` when that field holds a value `isReadable` refuses: a
- * result's `summary` and a rewrite's `plan` are extras on the message they ride on, so a malformed
+ * result's `summary` and a rewrite's `plan` and `name` are extras on the message they ride on, so a malformed
  * one reads as left out (beta-1 D16 layer 1) rather than failing the message or reaching a screen.
  * The drop is recorded at warn on the generation channel by route and field name only, never the
  * value. Runs after the message's own guard, so only a message that is otherwise used records one.
@@ -222,7 +222,7 @@ function isPlan(value: unknown): value is PlanRow[] {
   return Array.isArray(value) && value.every((row) => isRecord(row) && typeof row.label === 'string' && typeof row.text === 'string');
 }
 
-/** Its `plan` is judged apart: a malformed one is dropped, never the reply. */
+/** Its `plan` and `name` are judged apart: a malformed one is dropped, never the reply. */
 function isRewriteResponse(value: unknown): value is RewriteResponse {
   return isRecord(value) && typeof value.rewrittenPrompt === 'string';
 }
@@ -463,7 +463,8 @@ export async function rewritePrompt(
   if (!isRewriteResponse(reply)) {
     throw new GenerationClientError('http', { status: response.status, hint: 'Unexpected rewrite response shape' });
   }
-  return withRequestId(withoutMalformedOptional(reply, 'plan', isPlan, '/v1/rewrite'), response);
+  const planned = withoutMalformedOptional(reply, 'plan', isPlan, '/v1/rewrite');
+  return withRequestId(withoutMalformedOptional(planned, 'name', isOptionalString, '/v1/rewrite'), response);
 }
 
 /** `POST /v1/report` (design D14) — the ONE call that does NOT require AI-data consent (design

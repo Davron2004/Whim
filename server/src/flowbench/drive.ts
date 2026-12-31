@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ApiError, Clarification, ClarifyLimit, ClarifyResponse, GenerationEvent, RewriteResponse, WireAppRecord } from '@whim/contract';
+import { proposedNameFrom } from '../../../src/host/launcher/proposed-name';
 import { benchEnvelopeHeaders } from '../bench-envelope';
 import {
   assessTile,
@@ -252,7 +253,7 @@ function parseLimit(value: unknown): ClarifyLimit | undefined {
 function parseRewrite(text: string): RewriteResponse | undefined {
   const parsed = asRecord(parseJson(text));
   if (typeof parsed?.rewrittenPrompt !== 'string') return undefined;
-  return { rewrittenPrompt: parsed.rewrittenPrompt };
+  return { rewrittenPrompt: parsed.rewrittenPrompt, name: proposedNameFrom(parsed.name) };
 }
 
 function feedFrames(buffer: string, chunk: string): { frames: string[]; buffer: string } {
@@ -391,7 +392,7 @@ const NO_OPTIONS: OptionReport = { count: 0, long: [] };
 /** What clarify and rewrite came to for one run: the inputs to build from, or the outcome that ended the
  *  case before a build. */
 type Preparation = Pick<CaseReport, 'clarifications' | 'options' | 'phases'> &
-  ({ rewrittenPrompt: string; outcome?: never } | { rewrittenPrompt?: never; outcome: CaseOutcome });
+  ({ rewrittenPrompt: string; name?: string; outcome?: never } | { rewrittenPrompt?: never; outcome: CaseOutcome });
 
 function phaseReport(response: RawResponse & { retries: number }, name: 'clarify' | 'rewrite', conforms: boolean): PhaseReport {
   const { status, durationMs, retries } = response;
@@ -424,11 +425,11 @@ async function prepareInputs(baseUrl: string, prompt: string, deviceId: string, 
   const rewrite = phaseReport(rewriteResponse, 'rewrite', rewritten !== undefined);
   const answered = { clarifications, options: offered, phases: { clarify, rewrite } };
   if (rewritten === undefined) return { ...answered, outcome: phaseFailure('rewrite', rewrite) };
-  return { ...answered, rewrittenPrompt: rewritten.rewrittenPrompt };
+  return { ...answered, ...rewritten };
 }
 
-function requestBody(prompt: string, clarifications: Clarification[]): { prompt: string; clarifications?: Clarification[] } {
-  return { prompt, ...(clarifications.length > 0 ? { clarifications } : {}) };
+function requestBody(prompt: string, clarifications: Clarification[], name?: string): { prompt: string; clarifications?: Clarification[]; name?: string } {
+  return { prompt, ...(clarifications.length > 0 ? { clarifications } : {}), ...(name === undefined ? {} : { name }) };
 }
 
 async function runCase(baseUrl: string, caseInfo: EvalCase, run: number, options: RunOptions): Promise<CaseReport> {
@@ -437,7 +438,7 @@ async function runCase(baseUrl: string, caseInfo: EvalCase, run: number, options
   const inputs = options.inputs?.get(caseInfo.caseId) ?? (await prepareInputs(baseUrl, caseInfo.prompt, deviceId, options));
   if (inputs.outcome !== undefined) return { ...identity, ...inputs };
 
-  const { app, ...generate } = await generateWithRetries(baseUrl, requestBody(inputs.rewrittenPrompt, inputs.clarifications), deviceId, options);
+  const { app, ...generate } = await generateWithRetries(baseUrl, requestBody(inputs.rewrittenPrompt, inputs.clarifications, inputs.name), deviceId, options);
   const built = { ...identity, ...inputs, phases: { ...inputs.phases, generate } };
   if (generate.terminal?.type !== 'result' || app === undefined) return { ...built, outcome: { type: 'failure', phase: 'generate', ...terminalFailure(generate) } };
 
@@ -521,7 +522,7 @@ function recordedInputs(reportPath: string, cases: readonly EvalCase[]): Readonl
     if (found?.rewrittenPrompt === undefined || found.clarifications === undefined) {
       throw new Error(`the --inputs report ${reportPath} holds no rewritten prompt for case ${caseId} as the eval set words it`);
     }
-    inputs.set(caseId, { clarifications: found.clarifications, options: NO_OPTIONS, phases: {}, rewrittenPrompt: found.rewrittenPrompt });
+    inputs.set(caseId, { clarifications: found.clarifications, options: NO_OPTIONS, phases: {}, rewrittenPrompt: found.rewrittenPrompt, name: found.name });
   }
   return inputs;
 }

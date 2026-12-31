@@ -24,7 +24,7 @@ import { grantConsent, revokeConsent } from '../ai-consent';
 import { Share, emitAccessibility, holdModalDismissals, modalPresentations } from './native-host';
 import { cancelled, elapse, holdAnimations } from './native-reanimated';
 import type { FlickerPulse } from '../home-live';
-import { chooseRow, longPress, pressToastAction, toastOf } from './home-rig';
+import { chooseRow, longPress, pressToastAction, tileLabels, toastOf } from './home-rig';
 import { breakerRefusal } from '../../../../server/src/admission/refusals';
 import { errorForLevel } from '../../../../server/src/wire-level';
 import { PROTOCOL_LEVEL } from '../wire-headers';
@@ -489,7 +489,7 @@ export async function runPromptFlowUiTests(h: Harness): Promise<void> {
     });
   });
 
-  await h.test('heading: a new app has no name yet, so its Making page reads "Making your app", not the start of the prompt, on Make it and reopened from its tile', async () => {
+  await h.test('heading: a new app whose plan proposed no name has none yet, so its Making page reads "Making your app", not the start of the prompt, on Make it and reopened from its tile', async () => {
     const streams: ReturnType<typeof sseStream>[] = [];
     await withLauncher({ server: streamingServer(streams) }, async ({ tree }) => {
       const heading = () => tree.root.findByType(MakingPage).findAll((n) => String(n.type) === 'Text' && /^(?:Making|Changing) /.test(String(n.props.children))).map((n) => String(n.props.children));
@@ -500,6 +500,95 @@ export async function runPromptFlowUiTests(h: Harness): Promise<void> {
       await TestRenderer.act(async () => home(tree).props.onOpenPending(home(tree).props.pending[0]));
       h.eq(heading(), ['Making your app'], 'nor on the page reopened from the tile');
       streams[0].end();
+    });
+  });
+
+  /** `streamingServer`, whose rewrite proposes `name`. */
+  const proposingServer = (streams: ReturnType<typeof sseStream>[], name: unknown) => (r: SentRequest) =>
+    r.path === '/v1/rewrite' ? json({ rewrittenPrompt: 'A timer for pour over coffee', name, plan: [{ label: 'Timer', text: 'Counts down.' }] }) : streamingServer(streams)(r);
+  const headingOf = (tree: Tree) => tree.root.findByType(MakingPage).findAll((n) => String(n.type) === 'Text' && /^(?:Making|Changing) /.test(String(n.props.children))).map((n) => String(n.props.children));
+  const generatesIn = (sent: readonly SentRequest[]) => sent.filter((r) => r.path === '/v1/generate').map((r) => r.body);
+
+  await h.test('name: the plan’s name is on the plan, the Making page, the tile and the finished app, whatever name the app comes back with and whatever is installed', async () => {
+    const streams: ReturnType<typeof sseStream>[] = [];
+    const namesake: InstalledApp = { ...APP, name: 'Pour Timer' };
+    await withLauncher({ server: proposingServer(streams, ' “Pour Timer” '), apps: [namesake] }, async ({ tree, sent }) => {
+      await composeToPlan(tree, 'A timer for my pour over');
+      button(tree, 'Name, Pour Timer');
+      await buildIt(tree);
+      await waitFor(() => on(tree, MakingPage) && streams.length === 1, 'the making page');
+      h.eq(generatesIn(sent), [{ prompt: 'A timer for pour over coffee', name: 'Pour Timer' }], 'the request asks for the name');
+      h.eq(headingOf(tree), ['Making Pour Timer'], 'the heading');
+      await press(button(tree, COPY.sheetClose));
+      h.eq(tileLabels(tree), ['Pour Timer, making', 'Pour Timer'], 'the tile, beside an app that has the same name');
+      streams[0].push(resultEvent('Coffee Countdown'));
+      streams[0].end();
+      await waitFor(() => home(tree).props.pending.length === 0, 'the delivery');
+      h.eq(tileLabels(tree), ['Pour Timer', 'Pour Timer'], 'the finished app keeps it, and the other app is still there');
+    });
+  });
+
+  await h.test('name: the person’s own name is made, and Try again after Whim closed asks for it again', async () => {
+    const streams: ReturnType<typeof sseStream>[] = [];
+    let left = '';
+    await withLauncher({ server: proposingServer(streams, 'Pour Timer') }, async ({ tree, kv, sent }) => {
+      await composeToPlan(tree, 'A timer for my pour over');
+      await press(button(tree, 'Name, Pour Timer'));
+      await TestRenderer.act(async () => textInput(tree).props.onChangeText('Brew Buddy'));
+      await press(button(tree, COPY.planRowSave));
+      await buildIt(tree);
+      await waitFor(() => on(tree, MakingPage) && streams.length === 1, 'the making page');
+      h.eq([generatesIn(sent), headingOf(tree)], [[{ prompt: 'A timer for pour over coffee', name: 'Brew Buddy' }], ['Making Brew Buddy']], 'their name, with the rewrite’s own prompt');
+      left = JSON.stringify(new PendingBuildStore(kv).list()[0]);
+      streams[0].end();
+    });
+    const { id } = JSON.parse(left) as PendingBuildRecord;
+    await withLauncher({
+      server: streamingServer(streams),
+      prepare: (kv) => { kv.set(`pending:${id}`, left); kv.set('pending:order', JSON.stringify([id])); },
+    }, async ({ tree, sent }) => {
+      h.eq(tileLabels(tree), ['Brew Buddy, stopped'], 'the stopped tile still has it');
+      await TestRenderer.act(async () => home(tree).props.onOpenPending(home(tree).props.pending[0]));
+      await press(failureTryAgain(tree));
+      await waitFor(() => on(tree, MakingPage) && generatesIn(sent).length === 1, 'the retried build');
+      h.eq([generatesIn(sent), headingOf(tree)], [[{ prompt: 'A timer for my pour over', name: 'Brew Buddy' }], ['Making Brew Buddy']], 'so do the new request and its page');
+      streams.at(-1)!.end();
+    });
+  });
+
+  await h.test('name: a plan whose name can’t be used, from the server or not at all, makes the app as before', async () => {
+    for (const name of [undefined, null, 7, 'A name far too long for any tile']) {
+      const streams: ReturnType<typeof sseStream>[] = [];
+      await withLauncher({ server: proposingServer(streams, name) }, async ({ tree, sent }) => {
+        await composeToPlan(tree, 'A timer for my pour over');
+        h.ok(!textOf(tree.root.findByType(PlanPage)).includes(COPY.planNameLabel) && plan(tree).rows.length === 1, `${JSON.stringify(name)}: the plan has its row and none for a name`);
+        await buildIt(tree);
+        await waitFor(() => on(tree, MakingPage) && streams.length === 1, 'the making page');
+        h.eq([generatesIn(sent), headingOf(tree)], [[{ prompt: 'A timer for pour over coffee' }], ['Making your app']], `${JSON.stringify(name)}: none is asked for or shown`);
+        await press(button(tree, COPY.sheetClose));
+        h.eq(tileLabels(tree), ['Timer for my, making'], `${JSON.stringify(name)}: the tile is named from the words`);
+        streams[0].push(resultEvent('Pour Timer'));
+        streams[0].end();
+        await waitFor(() => hasInstalled(tree, 'Pour Timer'), 'the app under the name it came with');
+      });
+    }
+  });
+
+  await h.test('name: a change sends no name and shows none but its app’s, even when its plan carries one', async () => {
+    const streams: ReturnType<typeof sseStream>[] = [];
+    await withLauncher({ server: proposingServer(streams, 'Another Name'), apps: [APP] }, async ({ tree, sent }) => {
+      await TestRenderer.act(async () => home(tree).props.onPromptAgain(APP));
+      await TestRenderer.act(async () => tree.root.findByType(DescribePage).props.onChangeText('Add a bell'));
+      await tap(() => tree.root.findByType(DescribePage).props.onContinue());
+      await waitFor(() => planLoaded(tree), 'the change’s plan');
+      h.ok(!textOf(tree.root.findByType(PlanPage)).includes('Another Name'), 'not on the plan');
+      await buildIt(tree);
+      await waitFor(() => on(tree, MakingPage) && streams.length === 1, 'the making page');
+      h.eq([headingOf(tree), Object.keys(generatesIn(sent)[0] ?? {})], [['Changing Timer'], ['prompt', 'app']], 'nor in the heading or the request');
+      streams[0].push(resultEvent('Another Name'));
+      streams[0].end();
+      await waitFor(() => on(tree, ReadyPage), 'the change');
+      h.eq(tree.root.findByType(ReadyPage).props.app.name, 'Timer', 'and the app keeps its own');
     });
   });
 

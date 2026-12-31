@@ -25,6 +25,7 @@
  *     `PROTOCOL_HEADER` (layer 2); and every SSE event and unary body may carry `compat` (layer 3).
  */
 import { z } from 'zod';
+import { proposedNameFrom } from '../../src/host/launcher/proposed-name';
 import { BURNED_ID_RE, FIELD_TYPES } from '../../src/host/storage-engine/contract';
 
 export type { DiagnosticKind } from '../../checks/contract';
@@ -232,12 +233,25 @@ export const ClarifyResponse = z
   });
 export type ClarifyResponse = z.infer<typeof ClarifyResponse>;
 
+/** The name the plan proposes for a new app, sent on `RewriteResponse` and back on `GenerateRequest`.
+ *  Read by the rule the phone reads it by (`proposedNameFrom`): one line, at most 24 characters, no
+ *  quotation marks. Anything that isn't a name is read as no name and never refuses the message, since
+ *  both sides have their own way with an app that has none.
+ *
+ *  Not a new protocol level: a client from before the field strips it, sends none back, and its app is
+ *  named by the generator, as it always was. */
+const ProposedName = z.unknown().transform(proposedNameFrom).optional();
+
 /** Generation request. The edit flow re-sends the FULL current source inside `app` (never a wire
  *  diff — Model 1, #33).
  *
  *  `clarifications` is OPTIONAL: the answers the user gave to the clarify exchange's questions.
  *  Absent and empty both mean "the user answered nothing" — a legitimate, common state (the user
  *  skipped, or the clarifier had nothing to ask).
+ *
+ *  `name` is OPTIONAL: the name the person saw on the plan of a new app, as proposed or as they changed
+ *  it. The delivered record carries it as the app's name. Absent, the generator names the app; beside
+ *  `app` it means nothing, because a change keeps the name its app has.
  *
  *  `app.source` is OPTIONAL (#52-D5 / D14): it carries the app's original TypeScript when the
  *  device has it. Its absence means exactly "the device has no original source for this app" —
@@ -288,6 +302,7 @@ export const MAX_DECLARED_FIELDS = 512;
 export const GenerateRequest = z.object({
   prompt: z.string(),
   clarifications: z.array(Clarification).optional(),
+  name: ProposedName,
   app: z
     .object({
       source: z.string().optional(),
@@ -324,9 +339,13 @@ export type PlanRow = z.infer<typeof PlanRow>;
 
 /** `plan` is OPTIONAL: its absence means "this server produced no structured breakdown", and the
  *  device renders `rewrittenPrompt` as a single row — so a server that returns no rows (and an
- *  empty list, which means the same thing) stays conforming. */
+ *  empty list, which means the same thing) stays conforming.
+ *
+ *  `name` is OPTIONAL: what the plan proposes to call a new app. Absent when the model gave none that
+ *  can be used, and always for a change of an existing app. */
 export const RewriteResponse = z.object({
   rewrittenPrompt: z.string(),
+  name: ProposedName,
   plan: z.array(PlanRow).optional(),
   ...compatField,
 });

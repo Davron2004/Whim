@@ -576,6 +576,10 @@ async function testInputCoverage(): Promise<void> {
   check('generate input carries the clarification answer', generateInput.includes('USD, no gambling odds'));
   check('generate input never carries app.source', !generateInput.includes('DO-NOT-SEND-THIS-SOURCE-TEXT'));
 
+  const named = { prompt: 'a tip splitter', name: 'NAMED-7f2' };
+  check('generate input carries a new app’s name', buildGeneratePolicyInput(named).includes(named.name));
+  check('  ... and not one sent beside an app, which nothing uses', !buildGeneratePolicyInput({ ...named, app: { manifest: {}, schema: {} } }).includes(named.name));
+
   // beta-1 D18: a typed `other` answer is judged in the same input as the prompt, on both routes,
   // and a delegated question adds no marker of its own.
   const typedOther = 'TYPED-OTHER-ANSWER-4c1d';

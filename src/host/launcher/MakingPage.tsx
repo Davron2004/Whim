@@ -3,7 +3,7 @@
  * lines; `prompt-flow` "The Making page shows honest progress without internals").
  *
  * The 128 pt ember with its ambient light behind the header, following this run's stream; "Making
- * <name>" ("Making your app" while it has no real name) or "Changing <name>"; the person's words;
+ * <name>" ("Making your app" when its plan proposed no name) or "Changing <name>"; the person's words;
  * one line (the place in line, the stall, or the time line); the four steps with the elapsed time on
  * the current one and, after a repair, the "Fixing a problem" row the marker moves down to; and Stop,
  * until delivery starts. Nothing here shows a token's text, a diagnostic, the transport or an output
@@ -46,7 +46,7 @@ const STEP_MARK = { ring: 20, dot: 8, border: 1.5 } as const;
 const AMBIENT = { overhang: 60, height: 340, lift: 110 } as const;
 
 export interface MakingPageProps {
-  /** The app's real name; null while it has none (a new app is named when it is delivered). */
+  /** The app's name: a new app's from its plan, null when the plan proposed none. */
   name: string | null;
   changing: boolean;
   /** The person's words, quoted under the headline. */

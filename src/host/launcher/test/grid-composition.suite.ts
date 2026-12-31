@@ -189,6 +189,11 @@ export async function runGridCompositionTests(h: Harness): Promise<void> {
     h.eq(name('Timer for Pour-over coffee'), 'Timer for Pour-over', 'a name that starts with a word that is not an article is kept whole');
   });
 
+  await h.test('attempt name: the name on its plan comes first, except for a copy, which is named as its app', () => {
+    h.eq(attemptName({ prompt: 'A timer for my pour over', workingTitle: 'fallback', proposedName: 'Pour Timer' }), 'Pour Timer', 'not “Timer for my”');
+    h.eq(attemptName({ prompt: 'Add a bell', workingTitle: 'Tip Splitter', copyOf: { id: 'tip', data: 'fresh' }, proposedName: 'Pour Timer' }), 'Tip Splitter', 'a copy');
+  });
+
   await h.test('state lines: only state gets a line; a seeded app says Example, a copy says Copy, the older cell counts', () => {
     h.eq(stateLine('ready'), null, 'a ready app has no line');
     h.eq(stateLine('ready', { example: true })?.color, 'text-2', 'Example is quiet');

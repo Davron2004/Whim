@@ -184,7 +184,8 @@ commit is its release tag: `git rev-parse 'release/1.0.0+382511^{commit}'` gives
 3. Start the previous release's server in stub mode, from its checkout. The candidate's server
    answers 426 to a build that doesn't send `x-whim-protocol`. Up to 382511, the plan step
    (`/v1/rewrite`) has no stub, so the server needs the model key and roster from `.env`. Generation
-   stays stubbed, and every generated app is named "Hello App":
+   stays stubbed, and every generated app is named "Hello App"
+   ("Day Checklist", the name its plan proposes, when the previous release shows a name on the plan):
    ```sh
    cd ~/.cache/whim-upgrade/382511
    WHIM_PIPELINE=stub WHIM_DATA_DIR="$(mktemp -d)" node --env-file=<repo>/.env server/dev.mjs

@@ -22,6 +22,7 @@ import type { VersionStanding } from './history-logic';
 import type { Change, ChangeBase } from './store-access';
 import type { RunAggregates, RunJournalEntry } from './run-journal';
 import { COPY } from './copy';
+import { proposedNameFrom } from './proposed-name';
 import { GenerationClientError } from './transport-shared';
 
 /** The `stage` event's `stage` field (`GenerationEvent` is a discriminated union). */
@@ -103,6 +104,13 @@ export interface FlowPlanRow {
   edited?: true;
 }
 
+/** The name the plan of a new app proposes, shown as the plan's first row. `edited`: the person changed
+ *  it, as on a `FlowPlanRow`. */
+export interface FlowName {
+  readonly text: string;
+  readonly edited?: true;
+}
+
 export interface DescribeScreen {
   kind: 'describe';
   editing?: InstalledApp;
@@ -166,6 +174,8 @@ export interface PlanScreen {
    *  (`promptForBuild` is the one place that decides between this and the rows). Empty until the
    *  rewrite lands. */
   rewritten: string;
+  /** What a new app will be called, when the rewrite proposed a name; never set for a change. */
+  name?: FlowName;
   rows: readonly FlowPlanRow[];
   /** The plan rows have not landed: the exchange (clarify, then rewrite) is in flight or waiting
    *  on "Try again". Skeleton rows stand in for rows whose shape is known. */
@@ -192,6 +202,8 @@ export interface MakingScreen {
   runId?: string;
   /** The user's verbatim prompt, tracked into the delivered snapshot's envelope. */
   text: string;
+  /** The name a new app is made under, from its plan; absent when the plan had none. */
+  name?: string;
   /** The prompt generation is running against. */
   rewritten: string;
   answers: FlowAnswers;
@@ -472,12 +484,30 @@ export function planRowsFrom(response: Pick<RewriteResponse, 'rewrittenPrompt' |
   return [{ label: '', text: response.rewrittenPrompt }];
 }
 
-/** The rewrite response arrived: the rows replace the skeleton and `Make it` goes live. */
+/** The rewrite response arrived: the rows replace the skeleton and `Make it` goes live. The proposed
+ *  name is the model's text, so it is read by the phone's own rule whatever the server let through, and
+ *  only for a new app. */
 export function withPlan(
   screen: PlanScreen,
-  response: Pick<RewriteResponse, 'rewrittenPrompt' | 'plan'>,
+  response: Pick<RewriteResponse, 'rewrittenPrompt' | 'name' | 'plan'>,
 ): PlanScreen {
-  return { ...screen, rewritten: response.rewrittenPrompt, rows: planRowsFrom(response), loading: false, problem: undefined };
+  const proposed = screen.editing ? undefined : proposedNameFrom(response.name);
+  const name = proposed === undefined ? undefined : { text: proposed };
+  return { ...screen, rewritten: response.rewrittenPrompt, name, rows: planRowsFrom(response), loading: false, problem: undefined };
+}
+
+/** Text the person changed on the plan page clears a `text`-landing (`danger`-tone) notice, the same rule
+ *  `describeTextChanged` applies; a `sender`-landing one survives it, unrelated to the plan's own words. */
+function noticeAfterEdit(screen: PlanScreen): FlowNotice | undefined {
+  return screen.notice?.tone === 'danger' ? undefined : screen.notice;
+}
+
+/** The person renamed the app on its plan. Their text goes through the same rule as the model's; text
+ *  that is no name changes nothing (the page's Save is off for it). The build prompt stays what it was:
+ *  the name travels beside it. */
+export function updatePlanName(screen: PlanScreen, text: string): PlanScreen {
+  const name = proposedNameFrom(text);
+  return name === undefined ? screen : { ...screen, name: { text: name, edited: true }, notice: noticeAfterEdit(screen) };
 }
 
 /** Inline-editing one plan row, in place on the plan page: every other row, the original prompt
@@ -486,9 +516,7 @@ export function withPlan(
  *  string the UI otherwise keys off of would collide. */
 export function updatePlanRow(screen: PlanScreen, index: number, text: string): PlanScreen {
   const rows = screen.rows.map((row, i): FlowPlanRow => (i === index ? { ...row, text, edited: true } : row));
-  // Saving a row edit clears a `text`-landing (`danger`-tone) notice, the same rule `describeTextChanged`
-  // applies — a `sender`-landing notice survives it, unrelated to the plan's own words.
-  return { ...screen, rows, edited: true, notice: screen.notice?.tone === 'danger' ? undefined : screen.notice };
+  return { ...screen, rows, edited: true, notice: noticeAfterEdit(screen) };
 }
 
 /**
@@ -513,6 +541,7 @@ export function makingStep(prev: PlanScreen): MakingScreen {
     ...(prev.editing ? { editing: prev.editing } : {}),
     ...(prev.base ? { base: prev.base } : {}),
     text: prev.text,
+    ...(prev.name ? { name: prev.name.text } : {}),
     rewritten: promptForBuild(prev),
     answers: prev.answers,
     questions: prev.questions,

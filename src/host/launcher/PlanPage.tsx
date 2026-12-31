@@ -9,8 +9,9 @@
  * time, with Save and Cancel at full targets (`prompt-flow.ts#updatePlanRow`); a row the person
  * rewrote shows their words and "Edited". No SDK-specific or engineering-internal detail appears
  * here: the rows are the model's own plain words, rendered through the shared Whim Syntax renderer
- * when not being edited. Answers never appear in the rows — they travel to making as
- * `clarifications`.
+ * when not being edited. A new app's proposed name is the first row, edited like the others but in one
+ * line, and drawn as plain text: it is a name, not prose. Answers never appear in the rows — they
+ * travel to making as `clarifications`.
  *
  * M9 (system.md §4.4): `Make it` is where the making ember sets out from (`TravelLayer`): it appears
  * over the button, as large as fits in it, and travels to the Making page's 128 as this page fades
@@ -46,6 +47,7 @@ import { COPY, planHeadline, planMakeHeader, quotedWords, workingPlanPhrase } fr
 import { FlowNoticeBlock } from './FlowNoticeBlock';
 import KeyboardShell from './KeyboardShell';
 import { answerSummary, foldedAt, isAnswered, type BlockExtent } from './plan-questions';
+import { PROPOSED_NAME_MAX_CHARS, proposedNameFrom } from './proposed-name';
 import {
   onCopy,
   OTHER_ANSWER_MAX_CHARS,
@@ -53,6 +55,7 @@ import {
   showsChips,
   type AnswerChange,
   type FlowAnswer,
+  type FlowName,
   type FlowPlanRow,
   type FlowQuestion,
   type PlanProblem,
@@ -86,6 +89,7 @@ export interface PlanPageProps {
    *  cancels that edit instead (`planBackAction`). Android back takes the same step (`useSheetBack`). */
   onBack: () => void;
   onAnswer: (questionId: string, change: AnswerChange) => void;
+  onChangeName: (text: string) => void;
   onChangeRow: (index: number, text: string) => void;
   /** `Make it` / `Make the change`: the first moment a generation request is sent. */
   onMake: () => void;
@@ -326,8 +330,13 @@ function RowsSkeleton({ editing }: Readonly<{ editing: boolean }>) {
   );
 }
 
+/** The row being edited: the name, or a plan row by its position. */
+type EditedRow = 'name' | number;
+
 interface PlanRowViewProps {
   row: FlowPlanRow;
+  /** The row holds the app's name: one line, at most as long as a name may be, never read as prose. */
+  isName?: boolean;
   editing: boolean;
   /** M8: how long the row waits to rise as the plan lands (`staggerDelay`); null for a row the page
    *  opened on, which is simply there. Read once, as the row first draws. */
@@ -360,13 +369,13 @@ function useRowRise(rise: number | null, reduceMotion: boolean) {
  *  the row's own frame grows into the text area as a `smooth` layout transition and shrinks back on
  *  Save or Cancel, from wherever it has reached; the words are there at once, and only Save and
  *  Cancel fade in. Under Reduce Motion it changes at once. */
-function PlanRowView({ row, editing, rise, onStart, onSave, onCancel }: Readonly<PlanRowViewProps>) {
+function PlanRowView({ row, isName = false, editing, rise, onStart, onSave, onCancel }: Readonly<PlanRowViewProps>) {
   const t = useTokens();
   const s = styles(t);
   const riseStyle = useRowRise(rise, t.reduceMotion);
   return (
     <Animated.View style={[s.rowFrame, riseStyle]} layout={t.reduceMotion ? undefined : REFLOW}>
-      {editing ? <RowEditor row={row} onSave={onSave} onCancel={onCancel} /> : <RowShown row={row} onStart={onStart} />}
+      {editing ? <RowEditor row={row} isName={isName} onSave={onSave} onCancel={onCancel} /> : <RowShown row={row} isName={isName} onStart={onStart} />}
     </Animated.View>
   );
 }
@@ -374,11 +383,13 @@ function PlanRowView({ row, editing, rise, onStart, onSave, onCancel }: Readonly
 /** A row being edited: its label, a field holding its words, and Save and Cancel. Either puts the
  *  keyboard away as the field goes: Android otherwise hands the focus, and the keyboard, to the
  *  page's next field. */
-function RowEditor({ row, onSave, onCancel }: Readonly<Pick<PlanRowViewProps, 'row' | 'onSave' | 'onCancel'>>) {
+function RowEditor({ row, isName, onSave, onCancel }: Readonly<Pick<PlanRowViewProps, 'row' | 'isName' | 'onSave' | 'onCancel'>>) {
   const t = useTokens();
   const s = styles(t);
   const [draft, setDraft] = useState(row.text);
   const block = useRef<ViewInstance>(null);
+  const field = { value: draft, onChangeText: setDraft, accessibilityLabel: row.label.length > 0 ? row.label : COPY.planRowFieldLabel, revealTarget: block, autoFocus: true };
+  const savable = isName ? proposedNameFrom(draft) !== undefined : draft.trim().length > 0;
   return (
     <View ref={block} style={s.rowEditing}>
       {row.label.length > 0 ? (
@@ -386,7 +397,7 @@ function RowEditor({ row, onSave, onCancel }: Readonly<Pick<PlanRowViewProps, 'r
           {row.label}
         </Text>
       ) : null}
-      <TextArea value={draft} onChangeText={setDraft} accessibilityLabel={row.label.length > 0 ? row.label : COPY.planRowFieldLabel} revealTarget={block} autoFocus />
+      {isName ? <TextField {...field} maxLength={PROPOSED_NAME_MAX_CHARS} returnKeyType="done" /> : <TextArea {...field} />}
       <Animated.View style={s.rowActions} entering={t.reduceMotion ? undefined : FADES_IN}>
         <Button
           label={COPY.cancel}
@@ -401,7 +412,7 @@ function RowEditor({ row, onSave, onCancel }: Readonly<Pick<PlanRowViewProps, 'r
           label={COPY.planRowSave}
           variant="ink"
           size="medium"
-          disabled={draft.trim().length === 0}
+          disabled={!savable}
           onPress={() => {
             Keyboard.dismiss();
             onSave(draft);
@@ -413,7 +424,7 @@ function RowEditor({ row, onSave, onCancel }: Readonly<Pick<PlanRowViewProps, 'r
 }
 
 /** A row at rest, which a tap opens for editing. */
-function RowShown({ row, onStart }: Readonly<Pick<PlanRowViewProps, 'row' | 'onStart'>>) {
+function RowShown({ row, isName, onStart }: Readonly<Pick<PlanRowViewProps, 'row' | 'isName' | 'onStart'>>) {
   const t = useTokens();
   const s = styles(t);
   const label = [row.label, row.text, row.edited ? COPY.planRowEdited : ''].filter((part) => part.length > 0).join(', ');
@@ -432,7 +443,7 @@ function RowShown({ row, onStart }: Readonly<Pick<PlanRowViewProps, 'row' | 'onS
             {row.label}
           </Text>
         ) : null}
-        {row.edited ? <Text>{row.text}</Text> : <WhimProse text={row.text} style={{ ...wrappingType(t, 'body'), color: t.colors.text }} />}
+        {row.edited || isName ? <Text>{row.text}</Text> : <WhimProse text={row.text} style={{ ...wrappingType(t, 'body'), color: t.colors.text }} />}
       </View>
       {row.edited ? (
         <Text type="footnote" color="text-2">
@@ -446,14 +457,17 @@ function RowShown({ row, onStart }: Readonly<Pick<PlanRowViewProps, 'row' | 'onS
 }
 
 interface PlanRowsProps {
+  /** A new app's proposed name, shown as the first row. */
+  name?: FlowName;
   rows: readonly FlowPlanRow[];
   /** The plan is on its way: skeleton rows stand in. */
   arriving: boolean;
   changing: boolean;
-  editingRow: number | null;
+  editingRow: EditedRow | null;
   /** The section moves on `smooth` when its place changes: false while the questions above it land. */
   reflows: boolean;
-  onEditing: (index: number | null) => void;
+  onEditing: (row: EditedRow | null) => void;
+  onChangeName: (text: string) => void;
   onChangeRow: (index: number, text: string) => void;
 }
 
@@ -461,11 +475,15 @@ interface PlanRowsProps {
  *  is drawn: it would head an empty gap. M8: rows that land while the page is up rise in, staggered
  *  (`PlanRowViewProps.rise`); the section moves on `smooth` as the questions above it land or fold,
  *  and at once under Reduce Motion, where a row's edit is instant too. */
-function PlanRows({ rows, arriving, changing, editingRow, reflows, onEditing, onChangeRow }: Readonly<PlanRowsProps>) {
+function PlanRows({ name, rows, arriving, changing, editingRow, reflows, onEditing, onChangeName, onChangeRow }: Readonly<PlanRowsProps>) {
   const t = useTokens();
   const s = styles(t);
   const [openedOnPlan] = useState(rows.length > 0);
   if (!arriving && rows.length === 0) return null;
+  const shown: { id: EditedRow; row: FlowPlanRow; save: (text: string) => void }[] = [
+    ...(name ? [{ id: 'name' as const, row: { label: COPY.planNameLabel, ...name }, save: onChangeName }] : []),
+    ...rows.map((row, index) => ({ id: index, row, save: (text: string) => onChangeRow(index, text) })),
+  ];
   return (
     <Animated.View style={s.planSection} layout={reflows && !t.reduceMotion ? REFLOW : undefined}>
       <Text type="footnote" header color="text-2">
@@ -473,15 +491,16 @@ function PlanRows({ rows, arriving, changing, editingRow, reflows, onEditing, on
       </Text>
       {arriving ? <RowsSkeleton editing={changing} /> : null}
       <View style={s.rows}>
-        {rows.map((row, index) => (
+        {shown.map(({ id, row, save }, place) => (
           <PlanRowView
-            key={`${index}:${row.label}`}
+            key={`${id}:${row.label}`}
             row={row}
-            editing={editingRow === index}
-            rise={openedOnPlan ? null : staggerDelay(index, t.reduceMotion)}
-            onStart={() => onEditing(index)}
+            isName={id === 'name'}
+            editing={editingRow === id}
+            rise={openedOnPlan ? null : staggerDelay(place, t.reduceMotion)}
+            onStart={() => onEditing(id)}
             onSave={(text) => {
-              onChangeRow(index, text);
+              save(text);
               onEditing(null);
             }}
             onCancel={() => onEditing(null)}
@@ -517,12 +536,12 @@ function MakeItPlace({ children }: Readonly<{ children: React.ReactNode }>) {
   );
 }
 
-export function PlanPage({ screen, editing, onBack, onAnswer, onChangeRow, onMake, onTryAgain, onMakeInstead }: Readonly<PlanPageProps>) {
+export function PlanPage({ screen, editing, onBack, onAnswer, onChangeName, onChangeRow, onMake, onTryAgain, onMakeInstead }: Readonly<PlanPageProps>) {
   const t = useTokens();
   const s = styles(t);
   const changing = editing !== undefined;
   const gated = useRetryGate(screen.notice?.retryAt);
-  const [editingRow, setEditingRow] = useState<number | null>(null);
+  const [editingRow, setEditingRow] = useState<EditedRow | null>(null);
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const [openedOnQuestions] = useState(screen.questions.length > 0);
   // M8: questions landing fade in where they are, so the plan section they push down jumps with
@@ -630,12 +649,14 @@ export function PlanPage({ screen, editing, onBack, onAnswer, onChangeRow, onMak
         />
       ))}
       <PlanRows
+        name={screen.name}
         rows={screen.rows}
         arriving={planArriving}
         changing={changing}
         editingRow={editingRow}
         reflows={questionCount > 0 && placedFor === questionCount}
         onEditing={setEditingRow}
+        onChangeName={onChangeName}
         onChangeRow={onChangeRow}
       />
     </KeyboardShell>
