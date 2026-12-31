@@ -11,13 +11,12 @@
 import { build } from 'esbuild';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
-import fs from 'node:fs';
-import { devBundleExternals } from './build.mjs';
+import { serverBundleTarget } from './build.mjs';
 import { nodeTarget } from '../scripts/lib/node-major.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const entry = path.join(here, 'src', 'config.ts');
-const outfile = path.join(here, `.config-check.${process.pid}.tmp.mjs`);
+const bundle = serverBundleTarget('config-check', here);
 
 const env = {};
 for (const arg of process.argv.slice(2)) {
@@ -31,27 +30,19 @@ for (const arg of process.argv.slice(2)) {
 
 await build({
   entryPoints: [entry],
-  outfile,
+  ...bundle,
   bundle: true,
   platform: 'node',
   format: 'esm',
   target: nodeTarget(),
-  external: devBundleExternals(here),
   logLevel: 'warning',
 });
 
-const cleanup = () => { fs.rmSync(outfile, { force: true }); };
-process.on('exit', cleanup);
-
+const { loadServerConfig, ServerConfigError } = await import(pathToFileURL(bundle.outfile));
 try {
-  const { loadServerConfig, ServerConfigError } = await import(pathToFileURL(outfile));
-  try {
-    loadServerConfig(env);
-  } catch (err) {
-    if (!(err instanceof ServerConfigError)) throw err;
-    process.stderr.write(`config-check: ${err.message}\n`);
-    process.exitCode = 1;
-  }
-} finally {
-  cleanup();
+  loadServerConfig(env);
+} catch (err) {
+  if (!(err instanceof ServerConfigError)) throw err;
+  process.stderr.write(`config-check: ${err.message}\n`);
+  process.exitCode = 1;
 }

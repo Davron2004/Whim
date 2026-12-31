@@ -10,32 +10,23 @@
 import { build } from 'esbuild';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
-import fs from 'node:fs';
-import { declaredRuntimePackages } from './build.mjs';
+import { serverBundleTarget } from './build.mjs';
 import { nodeTarget } from '../scripts/lib/node-major.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const entry = path.join(here, 'src', 'admin', 'main.ts');
-const outfile = path.join(here, `.admin-cli.${process.pid}.tmp.mjs`);
+const bundle = serverBundleTarget('admin-cli', here);
 
 // The server's declared runtime packages stay external, as in the production bundle
 // (`server/build.mjs`): pino and @google-cloud/firestore are CJS that cannot bundle into ESM.
 await build({
   entryPoints: [entry],
-  outfile,
+  ...bundle,
   bundle: true,
   platform: 'node',
   format: 'esm',
   target: nodeTarget(),
-  external: ['node:*', ...declaredRuntimePackages(here)],
   logLevel: 'warning',
 });
 
-const cleanup = () => { fs.rmSync(outfile, { force: true }); };
-process.on('exit', cleanup);
-
-try {
-  await import(pathToFileURL(outfile));
-} finally {
-  cleanup();
-}
+await import(pathToFileURL(bundle.outfile));

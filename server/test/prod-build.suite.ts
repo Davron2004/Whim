@@ -834,9 +834,9 @@ function callsFunction(node: ts.Node, name: string): boolean {
 }
 
 /** Where one bundle config puts its outfile: `helper` is `serverBundleTarget` (the server
- *  workspace's `.tmp-bundles/`), `server-dir` a file straight under `server/`, `other` anything
- *  else, `unknown` an options argument the scan cannot read. */
-type OutfilePlacement = 'helper' | 'server-dir' | 'other' | 'unknown';
+ *  workspace's `.tmp-bundles/`), `other` anything else, `unknown` an options argument the scan
+ *  cannot read. */
+type OutfilePlacement = 'helper' | 'other' | 'unknown';
 
 interface BundleConfig {
   at: string;
@@ -849,24 +849,22 @@ interface BundleConfig {
   placementProblem: string | undefined;
 }
 
-/** A server-externals bundle must take outfile and externals from `serverBundleTarget`. The one
- *  other placement that resolves the same way is a `server/*.mjs` CLI writing next to itself
- *  (`path.join(here, …)`, `here` being server/). Anything else, or anything unreadable, is flagged. */
-function placementOf(file: string, options: ts.ObjectLiteralExpression, helperBindings: ReadonlySet<string>, constants: ReadonlyMap<string, ts.Expression>, sourceFile: ts.SourceFile): Pick<BundleConfig, 'placement' | 'placementProblem'> {
+/** A server-externals bundle must take outfile and externals from `serverBundleTarget`, whose file
+ *  a killed run leaves where the next run sweeps it. Anything else, or anything unreadable, is
+ *  flagged, a hand-named file next to a `server/*.mjs` CLI included. */
+function placementOf(options: ts.ObjectLiteralExpression, helperBindings: ReadonlySet<string>): Pick<BundleConfig, 'placement' | 'placementProblem'> {
   const helperSpread = options.properties.some(
     (property) => ts.isSpreadAssignment(property) && (callsFunction(property.expression, 'serverBundleTarget') || (ts.isIdentifier(property.expression) && helperBindings.has(property.expression.text))),
   );
-  const outfileValue = propertyValue(options, 'outfile');
-  const outfile = outfileValue && ts.isIdentifier(outfileValue) ? (constants.get(outfileValue.text) ?? outfileValue) : outfileValue;
+  const outfile = propertyValue(options, 'outfile');
   const external = propertyValue(options, 'external');
   if (helperSpread) {
-    const overridden = [outfileValue && 'outfile', external && 'external'].filter(Boolean);
+    const overridden = [outfile && 'outfile', external && 'external'].filter(Boolean);
     return { placement: 'helper', placementProblem: overridden.length > 0 ? `${overridden.join(' and ')} overrides what serverBundleTarget returns` : undefined };
   }
   if (!external || !callsFunction(external, 'devBundleExternals')) return { placement: undefined, placementProblem: undefined };
   const problem = 'keeps the server externals but does not take its outfile from serverBundleTarget (`...serverBundleTarget(name, serverDir)`)';
-  const nextToServer = /^server\/[^/]+\.mjs$/.test(file) && outfile && ts.isCallExpression(outfile) && /^path\.join\(here,/.test(outfile.getText(sourceFile));
-  return nextToServer ? { placement: 'server-dir', placementProblem: undefined } : { placement: outfile ? 'other' : 'unknown', placementProblem: problem };
+  return { placement: outfile ? 'other' : 'unknown', placementProblem: problem };
 }
 
 /** Every esbuild `build({ bundle: true, ... })` call in `source`, with the packages its `external`
@@ -876,10 +874,8 @@ function placementOf(file: string, options: ts.ObjectLiteralExpression, helperBi
 function bundleExternals(file: string, source: string): BundleConfig[] {
   const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.JS);
   const helperBindings = new Set<string>();
-  const constants = new Map<string, ts.Expression>();
   const bind = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      constants.set(node.name.text, node.initializer);
       if (callsFunction(node.initializer, 'serverBundleTarget')) helperBindings.add(node.name.text);
     }
     ts.forEachChild(node, bind);
@@ -902,7 +898,7 @@ function bundleExternals(file: string, source: string): BundleConfig[] {
       if (!ts.isObjectLiteralExpression(options)) {
         if (importsEsbuildBuild) found.push({ at, externals: [], placement: 'unknown', placementProblem: `build() options are not an object literal (${options.getText(sourceFile)}), so the bundle cannot be classified` });
       } else if (propertyValue(options, 'bundle')?.kind === ts.SyntaxKind.TrueKeyword) {
-        const placed = placementOf(file, options, helperBindings, constants, sourceFile);
+        const placed = placementOf(options, helperBindings);
         const externals = placed.placement === 'helper' && !propertyValue(options, 'external') ? DERIVED_EXTERNALS.devBundleExternals?.() : externalsOf(propertyValue(options, 'external'), sourceFile);
         found.push({ at, externals: externals ?? [], ...placed });
       }
@@ -933,8 +929,11 @@ function testBundlesKeepRuntimePackagesExternal(): void {
   const configs = files.flatMap((file) => bundleExternals(file, fs.readFileSync(path.join(ROOT, file), 'utf8')));
   // The runners whose bundle is imported from the checkout: each takes outfile and externals from
   // `serverBundleTarget`, so it resolves server packages from the server workspace.
-  const placedByHelper = ['server/test/run.mjs', 'server/test/e2e.run.mjs', 'server/test/e2e.ts', 'server/test/firestore.run.mjs', 'server/test/firestore-admission.run.mjs', 'evals/cli.mjs'];
-  for (const runner of [...placedByHelper, 'server/dev.mjs', 'server/build.mjs']) {
+  const placedByHelper = [
+    ...['admin', 'config-check', 'dev', 'flowbench', 'loadtest', 'site', 'waitlist'].map((cli) => `server/${cli}.mjs`),
+    'server/test/run.mjs', 'server/test/e2e.run.mjs', 'server/test/e2e.ts', 'server/test/firestore.run.mjs', 'server/test/firestore-admission.run.mjs', 'evals/cli.mjs',
+  ];
+  for (const runner of [...placedByHelper, 'server/build.mjs']) {
     check(`the scan finds the bundle config in ${runner}`, configs.some((config) => config.at.startsWith(`${runner}:`)));
   }
   for (const runner of placedByHelper) {
@@ -975,9 +974,9 @@ function testBundlesKeepRuntimePackagesExternal(): void {
     [false, false, true, true],
   );
   eq(
-    'a server/*.mjs CLI writing next to itself is accepted',
-    placementOfFixture('server/fixture.mjs', `${serverExternals}build({ bundle: true, outfile: path.join(here, '.x.tmp.mjs'), external: devBundleExternals(here) });`),
-    [undefined],
+    'red-check: a server/*.mjs CLI writing next to itself is flagged: a killed run would leave the file there',
+    placementOfFixture('server/fixture.mjs', `${serverExternals}build({ bundle: true, outfile: path.join(here, '.x.tmp.mjs'), external: devBundleExternals(here) });`).map((problem) => problem !== undefined),
+    [true],
   );
 }
 
