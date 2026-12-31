@@ -1,0 +1,8 @@
+upgrade check: ios, 20261231-124012
+server: http://127.0.0.1:8787 {"ok":true,"service":"whim-server","commit":"unknown","minBuild":{"ios":0,"android":0}}
+device: B7EFF145-520D-4BD3-9A16-733EAECE4142 (new simulator, com.apple.CoreSimulator.SimDeviceType.iPhone-15-Plus)
+from: /Users/davrondjabborov/.cache/whim-upgrade/beta-3/to-512484/Whim.app, build 512484, sha256 59b0dbd5f62a5d381c07d0a9f547be9b3f87d12714f7c9d8e3d5f5edd50a657e
+seed: scripts/release/upgrade-check/seed.yaml
+to: /Users/davrondjabborov/.cache/whim-upgrade/beta-4/to-525200/Whim.app, build 525200, sha256 b3faea7dcd278c6f8afe3154d29a0a87cafd4a125ee44f35fe70935059ce4da1
+upgrade-diff: PASS: 4 apps, 5 versions, 2 saved values, the consent grant and the device id are unchanged
+RESULT: PASS
