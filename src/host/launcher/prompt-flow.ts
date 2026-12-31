@@ -102,6 +102,8 @@ export interface FlowPlanRow {
   label: string;
   text: string;
   edited?: true;
+  /** The row says what the app won't do: shown, but never edited, or it would go to the build as a promise. */
+  leftOut?: true;
 }
 
 /** The name the plan of a new app proposes, shown as the plan's first row. `edited`: the person changed
@@ -479,7 +481,7 @@ export function clarificationsFrom(
 export function planRowsFrom(response: Pick<RewriteResponse, 'rewrittenPrompt' | 'plan'>): FlowPlanRow[] {
   const plan: readonly PlanRow[] | undefined = response.plan;
   if (plan && plan.length > 0) {
-    return plan.map((row) => ({ label: row.label, text: row.text }));
+    return plan.map((row) => ({ label: row.label, text: row.text, ...(row.leftOut === true ? { leftOut: true as const } : {}) }));
   }
   return [{ label: '', text: response.rewrittenPrompt }];
 }
@@ -513,8 +515,9 @@ export function updatePlanName(screen: PlanScreen, text: string): PlanScreen {
 /** Inline-editing one plan row, in place on the plan page: every other row, the original prompt
  *  and the answers are carried through untouched. `index` is the row's position — rows are a
  *  stable, never-reordered array, so an index survives duplicate row text where the `label:text`
- *  string the UI otherwise keys off of would collide. */
+ *  string the UI otherwise keys off of would collide. The left-out row changes for nobody. */
 export function updatePlanRow(screen: PlanScreen, index: number, text: string): PlanScreen {
+  if (screen.rows[index]?.leftOut) return screen;
   const rows = screen.rows.map((row, i): FlowPlanRow => (i === index ? { ...row, text, edited: true } : row));
   return { ...screen, rows, edited: true, notice: noticeAfterEdit(screen) };
 }

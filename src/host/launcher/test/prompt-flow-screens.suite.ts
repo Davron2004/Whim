@@ -414,6 +414,19 @@ export async function runPromptFlowScreensTests(h: Harness): Promise<void> {
     h.ok(promptForBuild(reverted) !== reverted.rewritten, 'so the build prompt no longer equals the rewrite response');
   });
 
+  await h.test('plan: the row that says what the app won’t do changes for nobody, and goes to the build as it came', () => {
+    const leftOut = { label: 'Not included', text: 'It can’t ping your roommates.', leftOut: true as const };
+    const plan = plannedFlow([{ label: 'Wheel', text: 'Picks a name.' }, leftOut]);
+    h.eq(plan.rows[1], leftOut, 'the server’s marker is kept');
+    h.ok(updatePlanRow(plan, 1, 'Pings my roommates') === plan, 'an edit of it is no edit');
+    const edited = updatePlanRow(plan, 0, 'Picks two names.');
+    h.eq(promptForBuild(edited), 'Wheel: Picks two names.\nNot included: It can’t ping your roommates.', 'beside an edited row it is sent unchanged');
+    for (const marker of [undefined, false, null, 'yes']) {
+      const rows = planRowsFrom({ rewrittenPrompt: 'x', plan: [{ label: 'Wheel', text: 'Picks a name.', leftOut: marker as boolean }] });
+      h.eq(rows, [{ label: 'Wheel', text: 'Picks a name.' }], `${String(marker)} marks nothing: the row edits like any other`);
+    }
+  });
+
   await h.test('prompt: a plan that arrives as one string is one row, and its edit assembles to exactly its own text', () => {
     const plan = plannedFlow();
     h.eq(plan.rows, [{ label: '', text: 'a brew timer' }], 'one row, identical to the rewrite response');

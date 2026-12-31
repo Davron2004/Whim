@@ -205,6 +205,9 @@ function runForwardCompatibilityTests(): void {
   const extra = { futureField: 'from a later level' };
   const token = GenerationEvent.safeParse({ type: 'token', text: 'x', ...extra });
   eq('a known event with an extra field is used and the field dropped', token.success ? token.data : token.error.issues, { type: 'token', text: 'x' });
+  const planOf = (row: object): unknown => RewriteResponse.safeParse({ rewrittenPrompt: 'r', plan: [row] }).data?.plan;
+  const planRow = { label: 'Not included', text: 'It can’t text your friends.' };
+  eq('a plan row keeps its leftOut marker, and needs none', [planOf({ ...planRow, leftOut: true }), planOf(planRow)], [[{ ...planRow, leftOut: true }], [planRow]]);
   const rewrite = RewriteResponse.safeParse({ rewrittenPrompt: 'r', ...extra });
   eq('a known unary body with an extra field is used and the field dropped', rewrite.success ? rewrite.data : rewrite.error.issues, { rewrittenPrompt: 'r' });
   const error = ApiError.safeParse({ error: 'server_busy', hint: 'h', ...extra });

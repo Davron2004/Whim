@@ -333,8 +333,10 @@ export const RewriteRequest = z.object({
 });
 export type RewriteRequest = z.infer<typeof RewriteRequest>;
 
-/** One labelled row of the plan the device renders as its approval gate (design D10). */
-export const PlanRow = z.object({ label: z.string(), text: z.string() });
+/** One labelled row of the plan the device renders as its approval gate (design D10). `leftOut` is OPTIONAL and
+ *  marks the row that says what the app won't do: the device shows it without a way to edit it, since an edited
+ *  one would go to the build as a promise the app can't keep. A build from before it draws the row as any other. */
+export const PlanRow = z.object({ label: z.string(), text: z.string(), leftOut: z.boolean().optional() });
 export type PlanRow = z.infer<typeof PlanRow>;
 
 /** `plan` is OPTIONAL: its absence means "this server produced no structured breakdown", and the
@@ -536,6 +538,8 @@ export const ProtocolLevelHeader = PositiveIntegerText;
  *  `provider_unavailable` (`503`, protocol level 2) means the AI provider the server depends on is
  *  failing — distinct from `budget_exhausted` (the operator's credit) and `policy_unavailable`
  *  (the content classifier); its `hint` names no provider, model or status code.
+ *  `content_policy` (`422`) refuses the words themselves: the content policy does, or a rewrite or clarify
+ *  found that nothing they ask for can be made. The `hint` says which.
  *  Grows only additively — no refusal introduces a second error shape. */
 export const ServiceRefusalCode = z.enum([
   'payload_too_large',

@@ -217,7 +217,8 @@ function isRunSummary(value: unknown): value is RunSummary {
   );
 }
 
-/** The contract's `RewriteResponse.plan`: a list of `PlanRow`s. */
+/** The contract's `RewriteResponse.plan`: a list of `PlanRow`s. A row's `leftOut` is not judged here: anything but
+ *  `true` marks nothing (`prompt-flow.ts#planRowsFrom`), and must not cost the plan. */
 function isPlan(value: unknown): value is PlanRow[] {
   return Array.isArray(value) && value.every((row) => isRecord(row) && typeof row.label === 'string' && typeof row.text === 'string');
 }
@@ -252,7 +253,7 @@ function isClarifyQuestion(value: unknown): value is WireClarifyQuestion {
 }
 
 /** The question with the server's defaults for an answer mode it didn't send: one pick, no typed
- *  answer (`server/src/routes/clarify.ts#shapeClarify`). */
+ *  answer (`server/src/generation/plan-replies.ts#readClarifyReply`). */
 function withAnswerModeDefaults(question: WireClarifyQuestion): ClarifyQuestion {
   return { ...question, select: question.select ?? 'one', other: question.other ?? false };
 }

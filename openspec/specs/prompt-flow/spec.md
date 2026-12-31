@@ -342,7 +342,7 @@ Continue SHALL send one clarify request and show the Plan page: "Here's the plan
 
 ### Requirement: The plan page is the approval gate before making
 
-No generation request SHALL be sent before the user takes `Make it`. Each plan row SHALL edit in place on the Plan page, one at a time, with Save and Cancel at full targets; an edited row SHALL show the person's words and an "Edited" label. An unedited plan's build prompt SHALL be the rewrite response's `rewritten` string byte-identical; once any row is hand-edited the build prompt SHALL be assembled deterministically from the current rows, and SHALL stay on that path even if the text is reverted. A plan that arrives as one string SHALL render as one row. No SDK or engineering detail SHALL appear on the page. A server notice SHALL show above `Make it`.
+No generation request SHALL be sent before the user takes `Make it`. Each plan row SHALL edit in place on the Plan page, one at a time, with Save and Cancel at full targets; an edited row SHALL show the person's words and an "Edited" label. An unedited plan's build prompt SHALL be the rewrite response's `rewritten` string byte-identical; once any row is hand-edited the build prompt SHALL be assembled deterministically from the current rows, and SHALL stay on that path even if the text is reverted. A plan that arrives as one string SHALL render as one row. The row marked `leftOut`, which says what the app won't do, SHALL show as plain text with no way to edit it, and SHALL be sent unchanged when the prompt is assembled from the rows. No SDK or engineering detail SHALL appear on the page. A server notice SHALL show above `Make it`.
 
 #### Scenario: Nothing is made before approval
 
@@ -353,6 +353,11 @@ No generation request SHALL be sent before the user takes `Make it`. Each plan r
 
 - **WHEN** the user edits a row and taps Make it
 - **THEN** the build prompt is assembled from the current rows
+
+#### Scenario: The left-out row can't become a promise
+
+- **WHEN** the plan ends with "Not included: It can't ping your roommates." and the user taps it
+- **THEN** nothing opens; and after an edit of another row, the build prompt still carries it word for word
 
 ### Requirement: The Making page shows honest progress without internals
 
