@@ -907,6 +907,22 @@ case_worktree_remove() {
   out="$(run_worktree "$fx" remove older)"; rc=$?
   assert_rc_zero "remove takes an older, nested worktree" "$rc" "$out"
 
+  # Commits on a detached HEAD belong to no branch: the worktree is the only thing that keeps them.
+  out="$(run_worktree "$fx" create loose base)" || { fail "remove fixture" "$out"; return; }
+  wt="$(worktrees_of "$fx")/loose"
+  fgit -C "$wt" commit -q --allow-empty -m "only here"
+  out="$(run_worktree "$fx" remove loose)"; rc=$?
+  assert_rc_nonzero "remove refuses commits on a detached HEAD that no ref holds" "$rc" "$out"
+  assert_contains   "and names them"                                              "$out" "only here"
+  if [[ -d "$wt" ]]; then pass "the refused worktree is still there"; else fail "the refused worktree is still there" "it is gone"; fi
+  fgit -C "$wt" branch kept
+  out="$(run_worktree "$fx" remove loose)"; rc=$?
+  assert_rc_zero "remove takes it once a branch holds them" "$rc" "$out"
+  out="$(run_worktree "$fx" create forced base)" || { fail "remove fixture" "$out"; return; }
+  fgit -C "$(worktrees_of "$fx")/forced" commit -q --allow-empty -m "given up"
+  out="$(run_worktree "$fx" remove forced --force)"; rc=$?
+  assert_rc_zero "remove --force discards them" "$rc" "$out"
+
   # Only a registered worktree in one of the two homes can be named, so no path can be smuggled in.
   mkdir -p "$(worktrees_of "$fx")/just-a-dir"
   for id in just-a-dir ../work .. "" "$fx"; do

@@ -33,6 +33,7 @@ import { testResilience } from './resilience';
 import { testReplyDelivery } from './delivery';
 import { testSweepReach } from './sweep-reach';
 import { onlyRanNothing } from '../../scripts/lib/only-ran.mjs';
+import { suiteFinished } from '../../scripts/lib/run-suite.mjs';
 
 function ok(cond: boolean, msg: string): void {
   recordAssertion(() => nodeAssert.ok(cond, msg), msg);
@@ -93,6 +94,7 @@ async function main(): Promise<void> {
   if (onlyRanNothing(results.passed + results.failures.length)) process.exit(1);
   if (results.failures.length === 0) {
     console.log(`✓ synthrun acceptance: ${results.passed} checks passed`);
+    suiteFinished();
     return;
   }
   console.error(`✗ synthrun acceptance: ${results.failures.length} FAILED, ${results.passed} passed`);
@@ -1738,4 +1740,4 @@ async function testDenialDiagnostics(): Promise<void> {
   }
 }
 
-main();
+await main();

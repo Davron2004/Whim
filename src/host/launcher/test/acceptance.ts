@@ -115,6 +115,7 @@ import { runShellStatusUiTests } from './shell-status-ui.suite';
 import { runShellSurfacesUiTests } from './shell-surfaces-ui.suite';
 import { runNativeReanimatedTests } from './native-reanimated.suite';
 import { onlyRanNothing } from '../../../../scripts/lib/only-ran.mjs';
+import { suiteFinished } from '../../../../scripts/lib/run-suite.mjs';
 
 const h = new Harness();
 
@@ -234,3 +235,4 @@ if (h.failures.length) {
   process.exit(1);
 }
 console.log('✅ launcher acceptance green.\n');
+suiteFinished();

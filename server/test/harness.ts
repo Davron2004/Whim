@@ -8,6 +8,7 @@
 import nodeAssert from 'node:assert';
 import { inspect, isDeepStrictEqual } from 'node:util';
 import { onlyRanNothing } from '../../scripts/lib/only-ran.mjs';
+import { suiteFinished } from '../../scripts/lib/run-suite.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -73,4 +74,5 @@ export function report(): void {
     process.exit(1);
   }
   console.log('server:test OK');
+  suiteFinished();
 }

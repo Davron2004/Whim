@@ -26,8 +26,8 @@
  * `--shard <i>/<n>` uses the same walk to split an entry for the parallel gate
  * (`scripts/gate-parallel.mjs`): shard i keeps every n-th suite call, counted from the i-th.
  * Selection is by position, so together the n shards keep each call exactly once, and a statement
- * the walk does not recognise as a suite call is never removed: it runs in every shard. Each shard prints
- * a `SHARD_RECORD` line with the calls it saw and kept, which is what the gate checks.
+ * the walk does not recognise as a suite call is never removed: it runs in every shard. A shard that
+ * ran to its end prints a `SHARD_RECORD` line with the calls it saw and kept, which is what the gate checks.
  */
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -199,7 +199,8 @@ function entryPlugin(name, entry, transform) {
   };
 }
 
-/** `entryFilter`'s counterpart for a shard: `assertMatched` fails an empty shard and prints the record line. */
+/** `entryFilter`'s counterpart for a shard: `assertMatched` fails an empty shard. The runner calls
+ *  `reportFinished` once the suite is over; it prints the record line, so a record means the shard finished. */
 export function entryShard(entry, { shard, of }) {
   let result = null;
   return {
@@ -212,6 +213,8 @@ export function entryShard(entry, { shard, of }) {
         console.error(`--shard ${shard}/${of}: nothing to run (${result?.units.length ?? 0} suite call(s) in ${entry})`);
         process.exit(1);
       }
+    },
+    reportFinished() {
       console.log(SHARD_RECORD + JSON.stringify({ entry: path.relative(process.cwd(), entry), shard, of, units: result.units, kept: result.kept }));
     },
   };

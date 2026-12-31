@@ -18,6 +18,7 @@
 import nodeAssert from 'node:assert';
 import { inspect } from 'node:util';
 import { onlyRanNothing } from '../../../../scripts/lib/only-ran.mjs';
+import { suiteFinished } from '../../../../scripts/lib/run-suite.mjs';
 import { createEngine } from '../../storage-engine/engine';
 import { createNodeSqlExecutor } from '../../storage-engine/bindings/node-sqlite';
 import { SchemaArtifact, StorageEngine } from '../../storage-engine/contract';
@@ -408,6 +409,7 @@ async function main(): Promise<void> {
   if (onlyRanNothing(passed + failures.length)) process.exit(1);
   if (failures.length === 0) {
     console.log(`✓ capability-bridge acceptance: ${passed} checks passed`);
+    suiteFinished();
   } else {
     console.error(`✗ capability-bridge acceptance: ${failures.length} FAILED, ${passed} passed`);
     for (const f of failures) console.error('  - ' + f);
@@ -415,4 +417,4 @@ async function main(): Promise<void> {
   }
 }
 
-main();
+await main();

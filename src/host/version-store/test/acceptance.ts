@@ -12,6 +12,7 @@
 import nodeAssert from 'node:assert';
 import { inspect } from 'node:util';
 import { onlyRanNothing } from '../../../../scripts/lib/only-ran.mjs';
+import { suiteFinished } from '../../../../scripts/lib/run-suite.mjs';
 import * as git from 'isomorphic-git';
 import {
   createMemoryStore,
@@ -1071,3 +1072,4 @@ if (failures.length) {
 }
 // eslint-disable-next-line no-console
 console.log('ALL GREEN');
+suiteFinished();

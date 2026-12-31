@@ -18,4 +18,4 @@ export interface Shard {
 export declare const SHARD_RECORD: string;
 export declare function parseShard(argv?: string[]): Shard | null;
 export declare function shardSource(source: string, shard: Shard, fileName?: string): Promise<{ code: string; units: string[]; kept: number[] }>;
-export declare function entryShard(entry: string, shard: Shard): { plugin: import('esbuild').Plugin; assertMatched(): void };
+export declare function entryShard(entry: string, shard: Shard): { plugin: import('esbuild').Plugin; assertMatched(): void; reportFinished(): void };

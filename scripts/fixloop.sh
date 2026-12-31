@@ -59,7 +59,7 @@ CLASS2=(
   scripts/gate.sh scripts/gate-full.sh scripts/fixloop.sh scripts/git-cleanup-check.sh scripts/sync-codex.mjs
   scripts/worktree.sh   # executed by gate.sh (check) and by redcheck (create) — same reason as build/
   scripts/removal-ratchet.mjs   # executed by gate.sh (the removal ratchet)
-  scripts/lib/gate-check.sh scripts/gate-parallel.mjs scripts/lib/only-filter.mjs   # run the gate's checks; split its long suites
+  scripts/lib/gate-check.sh scripts/gate-parallel.mjs scripts/lib/only-filter.mjs scripts/lib/run-suite.mjs   # run the gate's checks; split its long suites
   .claude/hooks .claude/settings.json .claude/agents .claude/commands .claude/fixloop/grants
   .codex   # Codex mirror — its hooks are SYMLINKS to .claude/hooks, so an edit via this path IS a control-plane edit
   invariants

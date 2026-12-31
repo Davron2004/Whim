@@ -38,6 +38,7 @@ import { run as runTrackedWeight } from './repo/tracked-weight.suite';
 import { run as runDesignSystem } from './repo/design-system.suite';
 import { run as runBindingProvenance } from './repo/binding-provenance.suite';
 import { run as runOnlyFilter } from './repo/only-filter.suite';
+import { run as runRunSuiteTests } from './repo/run-suite.suite';
 import { run as runWebviewFloor } from './repo/webview-floor.suite';
 import { run as runOverlayModal } from './repo/overlay-modal.suite';
 import { run as runDependencyPins } from './repo/dependency-pins.suite';
@@ -60,6 +61,7 @@ import { AppliedSchema, diffSchemas } from '../../src/host/storage-engine/schema
 import { SchemaArtifact, STORAGE_ERROR_KINDS } from '../../src/host/storage-engine/contract';
 import { UNDECLARED_CAPABILITY_KIND } from '../../src/host/bridge/contract';
 import { EXAMPLE_TILES } from '../../src/host/launcher/tile-identity';
+import { suiteFinished } from '../../scripts/lib/run-suite.mjs';
 
 /** Every diagnostic in the report is well-formed per harness-diagnostics req 1/2. */
 function assertAllWellFormed(r: CheckReport): void {
@@ -1528,14 +1530,10 @@ async function main(): Promise<void> {
   await runDepsAudit();
   await runNodeMajor();
   await runOnlyFilter();
+  await runRunSuiteTests();
 }
 
-main()
-  .then(() => {
-    const { exitCode } = report();
-    process.exit(exitCode);
-  })
-  .catch((err) => {
-    console.error('static-checks acceptance suite crashed:', err);
-    process.exit(1);
-  });
+await main();
+const { exitCode } = report();
+if (exitCode === 0) suiteFinished();
+process.exit(exitCode);

@@ -15,8 +15,8 @@
 // planned command to exit 0.
 //
 // The two longest suites are split with their runner's `--shard i/n` (scripts/lib/only-filter.mjs).
-// Each shard prints the suite calls it found in the entry and which it kept. The split counts only
-// if every shard found the same calls and each call was kept by exactly one of them. So a new suite
+// Each shard, once it ran to its end, prints the suite calls it found in the entry and which it kept.
+// The split counts only if every shard did that, found the same calls and each call was kept by exactly one of them. So a new suite
 // needs no edit here, and a lost one fails. Not proved: that a suite run without its neighbours makes as many
 // assertions as it does after them. CI runs the server suite whole; for synthrun, use --serial.
 import { spawn, spawnSync } from 'node:child_process';
@@ -113,7 +113,7 @@ function shardProblem(jobs) {
   const records = [];
   for (const job of jobs) {
     const lines = fs.readFileSync(job.log, 'utf8').split('\n').filter((line) => line.startsWith(SHARD_RECORD));
-    if (lines.length !== 1) return `${job.name} printed ${lines.length} shard records, expected 1`;
+    if (lines.length !== 1) return `${job.name} printed ${lines.length} shard records, expected 1 (a shard prints it when it has finished)`;
     const record = JSON.parse(lines[0].slice(SHARD_RECORD.length));
     if (record.shard !== job.shard || record.of !== job.of) return `${job.name} ran as shard ${record.shard}/${record.of}`;
     records.push(record);
