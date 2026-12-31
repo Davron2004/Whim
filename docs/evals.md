@@ -105,6 +105,9 @@ The flow benchmark measures the same clarify → rewrite → generate path the d
 same eval set once for each candidate roster, keeping the prompts, set, SDK version and server
 configuration fixed apart from the roster.
 
+Different clarify answers and rewritten prompts would otherwise be compared along with the models, so every candidate builds from the
+same recorded inputs: the first candidate's run records them in its `--json` report, and every later run replays them with `--inputs`.
+
 For each candidate:
 
 1. Start the server with that candidate's roster, for example with the relevant `WHIM_*_MODEL`
@@ -119,6 +122,10 @@ For each candidate:
      --json /tmp/flowbench-model-a.json
    ```
 
+   From the second candidate on, add `--inputs /tmp/flowbench-model-a.json`. Clarify and rewrite are then skipped, and the run
+   refuses to start when that report has no rewritten prompt for a selected case (one that ended at a `limit`, say): narrow both
+   runs with `--cases`. To compare rewrite models themselves, leave `--inputs` out.
+
 3. Score exactly those delivered sources with the corpus-eval runner:
 
    ```sh
@@ -126,6 +133,9 @@ For each candidate:
      --eval-set evals/sets/visible \
      --source-dir /tmp/flowbench-model-a
    ```
+
+Add `--retries 3` when the provider may be busy: a refusal is then waited out as long as the server asks. Cases the
+provider stopped are counted apart from failures; run those again before comparing anything.
 
 Repeat the two commands for every roster, then compare the benchmark timings and the scorer's
 per-case Tier-A/B results. `run --generate` remains the corpus-eval harness's stub-only path; it

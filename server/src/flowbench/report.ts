@@ -92,17 +92,18 @@ export interface GenerateReport extends PhaseReport {
   terminal?:
     /** `summary`: the line History shows, when the run sent one. */
     | { type: 'result'; sourceBytes: number; summary?: string }
-    | { type: 'failure'; reason: string; attempts: number };
+    | { type: 'failure'; reason: string; attempts: number; cause?: 'provider_unavailable' };
 }
 
 /** `limit` is clarify saying the request's core needs something a mini-app cannot do (beta-1 D9):
  *  the case stops before rewrite, and it is not a failure. `clarified` is a run that stopped once
- *  clarify answered with questions or none (`--stop-after clarify`); it is not a failure either. */
+ *  clarify answered with questions or none (`--stop-after clarify`); it is not a failure either. A
+ *  failure's `cause` is set when the AI provider stopped the case, which says nothing about the model. */
 export type CaseOutcome =
   | { type: 'result' }
   | { type: 'limit'; reason: string; alternative: string }
   | { type: 'clarified' }
-  | { type: 'failure'; phase: 'clarify' | 'rewrite' | 'generate' | 'change'; reason: string; attempts: number };
+  | { type: 'failure'; phase: 'clarify' | 'rewrite' | 'generate' | 'change'; reason: string; attempts: number; cause?: 'provider_unavailable' };
 
 export interface CaseReport {
   caseId: string;
@@ -112,13 +113,16 @@ export interface CaseReport {
   prompt: string;
   deviceId: string;
   clarifications: Clarification[];
+  /** What rewrite answered: with `clarifications`, all a build was made from. `--inputs` reads both. */
+  rewrittenPrompt?: string;
   /** Clarify's options for this run (none when clarify failed or set a limit). */
   options: OptionReport;
   /** The delivered app's tile, when generate delivered one. */
   tile?: TileReport;
   change?: ChangeReport;
+  /** Clarify and rewrite are absent from a run that replayed recorded inputs. */
   phases: {
-    clarify: PhaseReport;
+    clarify?: PhaseReport;
     rewrite?: PhaseReport;
     generate?: GenerateReport;
   };
@@ -153,10 +157,14 @@ export interface FlowBenchmarkReport {
   summary: {
     phases: Record<'clarify' | 'rewrite' | 'generate', PhaseSummary>;
     results: number;
-    /** Real failures only: a `limit` outcome is counted in `limits`. */
+    /** Real failures only: a `limit` outcome is counted in `limits`, a case the provider stopped in
+     *  `providerUnavailable`. */
     failures: number;
+    providerUnavailable: number;
+    /** Refused posts that were sent again (`--retries`), across every phase. */
+    retries: number;
     limits: number;
-    /** One per case, in eval-set order. */
+    /** One per case whose clarify ran, in eval-set order. */
     tallies: CaseTally[];
     /** Every clarify option across the run, and how many broke `OPTION_MAX_CHARS`. */
     options: { total: number; long: number };
@@ -191,6 +199,7 @@ function clarifyAnswer(item: CaseReport): ClarifyAnswer {
 function tallies(cases: readonly CaseReport[]): CaseTally[] {
   const byCase = new Map<string, CaseTally>();
   for (const item of cases) {
+    if (item.phases.clarify === undefined) continue;
     const tally = byCase.get(item.caseId) ?? { caseId: item.caseId, runs: 0, limit: 0, questions: 0, empty: 0, failure: 0 };
     tally.runs += 1;
     tally[clarifyAnswer(item)] += 1;
@@ -214,6 +223,7 @@ function tileSummary(cases: readonly CaseReport[]): FlowBenchmarkReport['summary
 }
 
 export function buildReport(setId: string, url: string, startedAt: string, cases: readonly CaseReport[], finishedAt = new Date().toISOString()): FlowBenchmarkReport {
+  const failures = cases.map((item) => item.outcome).filter((outcome): outcome is Extract<CaseOutcome, { type: 'failure' }> => outcome.type === 'failure');
   return {
     setId,
     url,
@@ -227,7 +237,11 @@ export function buildReport(setId: string, url: string, startedAt: string, cases
         generate: phaseSummary(cases.map((item) => item.phases.generate)),
       },
       results: cases.filter((item) => item.outcome.type === 'result').length,
-      failures: cases.filter((item) => item.outcome.type === 'failure').length,
+      failures: failures.filter((outcome) => outcome.cause === undefined).length,
+      providerUnavailable: failures.filter((outcome) => outcome.cause === 'provider_unavailable').length,
+      retries: cases
+        .flatMap((item) => [item.phases.clarify, item.phases.rewrite, item.phases.generate, item.change?.generate])
+        .reduce((sum, phase) => sum + (phase?.retries ?? 0), 0),
       limits: cases.filter((item) => item.outcome.type === 'limit').length,
       tallies: tallies(cases),
       options: {
@@ -252,7 +266,7 @@ function outcomeText(item: CaseReport): string {
   if (outcome.type === 'result') return 'result';
   if (outcome.type === 'limit') return `limit: ${outcome.reason} → ${outcome.alternative}`;
   if (outcome.type === 'clarified') return `clarified: ${item.clarifications.length} question(s)`;
-  return `failure: ${outcome.reason}`;
+  return `${outcome.cause === undefined ? 'failure' : 'provider unavailable'}: ${outcome.reason}`;
 }
 
 export function formatMarkdownReport(report: FlowBenchmarkReport): string {
@@ -276,6 +290,13 @@ export function formatMarkdownReport(report: FlowBenchmarkReport): string {
     const summary = report.summary.phases[phase];
     lines.push(`| ${phase} | ${summary.medianMs} ms | ${summary.maxMs} ms |`);
   }
+  const { results, failures, providerUnavailable, limits, retries } = report.summary;
+  lines.push(
+    '',
+    '| Delivered | Failed | Stopped by the provider | Limits | Posts sent again |',
+    '| ---: | ---: | ---: | ---: | ---: |',
+    `| ${results} | ${failures} | ${providerUnavailable} | ${limits} | ${retries} |`,
+  );
   lines.push('', '| Case | Runs | Limit | Questions | Empty | Failure |', '| --- | ---: | ---: | ---: | ---: | ---: |');
   for (const tally of report.summary.tallies) {
     lines.push(`| ${tally.caseId} | ${tally.runs} | ${tally.limit} | ${tally.questions} | ${tally.empty} | ${tally.failure} |`);

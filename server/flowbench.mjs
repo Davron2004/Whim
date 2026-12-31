@@ -25,7 +25,7 @@ try {
   const report = await drive.runFlowBenchmark(args);
   if (args.jsonPath) drive.writeJsonReport(report, args.jsonPath);
   process.stdout.write(drive.formatMarkdownReport(report));
-  exitCode = report.summary.failures === 0 ? 0 : 1;
+  exitCode = report.summary.failures + report.summary.providerUnavailable === 0 ? 0 : 1;
 } catch (error) {
   console.error(`flowbench.mjs: ${error instanceof Error ? error.message : String(error)}`);
   exitCode = 2;

@@ -68,11 +68,30 @@ without a delivered app SHALL write no file. A delivered change SHALL be written
 - **WHEN** a case with a `change` delivers both times, and the second `result` carries a summary
 - **THEN** the two sources are in `<caseId>.ts` and `<caseId>.change.ts`, and the report's change holds the summary's text
 
-### Requirement: Policy-unavailable retries are opt-in and counted
+### Requirement: Recorded inputs can be replayed
 
-With `--retries <n>`, a phase answered `503` with the `policy_unavailable` error SHALL be re-posted up to
-`n` times. The report SHALL record how many retries each phase used, and the phase's duration SHALL cover
-every attempt. Without the flag, the first `503` SHALL be reported as that phase's outcome.
+The report SHALL record each run's rewritten prompt beside its clarify answers. With `--inputs <report.json>`, the benchmark SHALL send no
+clarify or rewrite and SHALL post `/v1/generate` with the answers and rewritten prompt the report holds for the case, its first recorded run
+serving every run, so configurations compared with one report build from the same inputs. When the report holds none for a selected case, or
+holds them for a differently worded prompt, the benchmark SHALL exit `2` naming the case, before sending any request. `--inputs` with
+`--stop-after` SHALL be refused.
+
+#### Scenario: Two rosters build from the same inputs
+
+- **WHEN** a second run is given the first run's report
+- **THEN** the server sees only `/v1/generate` posts, with bodies equal to the first run's
+
+#### Scenario: A case the report can't serve
+
+- **WHEN** a selected case ended at a `limit` in the recorded run
+- **THEN** the benchmark exits `2` naming it, and nothing is sent
+
+### Requirement: Retries of a temporary refusal are opt-in, wait as asked and are counted
+
+With `--retries <n>`, a phase refused with `policy_unavailable`, `provider_unavailable` or `server_busy` SHALL be re-posted up to
+`n` times, each time after the response's `Retry-After`, or without one at once for `policy_unavailable` and after 5 seconds for the
+other two. A `Retry-After` over 5 minutes SHALL NOT be waited for. The report SHALL record how many retries each phase used, and the
+phase's duration SHALL cover every attempt and no wait. Without the flag, the first refusal SHALL be reported as that phase's outcome.
 
 #### Scenario: A transient refusal is retried when asked
 
@@ -80,9 +99,24 @@ every attempt. Without the flag, the first `503` SHALL be reported as that phase
   `200`, and the benchmark runs with `--retries 1`
 - **THEN** the clarify phase reports status `200`, one retry, and a duration covering both posts
 
+#### Scenario: An outage is waited out
+
+- **WHEN** clarify is answered `503 provider_unavailable` with `Retry-After: 42` and then `200`, with `--retries 1`
+- **THEN** the second post goes out 42 seconds later, and the wait is not part of the phase's duration
+
 #### Scenario: Without retries the refusal is the result
 
 - **WHEN** the server answers clarify with `503 policy_unavailable` and the benchmark runs without
   `--retries`
 - **THEN** the clarify phase reports status `503` with the `policy_unavailable` error and zero retries
+
+### Requirement: What the provider stops is counted apart from failures
+
+The report SHALL mark a case ended by a `provider_unavailable` refusal, or by a `failure` event with `cause: 'provider_unavailable'`, as stopped by the
+provider, and its summary SHALL count such cases apart from failures. The benchmark SHALL still exit `1` when there is one.
+
+#### Scenario: An outage during a comparison
+
+- **WHEN** one case's build ends in a `failure` event carrying that cause and another's in one without it
+- **THEN** the summary holds one case stopped by the provider and one failure
 

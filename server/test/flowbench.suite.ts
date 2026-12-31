@@ -36,9 +36,9 @@ function manifestFile(root: string, cases: EvalSet['cases']): string {
   return dir;
 }
 
-function response(res: http.ServerResponse, status: number, body: unknown): void {
+function response(res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   const text = JSON.stringify(body);
-  res.writeHead(status, { 'content-type': 'application/json' });
+  res.writeHead(status, { 'content-type': 'application/json', ...headers });
   res.end(text);
 }
 
@@ -184,18 +184,81 @@ async function testFailureRetryAndMissingSource(): Promise<void> {
     const report = await runFlowBenchmark({ url: fake.url, evalSet, parallel: 1, retries: 1, repeat: 1, saveSources: saveDir });
     const retryCase = report.cases.find((item) => item.caseId === 'retry')!;
     const failedCase = report.cases.find((item) => item.caseId === 'failed')!;
-    eq('the transient clarify refusal used one retry', retryCase.phases.clarify.retries, 1);
+    eq('the transient clarify refusal used one retry', retryCase.phases.clarify?.retries, 1);
     eq('the generate failure keeps its reason and attempt count', failedCase.outcome, { type: 'failure', phase: 'generate', reason: 'check_failed', attempts: 2 });
     check('the failed case has no saved source', !fs.existsSync(path.join(saveDir, 'failed.ts')));
     const noRetryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'whim-flowbench-no-retry-'));
     const noRetrySet = manifestFile(noRetryRoot, [{ caseId: 'retry', appSlug: 'retry', prompt: 'no retry prompt', assertions: [] }]);
     try {
       const noRetry = await runFlowBenchmark({ url: fake.url, evalSet: noRetrySet, parallel: 1, retries: 0, repeat: 1 });
-      eq('without --retries the first policy refusal is reported', noRetry.cases[0]?.phases.clarify, { status: 503, durationMs: noRetry.cases[0]?.phases.clarify.durationMs, retries: 0, error: { error: 'policy_unavailable', hint: 'try again' } });
+      eq('without --retries the first policy refusal is reported', noRetry.cases[0]?.phases.clarify, { status: 503, durationMs: noRetry.cases[0]?.phases.clarify?.durationMs, retries: 0, error: { error: 'policy_unavailable', hint: 'try again' } });
       eq('without --retries no second clarify request was sent', attempts.get('/v1/clarify:no retry prompt'), 1);
     } finally {
       fs.rmSync(noRetryRoot, { recursive: true, force: true });
     }
+  } finally {
+    await fake.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/** #276: an outage is waited out when asked, and never counted against the model. */
+async function testProviderUnavailable(): Promise<void> {
+  section('flow benchmark waits out a provider outage, and reports what it stops apart from model failures (#276)');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whim-flowbench-outage-'));
+  const caseOf = (caseId: string): EvalSet['cases'][number] => ({ caseId, appSlug: caseId, prompt: caseId, assertions: [] });
+  const down = { error: 'provider_unavailable', hint: 'having trouble' };
+  const busy = { error: 'server_busy', hint: 'busy' };
+  const BACK_SOON = 'back in 42 s';
+  const posts = new Map<string, number>();
+  const fake = await listenFake((request, res) => {
+    const prompt = String(request.body.prompt ?? '');
+    const key = `${request.path} ${prompt}`;
+    const nth = (posts.get(key) ?? 0) + 1;
+    posts.set(key, nth);
+    const refusals: Record<string, () => void> = {
+      [`/v1/clarify ${BACK_SOON} 1`]: () => response(res, 503, down, { 'Retry-After': '42' }),
+      [`/v1/rewrite ${BACK_SOON} 1`]: () => response(res, 429, busy),
+      [`/v1/generate ${BACK_SOON} 1`]: () => response(res, 503, down, { 'Retry-After': '3' }),
+      '/v1/clarify down 1': () => response(res, 503, down, { 'Retry-After': '7' }),
+      '/v1/clarify down 2': () => response(res, 503, down, { 'Retry-After': '7' }),
+      '/v1/clarify tomorrow 1': () => response(res, 429, busy, { 'Retry-After': '40000' }),
+      '/v1/generate dies mid-build 1': () => sse(res, [{ type: 'failure', reason: 'The AI service is having trouble.', attempts: 1, diagnostics: [], cause: 'provider_unavailable' }]),
+      '/v1/generate bad code 1': () => sse(res, [{ type: 'failure', reason: 'Could not produce a working app.', attempts: 4, diagnostics: [] }]),
+    };
+    const refuse = refusals[`${key} ${nth}`];
+    if (refuse) refuse();
+    else if (request.path === '/v1/clarify') response(res, 200, { questions: [] });
+    else if (request.path === '/v1/rewrite') response(res, 200, { rewrittenPrompt: prompt });
+    else sse(res, [{ type: 'result', app: { name: 'one', source: SOURCE, bundle: '', manifest: {}, schema: {} } }]);
+  });
+  try {
+    const evalSet = manifestFile(root, [BACK_SOON, 'down', 'tomorrow', 'dies mid-build', 'bad code'].map(caseOf));
+    const pauses: number[] = [];
+    const PAUSE_REALLY_TAKES_MS = 1000;
+    const pause = async (ms: number): Promise<void> => {
+      pauses.push(ms);
+      await new Promise((resolve) => { setTimeout(resolve, PAUSE_REALLY_TAKES_MS); });
+    };
+    const report = await bounded('the outage run', runFlowBenchmark({ url: fake.url, evalSet, parallel: 1, retries: 1, repeat: 1 }, RUN_TIMEOUT_MS, pause));
+    const outcomeOf = (caseId: string): unknown => report.cases.find((item) => item.caseId === caseId)?.outcome;
+    const { outcome, phases } = report.cases[0]!;
+    eq('each refusal is waited out as long as the server asks, or 5 s when it does not say', pauses, [42_000, 5000, 3000, 7000]);
+    eq('the case then delivers, with a retry counted in each phase', [outcome.type, phases.clarify?.retries, phases.rewrite?.retries, phases.generate?.retries], ['result', 1, 1, 1]);
+    check('waiting is not the phase being slow', [phases.clarify, phases.rewrite, phases.generate].every((phase) => phase !== undefined && phase.durationMs < PAUSE_REALLY_TAKES_MS), JSON.stringify(phases));
+    eq('still down after the retries: the provider stopped it', outcomeOf('down'), { type: 'failure', phase: 'clarify', reason: 'provider_unavailable', attempts: 2, cause: 'provider_unavailable' });
+    eq('so did a build that lost its provider', outcomeOf('dies mid-build'), { type: 'failure', phase: 'generate', reason: 'The AI service is having trouble.', attempts: 1, cause: 'provider_unavailable' });
+    eq('a limit that resets at midnight is not waited for', [outcomeOf('tomorrow'), posts.get('/v1/clarify tomorrow')], [{ type: 'failure', phase: 'clarify', reason: 'server_busy', attempts: 1 }, 1]);
+    const { results, failures, providerUnavailable, retries } = report.summary;
+    eq('the summary counts the provider apart from the model', { results, failures, providerUnavailable, retries }, { results: 1, failures: 2, providerUnavailable: 2, retries: 4 });
+    const markdown = formatMarkdownReport(report);
+    check('and so does the Markdown', markdown.includes('| 1 | 2 | 2 | 0 | 4 |') && markdown.includes('provider unavailable: The AI service is having trouble.'), markdown);
+
+    posts.clear();
+    const impatient = await bounded('the run without --retries', runFlowBenchmark({ url: fake.url, evalSet: manifestFile(root, [caseOf(BACK_SOON)]), parallel: 1, retries: 0, repeat: 1 }, RUN_TIMEOUT_MS, pause));
+    eq('without --retries nothing is waited for', [impatient.summary.providerUnavailable, impatient.summary.failures, posts.size, pauses.length], [1, 0, 1, 4]);
+    posts.clear();
+    eq('and the CLI still exits one', (await runFlowbenchEntry(['--url', fake.url, '--eval-set', manifestFile(root, [caseOf('down')])], 30_000)).exitCode, 1);
   } finally {
     await fake.close();
     fs.rmSync(root, { recursive: true, force: true });
@@ -350,6 +413,58 @@ async function testRepeatRunsTheWholeFlow(): Promise<void> {
   }
 }
 
+/** #60: two configurations compared on the same inputs, through the real `--json` report. */
+async function testReplayedInputs(): Promise<void> {
+  section('flow benchmark --inputs builds from the answers and prompts an earlier report recorded (#60)');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whim-flowbench-inputs-'));
+  const jsonPath = path.join(root, 'report.json');
+  const caseOf = (caseId: string, prompt = `make ${caseId}`): EvalSet['cases'][number] => ({ caseId, appSlug: caseId, prompt, assertions: [] });
+  let rewrites = 0;
+  const fake = await listenFake((request, res) => {
+    const prompt = String(request.body.prompt ?? '');
+    if (request.path === '/v1/clarify') {
+      if (prompt === 'make limited') response(res, 200, { questions: [], limit: { reason: 'It cannot.', alternative: 'a log' } });
+      else response(res, 200, { questions: prompt === 'make asked' ? [QUESTION] : [] });
+    } else if (request.path === '/v1/rewrite') {
+      rewrites += 1;
+      response(res, 200, { rewrittenPrompt: `${prompt}, take ${rewrites}`, plan: [] });
+    } else {
+      sse(res, [{ type: 'result', app: { name: 'one', source: SOURCE, bundle: '', manifest: {}, schema: {} } }]);
+    }
+  });
+  try {
+    const run = (cases: EvalSet['cases'], extra: string[] = []): ReturnType<typeof runFlowbenchEntry> =>
+      runFlowbenchEntry(['--url', fake.url, '--eval-set', manifestFile(root, cases), ...extra], 30_000);
+    const builds = (from: number): unknown[] => fake.requests.slice(from).filter((request) => request.path === '/v1/generate').map((request) => request.body);
+
+    eq('setup: the first configuration runs the whole flow', (await run([caseOf('asked'), caseOf('plain'), caseOf('limited')], ['--json', jsonPath])).exitCode, 0);
+    const recorded = builds(0);
+    eq('setup: its builds carry the answers and the rewritten prompts', recorded, [
+      { prompt: 'make asked, take 1', clarifications: [{ id: 'layout', question: 'How should it look?', choices: ['Cards'] }] },
+      { prompt: 'make plain, take 2' },
+    ]);
+
+    const before = fake.requests.length;
+    const second = await run([caseOf('asked'), caseOf('plain')], ['--inputs', jsonPath, '--repeat', '2']);
+    eq('the second configuration only builds', [second.exitCode, new Set(fake.requests.slice(before).map((request) => request.path))], [0, new Set(['/v1/generate'])]);
+    eq('  ... every run from exactly what the first one built from', builds(before), [recorded[0], recorded[0], recorded[1], recorded[1]]);
+
+    const sent = fake.requests.length;
+    for (const [label, refused] of [
+      ['a case that ended at a limit', caseOf('limited')],
+      ['a case the report has never seen', caseOf('new')],
+      ['a case the eval set has reworded since', caseOf('asked', 'make asked differently')],
+    ] as const) {
+      const result = await run([caseOf('plain'), refused], ['--inputs', jsonPath]);
+      eq(`${label} is refused by name`, [result.exitCode, result.stderr.includes(refused.caseId)], [2, true]);
+    }
+    eq('  ... before anything is sent', fake.requests.length, sent);
+  } finally {
+    await fake.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 async function testArgumentsAndJson(): Promise<void> {
   section('flow benchmark refuses missing arguments and writes JSON reports');
   const missingUrl = await caught(() => { parseArgs(['--eval-set', path.join(process.cwd(), 'missing-eval-set')]); });
@@ -364,6 +479,7 @@ async function testArgumentsAndJson(): Promise<void> {
   const refusals = [
     { label: '--repeat 0', argv: ['--repeat', '0'], names: '--repeat' },
     { label: 'a fractional --repeat', argv: ['--repeat', '2.5'], names: '--repeat' },
+    { label: '--inputs with --stop-after clarify, which it skips', argv: ['--inputs', 'report.json', '--stop-after', 'clarify'], names: '--inputs' },
     { label: '--stop-after a phase other than clarify', argv: ['--stop-after', 'rewrite'], names: '--stop-after' },
     { label: '--save-sources with --repeat above 1, which would overwrite a source per run', argv: ['--save-sources', 'out', '--repeat', '2'], names: '--repeat' },
     { label: '--save-sources with --stop-after clarify, which builds nothing', argv: ['--save-sources', 'out', '--stop-after', 'clarify'], names: '--stop-after' },
@@ -378,7 +494,7 @@ async function testArgumentsAndJson(): Promise<void> {
       setId: 'set', url: 'http://127.0.0.1', startedAt: '', finishedAt: '', cases: [],
       summary: {
         phases: { clarify: { medianMs: 0, maxMs: 0 }, rewrite: { medianMs: 0, maxMs: 0 }, generate: { medianMs: 0, maxMs: 0 } },
-        results: 0, failures: 0, limits: 0, tallies: [],
+        results: 0, failures: 0, providerUnavailable: 0, retries: 0, limits: 0, tallies: [],
         options: { total: 0, long: 0 },
         tiles: { delivered: 0, validTint: 0, validIcon: 0, invalidIconRate: 0, changes: 0, kept: 0 },
       },
@@ -547,9 +663,11 @@ function testOptionCapMatchesTheClarifyPrompt(): void {
 export async function runFlowbenchTests(): Promise<void> {
   await testFlowAndReport();
   await testFailureRetryAndMissingSource();
+  await testProviderUnavailable();
   await testLimitIsItsOwnOutcome();
   await testRepeatStopAfterClarify();
   await testRepeatRunsTheWholeFlow();
+  await testReplayedInputs();
   await testArgumentsAndJson();
   await testFlowbenchEntry();
   await testOptionLengthAndTiles();
