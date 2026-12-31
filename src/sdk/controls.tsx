@@ -7,7 +7,7 @@
 // only ambient capability touched is the one-way `ReactNativeWebView.postMessage` transport via
 // `emitUiEvent` (constraint #2, shared from `events.ts` — not duplicated).
 import * as React from 'react';
-import { space, radius, color, weight, textSize, textColor, activeTheme, own, FONT, LONG_WORDS, TABULAR_NUMS, WEIGHT, type PaintRole } from './tokens';
+import { space, radius, color, weight, textSize, textColor, activeTheme, own, FONT, LONG_WORDS, TABULAR_NUMS, WEIGHT, WORDS_BESIDE, type PaintRole } from './tokens';
 import { raisedShadow, stacks, touchTarget, typeStyle, useGroupSurface, type TypeStyle } from './kit';
 import { emitUiEvent } from './events';
 import { CONTROL_RESET, TAP_RESET } from './press';
@@ -20,7 +20,7 @@ import { colorTransition, fadeTiming, joinHandlers, motionElement, play, reduceM
 const LABEL_GAP = '6px';
 
 function FieldLabel({ children }: { children?: React.ReactNode }) {
-  return React.createElement('span', { style: { ...typeStyle('footnote', WEIGHT.semibold), color: textColor('text-muted') } }, children);
+  return React.createElement('span', { style: { ...typeStyle('footnote', WEIGHT.semibold), color: textColor('text-muted'), ...LONG_WORDS } }, children);
 }
 
 /** `field` with its label above it, or the bare field. */
@@ -512,7 +512,7 @@ export function Slider({ label, value, min = 0, max = 100, step = 1, onChange }:
           lineHeight: body.line,
         },
       },
-      React.createElement('span', { style: { color: textColor('text') } }, label),
+      React.createElement('span', { style: { color: textColor('text'), ...LONG_WORDS } }, label),
       React.createElement('span', { style: { color: textColor('text-muted'), ...TABULAR_NUMS } }, String(value)),
     ),
     touchArea,
@@ -838,14 +838,15 @@ export function Stepper({ label, value, onChange, min = 0, max, step = 1 }: Step
   );
   if (!label) return group;
   const body = textSize('body');
-  // From 135% a label that no longer fits beside the capsule goes above it (system.md §6).
+  // The label wraps beside the capsule, which goes under it only for a word too long for what is left;
+  // from 135% a label that no longer fits beside it on one line is above it at once (system.md §6).
   return React.createElement(
     'div',
     {
       style: {
         display: 'flex',
         flexDirection: 'row',
-        flexWrap: stacks() ? 'wrap' : 'nowrap',
+        flexWrap: 'wrap',
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: `${space('xs')} ${space('md')}`,
@@ -854,7 +855,7 @@ export function Stepper({ label, value, onChange, min = 0, max, step = 1 }: Step
         color: textColor('text'),
       },
     },
-    React.createElement('span', null, label),
+    React.createElement('span', { style: stacks() ? LONG_WORDS : WORDS_BESIDE }, label),
     group,
   );
 }

@@ -192,8 +192,13 @@ SDK components SHALL take their sizes, radii, colours and states from `system.md
 
 #### Scenario: A word too long for a line
 
-- **WHEN** an app shows a link or any text with no space, longer than the line, in a `Text`, a `ListItem` or a control's label
+- **WHEN** an app shows a link or any text with no space, longer than the line, in a `Text`, any text of a `ListItem`, or the label of a field, `Switch`, `Checkbox`, `Stepper` or `Slider`
 - **THEN** it SHALL break at the line's edge and go on under it, the page SHALL NOT scroll sideways, and a word that fits a line SHALL stay whole
+
+#### Scenario: A list row whose texts do not fit side by side
+
+- **WHEN** a `ListItem` titled Groceries with the `trailing` text "Due Friday 12 December, 18:30" renders on a 360 px wide phone, or any `ListItem` with `trailing` renders with `fontScale` 1.35 or more
+- **THEN** the trailing text SHALL go under the title and subtitle, and no word of the title SHALL be broken to make room for it
 
 #### Scenario: A stepper at large text
 

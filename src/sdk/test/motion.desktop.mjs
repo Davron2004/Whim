@@ -223,8 +223,19 @@ export default defineApp({ name: 'Large text', initial: 'Home', screens: { Home 
 /** Words with no space to wrap at, longer than any line, wherever an app may show what a person typed or
  *  saved, and beside them words that must stay whole. */
 const UNBROKEN = 'https://example.com/a/very/long/address/with/no/space/to/wrap/at/anywhere?in=it';
-const LONG_WORDS = await bundleSource(`import { defineApp, Screen, Stack, Row, Grid, Card, Icon, Text, Heading, List, ListItem, Switch } from 'vc-sdk';
+/** List rows whose trailing text leaves the title little or none of the line. `at`: where the trailing text
+ *  goes at 100%; from 135% it is always under the title. */
+const TRAILED = [
+  { title: 'Eggs', trailing: '3', at: 'beside' },
+  { title: 'Wed', trailing: 'Due 12 December, 18:30', at: 'beside' },
+  { title: 'Buy milk, eggs and bread from the shop on the corner', trailing: '4.20', at: 'beside', lines: 2 },
+  { title: 'Groceries', subtitle: 'Weekly shop', trailing: 'Due Friday 12 December, 18:30', opens: true, at: 'under' },
+  { title: 'Thursday', trailing: '1,234.56 EUR', icon: 'coffee', opens: true, at: 'beside' },
+  { title: 'Entertainment', trailing: '12,345,678.90 EUR', icon: 'globe', opens: true, at: 'under' },
+];
+const LONG_WORDS = await bundleSource(`import { defineApp, Screen, Stack, Row, Grid, Card, Icon, Text, Heading, List, ListItem, Switch, Stepper, Slider, TextInput } from 'vc-sdk';
 const LONG = ${JSON.stringify(UNBROKEN)};
+const ROWS = ${JSON.stringify(TRAILED)};
 const none = () => undefined;
 function Home() {
   return (
@@ -236,7 +247,13 @@ function Home() {
         <Row justify="between"><Text>Total</Text><Text>{LONG}</Text><Text>Wednesday</Text></Row>
         <Grid columns={2}><Card><Text>{LONG}</Text></Card><Card><Text>Tea</Text></Card></Grid>
         <List><ListItem title={LONG} subtitle={LONG} trailing="12" onPress={none} /></List>
+        <List>{ROWS.map((row) => <ListItem key={row.title} title={row.title} subtitle={row.subtitle} trailing={row.trailing} icon={row.icon} onPress={row.opens ? none : undefined} />)}</List>
+        <List><ListItem title="Bank" trailing={LONG} /></List>
         <Switch label={LONG} value={true} onChange={none} />
+        <Stepper label={LONG} value={1} onChange={none} />
+        <Slider label={LONG} value={1} onChange={none} />
+        <TextInput label={LONG} value="" onChange={none} />
+        <Stepper label="Internationalisation" value={12} onChange={none} />
       </Stack>
     </Screen>
   );
@@ -681,7 +698,7 @@ async function clearsTheOrb(browser, fontScale) {
     const row = await realm.evaluate(() => {
       const title = [...document.querySelectorAll('span')].find((e) => e.textContent === 'Book 14');
       let el = title;
-      while (!el.textContent.includes('12 Dec')) el = el.parentElement;
+      while (!el.textContent.includes('12 Dec') || getComputedStyle(el).paddingBottom === '0px') el = el.parentElement;
       document.scrollingElement.scrollTop = 1e6;
       let shownTo = Infinity;
       for (let e = el.parentElement; e; e = e.parentElement) {
@@ -786,20 +803,48 @@ async function largeTextAtScale(browser, fontScale) {
 async function longWordsAtScale(browser, fontScale) {
   const tag = `android/light/${Math.round(fontScale * 100)}%:`;
   const theme = { platform: 'android', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale, increaseContrast: false };
-  const { page, realm, errors } = await openRealm(browser, theme, { app: LONG_WORDS, ready: 'Wednesday', viewport: { width: 360, height: 1800 } });
+  const { page, realm, errors } = await openRealm(browser, theme, { app: LONG_WORDS, ready: 'Wednesday', viewport: { width: 360, height: 5200 } });
   if (process.env.WHIM_SDK_SHOTS) await page.screenshot({ path: join(process.env.WHIM_SDK_SHOTS, `long-words-${Math.round(fontScale * 100)}.png`) });
-  const { long, whole, wide } = await realm.evaluate((unbroken) => {
+  const { long, whole, wide, rows, beside } = await realm.evaluate(([unbroken, trailed]) => {
     const linesOf = (text) => [...document.querySelectorAll('*')].filter((el) => el.children.length === 0 && el.textContent === text).map((el) => {
       const range = document.createRange();
       range.selectNodeContents(el);
       const lines = [...range.getClientRects()];
       return { left: Math.min(...lines.map((line) => line.left)), right: Math.max(...lines.map((line) => line.right)), lines: lines.length };
     });
-    return { long: linesOf(unbroken), whole: ['Total', 'Wednesday', 'Tea', '12'].flatMap(linesOf), wide: document.scrollingElement.scrollWidth };
-  }, UNBROKEN);
-  check(`${tag} words with no space stay on the screen, on as many lines as they need (Text, Heading, Row, Grid, ListItem, a control's label)`, long.length === 8 && long.every((text) => text.left >= 0 && text.right <= 360 && text.lines > 1), JSON.stringify(long));
+    const box = (text) => {
+      const el = [...document.querySelectorAll('span')].find((span) => span.children.length === 0 && span.textContent === text);
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const { left, right, top, bottom } = range.getBoundingClientRect();
+      const node = el.firstChild;
+      // A word drawn on two lines is a broken word.
+      const broken = [...text.matchAll(/\S+/g)].filter((word) => {
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        return new Set([...range.getClientRects()].map((line) => Math.round(line.top))).size > 1;
+      }).map((word) => word[0]);
+      return { left, right, top, bottom, broken, lines: linesOf(text)[0].lines };
+    };
+    return {
+      long: linesOf(unbroken),
+      whole: ['Total', 'Wednesday', '12'].flatMap(linesOf),
+      wide: document.scrollingElement.scrollWidth,
+      rows: trailed.map((row) => ({ title: box(row.title), trailing: box(row.trailing) })),
+      beside: box('Internationalisation'),
+    };
+  }, [UNBROKEN, TRAILED]);
+  check(`${tag} words with no space stay on the screen, on as many lines as they need (Text, Heading, Row, Grid, ListItem, its trailing text, a control's label)`, long.length === 12 && long.every((text) => text.left >= 0 && text.right <= 360 && text.lines > 1), JSON.stringify(long));
   check(`${tag} the page does not scroll sideways for them`, wide <= 360, String(wide));
   check(`${tag} a word that fits a line stays whole beside them`, whole.length === 4 && whole.every((text) => text.lines === 1), JSON.stringify(whole));
+  TRAILED.forEach(({ title, trailing, at, lines }, i) => {
+    const row = rows[i];
+    const under = fontScale >= 1.35 || at === 'under';
+    check(`${tag} "${title}" beside "${trailing}": no word is broken, all of it on the screen`, [row.title, row.trailing].every((text) => text.broken.length === 0 && text.left >= 16 && text.right <= 344), JSON.stringify(row));
+    const placed = under ? row.trailing.top >= row.title.bottom && Math.abs(row.trailing.left - row.title.left) < 1 : row.trailing.left >= row.title.right && row.trailing.top < row.title.bottom && row.trailing.bottom > row.title.top;
+    check(`${tag} "${title}": "${trailing}" is ${under ? 'under' : 'beside'} it`, placed && (under || (row.title.lines === (lines ?? 1) && row.trailing.lines === 1)), JSON.stringify(row));
+  });
+  check(`${tag} a stepper's label is not broken for its capsule`, beside.broken.length === 0 && beside.right <= 344, JSON.stringify(beside));
   check(`${tag} no page error`, errors.length === 0, errors.join('; '));
   await page.close();
 }
@@ -858,7 +903,7 @@ try {
   for (const fontScale of [1.3, 1.35, 2]) await buttonPairsAtScale(browser, fontScale);
   for (const fontScale of [1, 1.35, 2]) await keypadAtScale(browser, fontScale);
   for (const fontScale of [1, 1.35, 2]) await largeTextAtScale(browser, fontScale);
-  for (const fontScale of [1, 2]) await longWordsAtScale(browser, fontScale);
+  for (const fontScale of [1, 1.35, 2]) await longWordsAtScale(browser, fontScale);
   for (const fontScale of [1, 2]) await clearsTheOrb(browser, fontScale);
   const all = (name) => CHART_LABELS[name].map((_, i) => i);
   const narrow = { short: all('short'), phrases: all('phrases'), words: [0, 2, 4] };

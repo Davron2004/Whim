@@ -8,7 +8,7 @@
 // `ReactNativeWebView.postMessage` transport via `emitUiEvent` (constraint #2, shared from
 // `events.ts` — not duplicated).
 import * as React from 'react';
-import { space, radius, color, textSize, textColor, activeTheme, own, FONT, LONG_WORDS, TABULAR_NUMS, WEIGHT, type SpaceToken, type RadiusToken } from './tokens';
+import { space, radius, color, textSize, textColor, activeTheme, own, FONT, LONG_WORDS, TABULAR_NUMS, WEIGHT, WORDS_BESIDE, type SpaceToken, type RadiusToken } from './tokens';
 import { Glyph } from './icon';
 import { emitUiEvent } from './events';
 import { CONTROL_RESET, TAP_RESET, usePressed } from './press';
@@ -612,23 +612,27 @@ export interface ListItemProps {
 function listItemIcon(name: string | undefined): React.ReactElement[] {
   return name ? [React.createElement(Glyph, { key: 'icon', name, sizePx: 20, colorValue: textColor('text-muted') })] : [];
 }
+/** The title and subtitle. A trailing text beside them leaves them their longest word, and the title 40%
+ *  of the line or its whole length if that is less (`ch`, a digit's width, is about a letter's). */
 function listItemText(title: string, subtitle: string | undefined): React.ReactElement {
   const body = textSize('body');
   const caption = textSize('caption');
   return React.createElement(
     'div',
-    { key: 'text', style: { display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0, ...LONG_WORDS } },
-    React.createElement('span', { style: { fontSize: body.size, lineHeight: body.line, color: textColor('text') } }, title),
+    { key: 'text', style: { display: 'flex', flexDirection: 'column', ...WORDS_BESIDE, minWidth: `min(40%, ${String(title).length}ch)`, fontSize: body.size } },
+    React.createElement('span', { style: { lineHeight: body.line, color: textColor('text') } }, title),
     subtitle
       ? React.createElement('span', { key: 'subtitle', style: { fontSize: caption.size, lineHeight: caption.line, color: textColor('text-muted') } }, subtitle)
       : null,
   );
 }
+/** The trailing text, whole beside the title where both fit, else on a line of its own under it: always
+ *  from 135%, as paired things stack (system.md §6). */
 function listItemTrailing(trailing: string | undefined): React.ReactElement | null {
   if (!trailing) return null;
   return React.createElement(
     'span',
-    { key: 'trailing', style: { ...typeStyle('callout'), color: textColor('text-muted'), flexShrink: 0, ...TABULAR_NUMS } },
+    { key: 'trailing', style: { ...typeStyle('callout'), color: textColor('text-muted'), ...(stacks() ? { flexBasis: '100%' } : {}), ...LONG_WORDS, ...TABULAR_NUMS } },
     trailing,
   );
 }
@@ -661,8 +665,12 @@ export function ListItem({ title, subtitle, trailing, icon, onPress }: ListItemP
       },
     },
     ...listItemIcon(icon),
-    listItemText(title, subtitle),
-    listItemTrailing(trailing),
+    React.createElement(
+      'div',
+      { key: 'words', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: space('md'), flex: '1 1 0', minWidth: 0 } },
+      listItemText(title, subtitle),
+      listItemTrailing(trailing),
+    ),
     onPress ? React.createElement(Glyph, { key: 'chevron', name: 'chevron-right', sizePx: 20, colorValue: textColor('text-muted') }) : null,
   );
 }

@@ -48,6 +48,11 @@ export const TABULAR_NUMS = { fontVariantNumeric: 'tabular-nums' } as const;
  *  `Grid` column may be narrower than the word too; a word that fits a line is never broken. */
 export const LONG_WORDS = { overflowWrap: 'anywhere' } as const;
 
+/** `LONG_WORDS` for words that share a wrapping line with something else: they take what is left of the
+ *  line, but never less than their longest word, so whatever stands beside them goes under them before a
+ *  word breaks. (`anywhere` lets a word be squeezed to one letter a line.) */
+export const WORDS_BESIDE = { flex: '1 1 auto', width: 'min-content', maxWidth: '100%', overflowWrap: 'break-word' } as const;
+
 export const WEIGHT: Record<WeightToken, number> = {
   regular: 400,
   medium: 500,
