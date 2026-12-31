@@ -38,7 +38,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import Svg, { Path } from 'react-native-svg';
-import { ON_PLATE, SPACE, TILE_RIM, TINTS, type TintName } from '../../design/tokens';
+import { LAYOUT, ON_PLATE, SPACE, TILE_RIM, TINTS, type TintName } from '../../design/tokens';
 import { squirclePath } from '../../design/icons/squircle';
 import { mixHex } from '../../design/tints';
 import { haptics } from '../haptics';
@@ -418,7 +418,7 @@ const cellStyles = makeStyles((t) => ({
   label: { marginTop: GRID.labelGap, textAlign: 'center' as const, alignSelf: 'stretch' as const },
   /** The name block of a cell with no name: its row's lines all the same, so its state line sits level. */
   nameless: { marginTop: GRID.labelGap },
-  row: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: SPACE[3], paddingHorizontal: listRowPadding(t.largeText) },
+  row: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: SPACE[3], paddingVertical: LAYOUT.listRowPaddingVertical, paddingHorizontal: listRowPadding(t.largeText) },
   texts: { flex: 1 },
   /** A list row centres its plate on the text beside it; a grid cell holds every plate on one line. */
   touchGrid: { justifyContent: 'flex-start' as const },

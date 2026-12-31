@@ -372,7 +372,7 @@ extracts the way it extracts `capabilities`. `tileColor` is deprecated (§7.2).
 
 | Part | Spec |
 |---|---|
-| Grid | 4 columns, tile 64 on every width; column = (screen − 40) / 4; 20 between a label and the next tile. From 135% text 3 columns; from 200% a list of rows with the 40 tile and the full name |
+| Grid | 4 columns, tile 64 on every width; column = (screen − 40) / 4; 20 between a label and the next tile. From 135% text 3 columns; from 200% a list of rows with the 40 tile and the full name, 12 above and below each row's text |
 | Sizes | 24 inline, 40 sheets and headers, 64 grid, 96 hero (Ready, History). No others |
 | Glyph | 50% of the tile, centred, white, stroke 2 on the 24 grid |
 | Label | `caption` 12/16 500, `text`, centred, two lines, 4 pt side padding, then ellipsis; names ≤ 24 characters; the full name heads the menu and is the a11y label |

@@ -134,6 +134,23 @@ export async function runHomeGridUiTests(h: Harness): Promise<void> {
     } finally { await unmountScreen(list); windowMetrics.fontScale = 1; }
   });
 
+  await h.test('home layout: list rows at 200% keep 12 pt above and below their text, also under a name that wraps, on Home and on its skeleton (#252)', async () => {
+    await resetPhone();
+    windowMetrics.fontScale = 2;
+    const tree = await renderHome({ apps: [app('Dice', 2, { example: true })] });
+    const skeleton = await renderScreen(<HomeSkeleton count={1} />);
+    try {
+      const lines = (TYPE_SCALE.body.lineHeight + TYPE_SCALE.caption.lineHeight) * 2;
+      const rowTall = flat(frameOf(tile(tree, 'Dice'))).minHeight as number;
+      h.ok(rowTall >= lines + 24, `a row that states its state is its two lines and 24 pt more, at least (${rowTall})`);
+      const bar = skeleton.root.find((n) => hostType(n) === 'Animated.View' && n.props.accessibilityRole === 'progressbar');
+      h.eq(flat(bar.children[0] as TestRenderer.ReactTestInstance).minHeight, rowTall, 'and the skeleton’s row is as tall');
+      // A row outgrows its minimum once a name wraps: only padding of its own keeps its neighbours off then.
+      const row = tile(tree, 'Dice').find((n) => hostType(n) === 'View' && flat(n).flexDirection === 'row');
+      h.eq(flat(row).paddingVertical, 12, 'the row holds that space itself, however many lines its text takes');
+    } finally { await unmountScreen(tree); await unmountScreen(skeleton); windowMetrics.fontScale = 1; }
+  });
+
   await h.test('home layout: the first row starts below the top fade, on Home and on its skeleton, at every text size', async () => {
     const host = (node: TestRenderer.ReactTestInstance) => {
       let up = node.parent;
