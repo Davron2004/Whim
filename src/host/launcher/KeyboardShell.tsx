@@ -16,7 +16,8 @@
  * A hairline above the footer shows while content continues below. In a sheet the frame fills the
  * body it sits in, so the footer sits at the bottom of a large sheet whatever the content; a footer that has outgrown its share of the
  * window (`footerShare`: the largest text sizes) scrolls with the content instead; and content
- * scrolling under the sheet's header fades out over 16 pt. A drag puts the keyboard away, a tap a control handles reaches the
+ * scrolling under the sheet's header fades out over 16 pt, as it does at the sheet's bottom edge when
+ * no footer is pinned there. A drag puts the keyboard away, a tap a control handles reaches the
  * control, and a tap on empty space anywhere in the frame puts the keyboard away.
  * On iOS a focused multiline field brings up its window's Done bar on the keyboard's top edge
  * (`useDoneBar`: a screen's frame draws it, a sheet draws its own), and every frame pads for it too.
@@ -49,7 +50,6 @@ import type {
 import Animated, { scrollTo, useAnimatedRef, useAnimatedStyle, useEvent, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnUI } from 'react-native-worklets';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import {
   KeyboardController,
   KeyboardEvents,
@@ -64,6 +64,7 @@ import { wrappingType } from '../ui/Text';
 import { useTokens } from '../ui/tokens';
 import { COPY } from './copy';
 import {
+  bottomFadeOpacity,
   contentBelow,
   fieldSelection,
   followOffset,
@@ -84,6 +85,7 @@ import {
   type ScrollMetrics,
   type Span,
 } from './keyboard-shell';
+import { EDGE_FADE_HEIGHT, EdgeGradient } from './ScrollEdgeFade';
 
 export interface KeyboardShellProps {
   /** Pinned below the scrolling content and kept above the keyboard: the primary action and what
@@ -438,6 +440,8 @@ function useRevealingScroll(
   const metrics = useRef<ScrollMetrics>({ offset: 0, viewport: 0, content: 0 });
   const focusedField = useRef<FocusedField | null>(null);
   const [below, setBelow] = useState(false);
+  const topFade = useSharedValue(0);
+  const bottomFade = useSharedValue(0);
   const pendingReveal = useRef<number | null>(null);
   const revealVersion = useRef(0);
   const keyboardMoving = useRef(false);
@@ -460,7 +464,9 @@ function useRevealingScroll(
     metrics.current = { ...metrics.current, ...next };
     shown.value = metrics.current;
     setBelow(contentBelow(metrics.current));
-  }, [shown]);
+    topFade.value = topFadeOpacity(metrics.current.offset, EDGE_FADE_HEIGHT);
+    bottomFade.value = bottomFadeOpacity(metrics.current, EDGE_FADE_HEIGHT);
+  }, [shown, topFade, bottomFade]);
 
   /** Measures the focused field and its block in the content and hands them to the UI thread; `then`
    *  gets them. */
@@ -660,7 +666,7 @@ function useRevealingScroll(
       onContentSizeChange?.(width, height);
     },
   };
-  return { scrollProps, below, registry };
+  return { scrollProps, below, topFade, bottomFade, registry };
 }
 
 /** The scroll view's anchor for `keepsVisibleContent`: the first block in view, from the first block on. */
@@ -673,26 +679,15 @@ function EdgeLine({ shown }: Readonly<{ shown: boolean }>) {
   return <View style={[styles.edge, shown && { backgroundColor: t.colors.separator }]} />;
 }
 
-/** Content scrolling under a sheet's header fades out over this much, from the sheet's own colour
- *  (system.md §6). */
-const TOP_FADE_HEIGHT = SPACE[4];
-
-/** The soft edge under a sheet's header: the `sheet` colour fading to clear, drawn over the content
- *  as far as `opacity` says (nothing at rest) and never taking a touch. */
-function SheetTopFade({ opacity }: Readonly<{ opacity: SharedValue<number> }>) {
+/** The soft edge of a sheet's scrolling content, under the header or at the sheet's bottom: the
+ *  `sheet` colour fading to clear, drawn over the content as far as `opacity` says (nothing where the
+ *  content ends) and never taking a touch. */
+function SheetEdgeFade({ edge, opacity }: Readonly<{ edge: 'top' | 'bottom'; opacity: SharedValue<number> }>) {
   const t = useTokens();
   const shown = useAnimatedStyle(() => ({ opacity: opacity.value }));
   return (
-    <Animated.View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.topFade, shown]}>
-      <Svg width="100%" height={TOP_FADE_HEIGHT}>
-        <Defs>
-          <LinearGradient id="sheet-top-fade" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={t.colors.sheet} stopOpacity={1} />
-            <Stop offset="1" stopColor={t.colors.sheet} stopOpacity={0} />
-          </LinearGradient>
-        </Defs>
-        <Rect x="0" y="0" width="100%" height={TOP_FADE_HEIGHT} fill="url(#sheet-top-fade)" />
-      </Svg>
+    <Animated.View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.edgeFade, edge === 'top' ? styles.atTop : styles.atBottom, shown]}>
+      <EdgeGradient edge={edge} color={t.colors.sheet} />
     </Animated.View>
   );
 }
@@ -749,21 +744,14 @@ function ShellFrame({
     },
     [inSheet, overlapFor, safeBottom],
   );
-  const topFade = useSharedValue(0);
-  const trackOffset = useCallback(
-    (offset: number) => {
-      topFade.value = topFadeOpacity(offset, TOP_FADE_HEIGHT);
-      onScrollOffset?.(offset);
-    },
-    [onScrollOffset, topFade],
-  );
-  const { scrollProps, below, registry } = useRevealingScroll(scrollRef, onContentSizeChange, trackOffset, shrinkAt, paddedFor, bar);
+  const { scrollProps, below, topFade, bottomFade, registry } = useRevealingScroll(scrollRef, onContentSizeChange, onScrollOffset, shrinkAt, paddedFor, bar);
   // A sheet's footer that has grown past its share of the window (large text) scrolls with the
   // content, so the content keeps room of its own and the footer's actions stay reachable.
   const { height: windowHeight } = useKeyboardWindow();
   const [footerHeight, setFooterHeight] = useState(0);
   const joinsScroll = inSheet && footerJoinsScroll(footerHeight, windowHeight, footerShare);
   const pinned = pinsFooter(footer);
+  const footerBelow = pinned && !joinsScroll;
   const footerStyle = footerStyleFor(joinsScroll, inSheet, contentContainerStyle);
   const footerView = pinned ? (
     <View onLayout={(event) => setFooterHeight(event.nativeEvent.layout.height)} style={footerStyle}>
@@ -800,12 +788,13 @@ function ShellFrame({
         {inSheet ? (
           <View style={styles.grow}>
             {scroller}
-            <SheetTopFade opacity={topFade} />
+            <SheetEdgeFade edge="top" opacity={topFade} />
+            {footerBelow ? null : <SheetEdgeFade edge="bottom" opacity={bottomFade} />}
           </View>
         ) : (
           scroller
         )}
-        {pinned && !joinsScroll && (
+        {footerBelow && (
           <View onStartShouldSetResponder={takesTouch} onResponderRelease={dismissKeyboard}>
             <EdgeLine shown={below} />
             {footerView}
@@ -1007,7 +996,9 @@ const styles = StyleSheet.create({
   // A sheet's frame fills the body it sits in (a large sheet has a height of its own, so the footer
   // sits at its bottom) and gives way to a sheet that is capped by its content.
   grow: { flexGrow: 1, flexShrink: 1 },
-  topFade: { position: 'absolute', top: 0, left: 0, right: 0, height: TOP_FADE_HEIGHT },
+  edgeFade: { position: 'absolute', left: 0, right: 0, height: EDGE_FADE_HEIGHT },
+  atTop: { top: 0 },
+  atBottom: { bottom: 0 },
   edge: { height: StyleSheet.hairlineWidth },
   // A screen's gap between the scrolling content's cut edge and its pinned action (system.md §2.8
   // Bottom action area). A sheet spaces its own actions (`ReportPage`'s actions pad themselves).
