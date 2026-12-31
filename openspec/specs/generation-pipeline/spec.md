@@ -875,7 +875,7 @@ The pipeline SHALL ask for no further repair once a repair of errors returns the
 ### Requirement: Provider prices are capped per kind of call, and a cap never fails a request
 The server SHALL send `provider.max_price` with every model call except the breaker probe: `WHIM_MAX_PRICE_CODE` (default `0.30/1.00`) for writing and repairing code, and `WHIM_MAX_PRICE_SHORT` (default `0.10/0.30`) for every other kind. Each value SHALL be `<input>/<output>` in USD per million tokens, both above zero, or `off` for no cap; anything else SHALL fail startup naming the variable, and an empty value SHALL mean the default.
 
-When a capped call fails before any text has arrived, the server SHALL send it once more without the cap and sorted by price, with every other preference unchanged, `data_collection: 'deny'` included. That covers every status and every error frame inside a `200`, because OpenRouter reports the last provider's failure either way, except what would be the same without the cap: a `401`, exhausted credit, a full in-flight budget, a `429` that names one of OpenRouter's own limits, and a transport failure. It SHALL log one `price cap dropped` warning with the role, model, price class, `errorKind` and status, and still exactly one `model call` line.
+When a capped call fails before any text has arrived, the server SHALL send it once more without the cap and sorted by price (a silent short call keeps the operator's order), with every other preference unchanged, `data_collection: 'deny'` included. That covers a provider's silence ("A silent provider is given up on"), every status and every error frame inside a `200`, because OpenRouter reports the last provider's failure either way, except what would be the same without the cap: a `401`, exhausted credit, a full in-flight budget, a `429` that names one of OpenRouter's own limits, and a transport failure. It SHALL log one `price cap dropped` warning with the role, model, price class, `errorKind` and status, and still exactly one `model call` line.
 
 A separate second attempt at a failed call (the safety check's, and a plan, draft or repair turn's) SHALL go out without the cap from the start: a short call's in the operator's own order, a code call's sorted by price. A capped call stopped by its own time limit SHALL NOT count towards the provider breaker (specs/server-admission-control).
 
@@ -894,6 +894,27 @@ A separate second attempt at a failed call (the safety check's, and a plan, draf
 #### Scenario: The refusal has nothing to do with the cap
 - **WHEN** a capped call is answered `401`, `402`, a `403` naming a spent key limit, or a `429` naming `openrouter_new_account`
 - **THEN** it is not sent again without the cap
+
+### Requirement: A silent provider is given up on
+The server SHALL end a model call's request when the provider sends no output within a limit set per price class: before the first output `WHIM_FIRST_OUTPUT_SHORT_MS` (default 15000) or `WHIM_FIRST_OUTPUT_CODE_MS` (default 45000), and between two pieces of output, or the last one and the end, `WHIM_OUTPUT_GAP_SHORT_MS` (default 15000) or `WHIM_OUTPUT_GAP_CODE_MS` (default 45000). Each SHALL be a positive integer, or startup fails naming the variable. Thinking and text are output; keep-alive comments and empty frames SHALL NOT be. Time the reader of the stream takes SHALL NOT count. The breaker probe, which has no price class, keeps its own time limit.
+
+Silence before any output SHALL be a failed call with `errorKind: 'timeout'`. Under a price cap the call SHALL first be sent once more without it, inside whatever time its caller has left, a short call in the operator's own provider order and a code call sorted by price. A gap after some output SHALL end the call as a dropped stream does (`errorKind: 'network'`), and SHALL NOT be sent again without the cap.
+
+#### Scenario: Silent under the cap, answered without it
+- **WHEN** a provider accepts a capped clarify call, sends only keep-alive comments, and the same call without the cap is answered
+- **THEN** the person gets the answer 15 seconds later, and one `price cap dropped` line carries `errorKind: 'timeout'`
+
+#### Scenario: Nobody answers a question
+- **WHEN** every provider accepts a clarify or rewrite call and stays silent
+- **THEN** the response is `503 provider_unavailable` after 30 seconds, not 60
+
+#### Scenario: Nobody answers a build
+- **WHEN** every provider accepts the plan's call and stays silent
+- **THEN** the pipeline sends the turn once more, and the run ends in one `failure` with code `provider_unavailable`
+
+#### Scenario: Slow is not silent
+- **WHEN** a provider sends one piece of thinking every 40 seconds while it writes code
+- **THEN** the call goes on
 
 ### Requirement: A temporary refusal is waited out, then asks to try again shortly
 The server SHALL treat a `402` whose `error.metadata.limit_source` is `openrouter_in_flight_budget` as temporary: the provider holds the estimated cost of running and just-finished calls against a share of the account's credit, and the call fits once they settle. It SHALL send the call again after the response's `Retry-After` (2 seconds when there is none, never under half a second), as often as needed while the waits together stay within the call's bound: 60 seconds for a plan, draft or repair, 20 for clarify and rewrite, 3 for the summary, none for the breaker probe, and the check's own deadline for the safety check (specs/content-policy). A wait that would pass the bound SHALL NOT start. Each wait SHALL log `waiting for in-flight budget` with the role, model and `waitMs`, and SHALL end at once when the call is aborted.

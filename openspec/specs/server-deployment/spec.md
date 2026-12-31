@@ -408,8 +408,8 @@ It SHALL never contact a deployed server, and it SHALL NOT run in any gate. A sm
 - **WHEN** a real-database run fails midway
 - **THEN** the script still deletes the `whim-loadtest-*` database it created and exits non-zero
 
-### Requirement: Limits, credit amounts and price caps are operator values
-`deploy/cloudrun/deploy.sh` SHALL forward every daily limit on builds, clarify, rewrite and queued safety checks, the credit floors and alert threshold, and both price caps from the operator values file to the server, so changing one needs a config deploy and no code edit. The deploy scripts SHALL accept them all and set none by default, leaving the server's own defaults the one source.
+### Requirement: Limits, credit amounts, price caps and silence limits are operator values
+`deploy/cloudrun/deploy.sh` SHALL forward every daily limit on builds, clarify, rewrite and queued safety checks, the credit floors and alert threshold, both price caps and the four silence limits from the operator values file to the server, so changing one needs a config deploy and no code edit. The deploy scripts SHALL accept them all and set none by default, leaving the server's own defaults the one source.
 
 #### Scenario: A launch day
 - **WHEN** `~/.config/whim/deploy.env` sets `WHIM_LIMIT_GENERATIONS_PER_DAY=1000` and the operator runs `deploy/cloudrun/deploy.sh --tag <the serving commit>`

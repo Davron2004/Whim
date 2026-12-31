@@ -2044,6 +2044,12 @@ $0.0235 on average (12 real runs, 2026-12-22), about 90% of it in the one code-w
   ***The low cap on code rejected for now:*** it would save about 60%, but a draft would take about 100 s instead of 27 s.
 - **No repair after an unchanged file.** One benchmark build bought three repairs of the same length to within a token, almost certainly the same file. The rule for test-budget overruns (#176) is unchanged.
 - **The pages service runs at most one instance.**
+- **Amended 2026-12-30 (#275, #331): the silent-provider gap is closed.** A provider that sends no output for 15 s on a short call, or 45 s on a draft or
+  repair, is given up on, and the call goes out again without the cap (a short one in the operator's own order, a code one cheapest first). Thinking
+  is output; keep-alive comments are not. With no cap left to drop, the silence is a timeout: it counts towards the breaker, and a build sends the
+  turn once more. The same limits bound a gap in the middle of an answer, which ends the call as a dropped stream. The slowest first output
+  measured was 1.7 s on a short call and 1.1 s on a code one (134 calls to 2026-12-22, few of them on the cheap providers), so the limits are 9
+  and 40 times that: they cut a stuck provider, not a slow one. Code waits longer because a new try pays for a 15,000-token prompt again.
 
 ### 94. Every role runs `deepseek/deepseek-v4.1-flash-1214` `[DECIDED — owner, 2026-12-22; supersedes #69's "Keep both models"]`
 

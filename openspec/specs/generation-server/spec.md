@@ -239,7 +239,8 @@ value beside `provider.data_collection: 'deny'`, which every request carries; wh
 sent, and any other value SHALL fail configuration loading. The exception is a request sent without its price
 cap because the cap may be why the call failed (specs/generation-pipeline "Provider prices are capped per kind
 of call, and a cap never fails a request"): it SHALL carry `sort: 'price'` whatever the operator set, unset
-included, except a short call's separate second attempt, which keeps the operator's sort.
+included, except a short call resent after a provider's silence and a short call's separate second attempt,
+which keep the operator's sort.
 
 Every completion SHALL emit exactly one structured `model call` log line when its stream settles —
 completed, failed or aborted — carrying the call's role, the model id, the upstream provider when the stream
@@ -425,7 +426,7 @@ The generation server SHALL write a keepalive comment frame to a `POST /v1/gener
 - **THEN** no comment frame is written at open or after
 
 ### Requirement: A failed model call is classified and logged with its status and error kind
-The server SHALL give every model call that does not complete one closed `errorKind`: `server` (HTTP 5xx), `rate_limit` (429), `network` (transport or stream failure without status), `timeout` (signal aborted with a `TimeoutError` reason), `auth` (401), `credit` (a 402, or a 403 whose `error.metadata.limit_source` is `openrouter_key_limit`, `openrouter_guardrail_budget` or `openrouter_workspace_budget`), `in_flight_budget` (a 402 whose `limit_source` is `openrouter_in_flight_budget`), `client` (other 4xx), `output_limit` (the answer was cut off at the call's `max_tokens`), `cancelled` (signal aborted otherwise) or `other`. Its `model call` line SHALL carry `errorKind` and the HTTP `status` when there was one, and still no message content.
+The server SHALL give every model call that does not complete one closed `errorKind`: `server` (HTTP 5xx), `rate_limit` (429), `network` (transport or stream failure without status), `timeout` (signal aborted with a `TimeoutError` reason, or no first output within the call's silence limit), `auth` (401), `credit` (a 402, or a 403 whose `error.metadata.limit_source` is `openrouter_key_limit`, `openrouter_guardrail_budget` or `openrouter_workspace_budget`), `in_flight_budget` (a 402 whose `limit_source` is `openrouter_in_flight_budget`), `client` (other 4xx), `output_limit` (the answer was cut off at the call's `max_tokens`), `cancelled` (signal aborted otherwise) or `other`. Its `model call` line SHALL carry `errorKind` and the HTTP `status` when there was one, and still no message content.
 
 #### Scenario: A mid-stream 503 frame
 - **WHEN** a fake transport streams a few deltas and then a `data: {"error":{"code":503}}` frame
@@ -449,6 +450,10 @@ A model call SHALL count as an upstream failure exactly when its `errorKind` is 
 #### Scenario: A per-call timeout is upstream
 - **WHEN** a completion's signal is an `AbortSignal.timeout` that fires mid-stream
 - **THEN** the line carries `errorKind: 'timeout'` and the call is upstream
+
+#### Scenario: A silent provider is upstream
+- **WHEN** a provider accepts a completion with no price cap and sends no output within the call's silence limit
+- **THEN** the line has outcome failed and `errorKind: 'timeout'`, and the call is upstream
 
 #### Scenario: Auth and credit failures are not upstream
 - **WHEN** a call fails with `401`, and another with `402`

@@ -6,7 +6,8 @@
  */
 import { check, eq, caught, section } from './harness';
 import { captureLogs, withMessage } from './log-capture';
-import { REFUSED, answerResponse, refusedResponse } from './route-doubles';
+import { withFakeTime, type FakeTime } from './fake-time';
+import { REFUSED, answerResponse, heldOpenResponse, refusedResponse } from './route-doubles';
 import { Usage } from '@whim/contract';
 import {
   OpenRouterClient,
@@ -347,6 +348,7 @@ export async function runOpenRouterTests(): Promise<void> {
   await testProviderQuantizations();
   await testPriceCaps();
   await testCapIsNeverWhyACallFails();
+  await testSilentProvider();
   await testInFlightBudget();
   await testSpentLimits();
   await testCutOffAnswers();
@@ -958,12 +960,12 @@ type Provider = { sort?: string; max_price?: unknown };
 
 /** A client whose every request `answer` answers, given its `provider` object and its number from 0.
  *  Waits take no time and are kept in `waits`. */
-function answeringClient(answer: (provider: Provider, n: number) => Response | Promise<Response>, routing: ConstructorParameters<typeof OpenRouterClient>[1] = { sort: 'throughput', maxPrice: CAPS }) {
+function answeringClient(answer: (provider: Provider, n: number, signal: AbortSignal | null | undefined) => Response | Promise<Response>, routing: ConstructorParameters<typeof OpenRouterClient>[1] = { sort: 'throughput', maxPrice: CAPS }) {
   const sent: Provider[] = [];
   const waits: number[] = [];
   const fetchFn: FetchFn = async (_input, init) => {
     const { provider } = JSON.parse(init?.body as string) as { provider: Provider };
-    return answer(provider, sent.push(provider) - 1);
+    return answer(provider, sent.push(provider) - 1, init?.signal);
   };
   return { client: new OpenRouterClient(fetchFn, routing, async (ms) => { waits.push(ms); }), sent, waits };
 }
@@ -1029,6 +1031,112 @@ async function testCapIsNeverWhyACallFails(): Promise<void> {
     const err = await caught(() => drain(deltas));
     eq(`a call that times out ${afterFailure ? 'with no cap' : 'under a cap'}`, [modelFailureOf(err, signal).errorKind, isStoppedUnderPriceCap(err)], ['timeout', !afterFailure]);
   }
+}
+
+const KEEP_ALIVE = ': OPENROUTER PROCESSING\n\n';
+/** The provider has begun, with nothing to show for it yet. */
+const EMPTY_FRAME = 'data: {"id":"gen-silent","provider":"Mute","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}\n\n';
+const THINKING_FRAME = 'data: {"id":"gen-slow","choices":[{"index":0,"delta":{"reasoning":"hmm"},"finish_reason":null}]}\n\n';
+const TEXT_FRAME = 'data: {"id":"gen-slow","choices":[{"index":0,"delta":{"content":"a"},"finish_reason":null}]}\n\n';
+
+/** #275, #331: a provider that takes a call and then says nothing. */
+async function testSilentProvider(): Promise<void> {
+  section('OpenRouter wrapper — a provider that goes silent is given up on (#275, #331)');
+  const silence = { short: { firstOutputMs: 15_000, outputGapMs: 10_000 }, code: { firstOutputMs: 45_000, outputGapMs: 30_000 } };
+  const capped = { sort: 'throughput', maxPrice: CAPS, silence } as const;
+  const uncapped = { sort: 'throughput', silence } as const;
+
+  /** Runs one call whose every request `answer` answers, and says how it ended. */
+  const run = (
+    time: FakeTime,
+    answer: Parameters<typeof answeringClient>[0],
+    options: Partial<Parameters<OpenRouterClient['stream']>[0]>,
+    routing: ConstructorParameters<typeof OpenRouterClient>[1] = capped,
+  ) => {
+    const { client, sent } = answeringClient(answer, routing);
+    const capture = captureLogs();
+    const ended = outcomeOf(client, options).finally(() => capture.stop());
+    return { sent, capture, ended: () => time.settled(ended) };
+  };
+
+  for (const [priceClass, sort] of [['short', 'throughput'], ['code', 'price']] as const) {
+    await withFakeTime(async (time) => {
+      const limit = silence[priceClass].firstOutputMs;
+      let keepAlive: ((frame: string) => void) | undefined;
+      const { sent, capture, ended } = run(time, (provider, _n, signal) => {
+        if (!provider.max_price) return answerResponse('Hello', 'gen-second');
+        return heldOpenResponse(signal, [KEEP_ALIVE, EMPTY_FRAME], (send) => { keepAlive = send; });
+      }, { priceClass, role: 'generate' });
+      await time.pass(limit - 1000);
+      keepAlive?.(KEEP_ALIVE);
+      keepAlive?.(EMPTY_FRAME);
+      await time.pass(999);
+      eq(`${priceClass}: a silent provider under the cap has its full ${limit / 1000} s`, sent.length, 1);
+      await time.pass(1);
+      const { text, err, id } = await ended();
+      eq(`${priceClass}: ... then, keep-alives or not, the call is answered without the cap`, [text, err, id], ['Hello', undefined, 'gen-second']);
+      eq(`${priceClass}: ... sent the way a call that replaces a failed one is`, sent.map((p) => [p.sort, p.max_price !== undefined]), [['throughput', true], [sort, false]]);
+      eq(`${priceClass}: ... saying the silence is why the cap was dropped`, withMessage(capture, 'price cap dropped').map((r) => [r.priceClass, r.errorKind]), [[priceClass, 'timeout']]);
+      eq(`${priceClass}: ... with one completed model call line`, withMessage(capture, 'model call').map((r) => r.outcome), ['completed']);
+    });
+  }
+
+  // A provider that never sends even the response headers.
+  const noHeaders = (signal: AbortSignal | null | undefined): Promise<Response> =>
+    new Promise((_resolve, reject) => { signal?.addEventListener('abort', () => reject(signal.reason as Error), { once: true }); });
+  for (const [label, routing, answer, requests] of [
+    ['everyone is silent', capped, (signal: AbortSignal | null | undefined) => heldOpenResponse(signal), 2],
+    ['nobody even accepts the call', capped, noHeaders, 2],
+    ['there is no cap to drop', uncapped, noHeaders, 1],
+  ] as const) {
+    await withFakeTime(async (time) => {
+      const { sent, capture, ended } = run(time, (_p, _n, signal) => answer(signal), { priceClass: 'short', role: 'clarify' }, routing);
+      for (let i = 1; i <= requests; i++) {
+        await time.until(() => sent.length === i);
+        await time.pass(15_000);
+      }
+      const { err } = await ended();
+      eq(`${label}: it is sent ${requests} time(s), and fails as the provider timing out`, [sent.length, modelFailureOf(err)], [requests, { errorKind: 'timeout', upstream: true }]);
+      eq(`${label}: ... which counts towards the breaker`, isStoppedUnderPriceCap(err), false);
+      eq(`${label}: ... and is what the model call line says`, withMessage(capture, 'model call').map((r) => [r.outcome, r.errorKind]), [['failed', 'timeout']]);
+    });
+  }
+
+  for (const [label, frame] of [['thinking', THINKING_FRAME], ['text', TEXT_FRAME]] as const) {
+    await withFakeTime(async (time) => {
+      let send: ((frame: string) => void) | undefined;
+      const { sent, ended } = run(time, (_p, _n, signal) => heldOpenResponse(signal, [], (feed) => { send = feed; }), { priceClass: 'code' });
+      await time.pass(44_000);
+      send?.(frame);
+      await time.pass(29_000);
+      send?.(frame);
+      await time.pass(29_000);
+      send?.(KEEP_ALIVE);
+      await time.pass(1000);
+      const { err } = await ended();
+      eq(`${label} is output: a slow provider keeps going, until a 30 s gap ends it as a dropped stream, not sent again`, [sent.length, err instanceof OpenRouterNetworkError, modelFailureOf(err)], [1, true, { errorKind: 'network', upstream: true }]);
+    });
+  }
+
+  // The clock is the provider's alone: a phone that reads slowly holds the stream up by itself.
+  await withFakeTime(async (time) => {
+    const { client } = answeringClient(() => answerResponse('Hello'), capped);
+    const { deltas } = client.stream({ model: MODEL_ID, messages: [{ role: 'user', content: 'hi' }], priceClass: 'code' });
+    const reading = deltas[Symbol.asyncIterator]();
+    const first = await time.settled(reading.next());
+    await time.pass(600_000);
+    eq('a consumer that holds a delta for ten minutes still gets the end of the answer', [first.value, (await time.settled(reading.next())).done], [{ kind: 'text', text: 'Hello' }, true]);
+  });
+
+  await withFakeTime(async (time) => {
+    const person = new AbortController();
+    const { sent, capture, ended } = run(time, (_p, _n, signal) => heldOpenResponse(signal), { priceClass: 'short', signal: person.signal });
+    await time.pass(5000);
+    person.abort();
+    const { err } = await ended();
+    await time.pass(60_000);
+    eq('a person who leaves during the silence ends the call, and nothing more is sent', [sent.length, modelFailureOf(err, person.signal).errorKind, withMessage(capture, 'model call').map((r) => r.outcome)], [1, 'cancelled', ['aborted']]);
+  });
 }
 
 /** The temporary 402: waited out inside a bound, and never read as an empty account. */

@@ -79,6 +79,24 @@ export function answerResponse(text: string, id = 'gen-answer'): Response {
   return new Response(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
 }
 
+/** A `200` whose provider took the call and then holds the stream open: it sends `frames` and nothing
+ *  more until `signal` aborts, which fails the read as a real one does. `feed` receives a function
+ *  that sends one more frame. */
+export function heldOpenResponse(signal: AbortSignal | null | undefined, frames: readonly string[] = [], feed?: (send: (frame: string) => void) => void): Response {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (frame: string): void => controller.enqueue(encoder.encode(frame));
+      for (const frame of frames) send(frame);
+      feed?.(send);
+      const drop = (): void => controller.error(signal?.reason);
+      if (signal?.aborted) drop();
+      else signal?.addEventListener('abort', drop, { once: true });
+    },
+  });
+  return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
+
 /** The protocol level every `/v1` request declares (beta-1 D16), as the header a suite's request
  *  carries beside its device header. Without it the request edge answers `426`. */
 export const PROTOCOL_HEADERS: Readonly<Record<string, string>> = Object.freeze({ [PROTOCOL_HEADER]: String(PROTOCOL_LEVEL) });

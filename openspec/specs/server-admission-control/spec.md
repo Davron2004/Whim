@@ -367,6 +367,10 @@ The server SHALL keep one in-memory provider breaker per process, fed with the o
 - **WHEN** six calls to the clarify model fail with `503`, and separately a call to it completes while the breaker is open
 - **THEN** the first leaves the breaker closed and the second leaves it open, because only engineer-model calls count and reset it
 
+#### Scenario: Silence counts once no cap explains it
+- **WHEN** a call gets no output under its price cap and none without it (specs/generation-pipeline "A silent provider is given up on")
+- **THEN** the breaker counts one failure
+
 #### Scenario: Slow providers under a price cap do not open it
 - **WHEN** four calls under a price cap time out, and separately four calls without one do
 - **THEN** the first four leave the breaker closed and the second four open it
