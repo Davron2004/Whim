@@ -255,7 +255,10 @@ SHALL derive its verdict only from the harness's report. Error-severity runtime 
 candidate to repair. A run report whose containment verdict is negative SHALL end the run **immediately
 with a `failure` terminal event, consuming no repair attempt and feeding nothing back to the model** — the
 loop does not iterate on escape attempts. A truncated run SHALL be reported as such rather than treated as
-a pass. The pipeline SHALL NOT reimplement, approximate, or relax any part of the harness's containment,
+a pass: when its time budget is the only error, the run SHALL end at once with a `failure` that says it took
+too long, consuming no repair attempt, because no edit shortens a run; when another error stands beside it,
+that error goes to repair. A run whose sweep an action cap ended is not truncated: the pipeline SHALL log how
+many controls were pressed and how many were not, and SHALL NOT raise a diagnostic for it. The pipeline SHALL NOT reimplement, approximate, or relax any part of the harness's containment,
 gate, or page assembly.
 
 A run report whose containment verdict is **unobserved** — the harness heard no authenticated verdict at
@@ -353,6 +356,18 @@ channel.
 
 - **WHEN** a candidate's run exceeds the harness's total budget and the report is marked truncated
 - **THEN** the run does not deliver on that candidate
+
+#### Scenario: An overrun with no other error is not repaired
+
+- **WHEN** a candidate's only error diagnostic is `run_truncated` and repair attempts are left
+- **THEN** the run ends in one `failure` whose reason is "This took too long to make. Please try again.",
+  its ledger code is `run_overran`, and no repair prompt is built
+
+#### Scenario: A capped sweep is delivered
+
+- **WHEN** a candidate's report has no diagnostics and says its sweep was capped
+- **THEN** the run delivers that candidate without a repair, and one `run sweep capped` info line carries the
+  two counts
 
 #### Scenario: Forgery detail never reaches the model
 

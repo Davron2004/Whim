@@ -68,9 +68,11 @@ export interface SweepDiagnostic {
 }
 
 export interface SweepOptions {
-  /** Per-screen action cap (design D1's "per-screen cap") — bounds a single screen's sweep
-   *  independent of the run's global `totalBudgetMs`. Default `DEFAULT_MAX_ACTIONS_PER_SCREEN`. */
+  /** Per-screen action cap (design D1's "per-screen cap") — keeps one busy screen from spending
+   *  the whole run's actions. Default `DEFAULT_MAX_ACTIONS_PER_SCREEN`. */
   maxActionsPerScreen?: number;
+  /** Action cap for the whole run, across its screens. Default `DEFAULT_MAX_ACTIONS_PER_RUN`. */
+  maxActionsPerRun?: number;
   /** Fixed canonical text typed into every `TextInput` (spec: "type canonical values"). */
   canonicalText?: string;
   /** Fixed canonical number typed into every `NumberInput`. */
@@ -80,10 +82,6 @@ export interface SweepOptions {
 export interface SweepResult {
   declaredScreens: string[];
   visitedScreens: string[];
-  /** `true` iff any screen's sweep hit `maxActionsPerScreen` while unvisited fingerprints
-   *  remained (spec: "A truncated sweep SHALL be marked in the report, never silently reported
-   *  as complete"). */
-  truncated: boolean;
   diagnostics: SweepDiagnostic[];
   perScreenMs: Record<string, number>;
   /** Toasts the sweep waited out in the whole run: an audit field, not part of the report. */
@@ -93,14 +91,21 @@ export interface SweepResult {
   actionsLog: SweptElement[];
   /** The declared screens only the cold-mount pass covered: a subset of `visitedScreens`. */
   coldMountedScreens: string[];
-  /** Whole-run counts: actions taken, fingerprints never acted on, actions that failed. */
+  /** Whole-run counts: actions taken, fingerprints never acted on, actions that failed, and
+   *  whether an action cap left some of them. */
   sweep: SweepCounts;
 }
 
 export const DEFAULT_MAX_ACTIONS_PER_SCREEN = 40;
 
+/** Below what `DEFAULT_RUN_BUDGETS.totalBudgetMs` (45 s) covers, so an app's size alone never ends
+ *  its run on the clock. Measured on the 22 stored flowbench apps (issue #176): an action costs about
+ *  0.6 s, and 0.8 s on average in the slowest app, which is also the one that needs the most, 41. */
+export const DEFAULT_MAX_ACTIONS_PER_RUN = 45;
+
 interface ResolvedSweepOptions {
   maxActionsPerScreen: number;
+  maxActionsPerRun: number;
   canonicalText: string;
   canonicalNumber: number;
 }
@@ -108,6 +113,7 @@ interface ResolvedSweepOptions {
 function resolveOptions(opts?: SweepOptions): ResolvedSweepOptions {
   return {
     maxActionsPerScreen: opts?.maxActionsPerScreen ?? DEFAULT_MAX_ACTIONS_PER_SCREEN,
+    maxActionsPerRun: opts?.maxActionsPerRun ?? DEFAULT_MAX_ACTIONS_PER_RUN,
     canonicalText: opts?.canonicalText ?? 'synthrun-probe',
     canonicalNumber: opts?.canonicalNumber ?? 7,
   };
@@ -643,13 +649,14 @@ export interface SweepAccumulator {
   perScreenMs: Record<string, number>;
   /** Every fingerprint acted on, in execution order. */
   actionsLog: SweptElement[];
-  truncated: boolean;
+  /** An action cap ended some screen's sweep with unvisited fingerprints left on it. */
+  capped: boolean;
   diagnostics: SweepDiagnostic[];
   ledger: SweepLedger;
 }
 
 export function newSweepAccumulator(): SweepAccumulator {
-  return { declared: [], visited: new Set<string>(), coldMounted: [], perScreenMs: {}, actionsLog: [], truncated: false, diagnostics: [], ledger: newLedger() };
+  return { declared: [], visited: new Set<string>(), coldMounted: [], perScreenMs: {}, actionsLog: [], capped: false, diagnostics: [], ledger: newLedger() };
 }
 
 /** The sweep's counts so far: `blocked` is what has been seen and not acted on yet, which for a
@@ -660,6 +667,7 @@ export function sweepCountsOf(acc: SweepAccumulator): SweepCounts {
     actions: acc.actionsLog.length,
     blocked: [...ledger.seen].filter((key) => !ledger.acted.has(key) && !ledger.retired.has(key)).length,
     failedActions: ledger.failedActions,
+    capped: acc.capped,
   };
 }
 
@@ -670,20 +678,12 @@ export function sweepResultOf(acc: SweepAccumulator): SweepResult {
     declaredScreens: [...acc.declared],
     visitedScreens: [...acc.visited],
     coldMountedScreens: [...acc.coldMounted],
-    truncated: acc.truncated,
     diagnostics: [...acc.diagnostics],
     perScreenMs: { ...acc.perScreenMs },
     toastWaits: acc.ledger.toastWaits,
     actionsLog: [...acc.actionsLog],
     sweep: sweepCountsOf(acc),
   };
-}
-
-interface ScreenSweepOutcome {
-  truncated: boolean;
-  /** The resolved screen name once an in-sweep action changed it (nav-aware traversal), else
-   *  `null` (the screen's own sweep ran to no-unvisited-fingerprints or its action cap). */
-  navigatedTo: string | null;
 }
 
 /** One declared screen's sweep progress, kept across visits: a screen left by navigation and
@@ -786,15 +786,17 @@ async function act(frame: Frame, screenName: string, el: SweptElement, progress:
 }
 
 /** Sweeps ONE currently-rendered screen: group-then-sorted-fingerprint order, one action per
- *  fingerprint, re-enumerate after every action, stop on no-actionable-fingerprint / the per-screen
- *  cap / a detected navigation (spec requirement + design D1/D2). `progress` carries the screen's
- *  earlier visits. Everything it does is booked into `acc` as it goes, so a run killed mid-screen
+ *  fingerprint, re-enumerate after every action, stop on no-actionable-fingerprint / an action cap
+ *  (the screen's or the run's) / a detected navigation (spec requirement + design D1/D2). Returns the
+ *  name of the screen an action navigated to, else `null`. `progress` carries the screen's earlier
+ *  visits. A cap already reached on entry still has the screen enumerated, so what it holds is
+ *  counted. Everything it does is booked into `acc` as it goes, so a run killed mid-screen
  *  still reports the actions and time spent here.
  *
  *  A pass that finds nothing to act on while unvisited fingerprints remain goes round the loop once
  *  more, with no action spent: the page may have moved on since that first look (a toast left, a
  *  sheet finished sliding), and a toast showing is waited for first (`awaitToastGone`). A second
- *  empty pass in a row ends the screen, not truncated. A `Modal` backdrop dismissal is followed by a
+ *  empty pass in a row ends the screen, not capped. A `Modal` backdrop dismissal is followed by a
  *  wait for that Modal to leave (`awaitBackdropGone`) before the next enumeration, so a control it
  *  covered is booked as blocked only if the Modal is still open after the wait.
  *
@@ -811,7 +813,7 @@ async function sweepOneScreen(
   budgets: RunBudgets,
   opts: ResolvedSweepOptions,
   acc: SweepAccumulator,
-): Promise<ScreenSweepOutcome> {
+): Promise<string | null> {
   const startedAt = Date.now();
   const spentBefore = acc.perScreenMs[screenName] ?? 0;
   const stamp = (): void => {
@@ -820,7 +822,7 @@ async function sweepOneScreen(
   stamp();
   let retried = false;
 
-  while (progress.actions < opts.maxActionsPerScreen) {
+  while (progress.actions < opts.maxActionsPerScreen && acc.actionsLog.length < opts.maxActionsPerRun) {
     await awaitMotionStill(frame, budgets.actionHardCapMs);
     const elements = await enumerateInteractiveElements(frame);
     noteSeen(acc.ledger, screenName, elements, progress);
@@ -828,7 +830,7 @@ async function sweepOneScreen(
     if (next === null) {
       if (retried || orderUnvisited(elements, progress).length === 0) {
         stamp();
-        return { truncated: false, navigatedTo: null };
+        return null;
       }
       retried = true;
       await awaitToastGone(frame, acc.ledger);
@@ -848,16 +850,16 @@ async function sweepOneScreen(
     const info = await awaitSettledScreen(frame).catch((): ScreenInfo => ({ declared: [], mounted: [screenName], current: screenName }));
     if (info.current && info.current !== screenName) {
       stamp();
-      return { truncated: false, navigatedTo: info.current };
+      return info.current;
     }
     if (next.kind === 'modal-backdrop') await awaitBackdropGone(frame, next);
   }
 
   const remaining = await enumerateInteractiveElements(frame).catch(() => [] as SweptElement[]);
   noteSeen(acc.ledger, screenName, remaining, progress);
-  const truncated = sortedUnvisited(remaining, progress).length > 0;
+  if (sortedUnvisited(remaining, progress).length > 0) acc.capped = true;
   stamp();
-  return { truncated, navigatedTo: null };
+  return null;
 }
 
 /** The navigation-stack depth the SDK last announced (`__whimNavDepth`, relayed by the outer
@@ -983,10 +985,9 @@ async function sweepLive(
     acc.visited.add(name);
     const screenProgress = progress.get(name) ?? newScreenProgress();
     progress.set(name, screenProgress);
-    const outcome = await sweepOneScreen(frame, name, screenProgress, obs, budgets, opts, acc);
-    if (outcome.truncated) acc.truncated = true;
-    if (outcome.navigatedTo) {
-      currentName = outcome.navigatedTo;
+    const navigatedTo = await sweepOneScreen(frame, name, screenProgress, obs, budgets, opts, acc);
+    if (navigatedTo) {
+      currentName = navigatedTo;
       continue;
     }
     // This screen is done: return to the one below it, as the system back button would, so a
@@ -1043,8 +1044,7 @@ export async function sweepApp(
     acc.perScreenMs[name] = 0;
     try {
       const coldFrame = await coldMountScreen(ctx, obs, source, name, budgets);
-      const outcome = await sweepOneScreen(coldFrame, name, newScreenProgress(), obs, budgets, resolved, acc);
-      if (outcome.truncated) acc.truncated = true;
+      await sweepOneScreen(coldFrame, name, newScreenProgress(), obs, budgets, resolved, acc);
     // eslint-disable-next-line no-restricted-syntax -- intentional: best-effort — the unreachable_screen diagnostic already recorded the failure, so move on rather than abort the sweep.
     } catch {
       // best-effort (a cold-mount build/deliver failure still leaves the unreachable_screen

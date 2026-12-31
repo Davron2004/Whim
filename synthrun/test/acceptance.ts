@@ -1202,7 +1202,7 @@ async function testSweep(): Promise<void> {
       try {
         await awaitMount(obs, mergeBudgets({ mountBudgetMs: 3000 }));
         const result = await sweepApp(ctx, obs, FIXTURE_MINT_ONE, sweepBudgets);
-        ok(result.truncated === false, `the sweep did not hit the per-screen action cap (got truncated=${result.truncated})`);
+        ok(result.sweep.capped === false, `the sweep did not hit an action cap (${JSON.stringify(result.sweep)})`);
         ok(result.actionsLog.length === 2, `exactly two actions were performed — Mint then the state-minted Extra (got ${result.actionsLog.length})`);
         ok(result.actionsLog[0]?.label === 'Mint', `the first action was Mint (got ${result.actionsLog[0]?.label})`);
         ok(result.actionsLog[1]?.label === 'Extra', `the second (newly-minted) action was Extra (got ${result.actionsLog[1]?.label})`);

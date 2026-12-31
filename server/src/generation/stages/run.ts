@@ -106,23 +106,24 @@ export function createRunStage(runCandidate: RunCandidate): RunStage {
 
       const diagnostics: Diagnostic[] = report.diagnostics.map(toWireDiagnostic);
 
-      // Truncation is never a silent pass (spec "Truncation is not a pass"). The harness's own
-      // total-budget watchdog already appends a `run_truncated` diagnostic when IT fires; a
-      // per-screen sweep truncation (`synthrun/sweep.ts`'s `SweepResult.truncated`) does not —
-      // cover that gap here so a truncated sweep can never look like a clean candidate to the
-      // machine's errors-block gate.
+      // Truncation is never a silent pass (spec "Truncation is not a pass"). The harness appends a
+      // `run_truncated` diagnostic whenever its total budget fires; a report that says `truncated`
+      // without one still gets it here, so it can never look like a clean candidate to the machine's
+      // errors-block gate. A sweep an action cap ended is a finished run, not a truncated one: it is
+      // coverage (`sweepCap`), and the machine only logs it.
       if (report.truncated && !diagnostics.some((d) => d.kind === 'run_truncated')) {
         diagnostics.push({
           kind: 'run_truncated',
           severity: 'error',
-          message: 'the run was truncated before every interactive element was swept',
-          hint: 'the candidate likely has more interactive surface than the harness budget covers — simplify the screen or split it up',
+          message: 'the run was stopped by its time budget before it had finished',
+          hint: 'look for work that keeps the app busy and never settles',
         });
       }
 
       const manifest = requireManifest(input.manifest);
       const record = assembleRecord(input.source, manifest, input.build);
-      return { contained: true, diagnostics, record, ...(rerunOf ? { rerunOf } : {}) };
+      const { actions, blocked, capped } = report.sweep;
+      return { contained: true, diagnostics, record, ...(rerunOf ? { rerunOf } : {}), ...(capped ? { sweepCap: { actions, blocked } } : {}) };
     },
   };
 }

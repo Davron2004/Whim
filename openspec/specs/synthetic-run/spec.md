@@ -12,7 +12,7 @@ forge; every watchdog outcome is an explicitly named diagnostic, never a silent 
 
 ### Requirement: One candidate in, one deterministic run report out
 
-The harness SHALL expose a library entry point that accepts one candidate TypeScript source string (the H1b bundle contract: single file importing only `vc-sdk`) plus options (budgets, concurrency handle), and returns a run report containing: the diagnostics list, the containment verdict, per-stage timings (build, boot, mount→paint, sweep, per-screen), the syscall/cue invocation trace, the screens declared, visited and cold-mounted, the sweep's counts (actions taken, fingerprints blocked, actions failed), and the applied budget values. Given the same candidate source and options, the sweep SHALL be deterministic: fixed canonical input values, a fixed group-then-sorted-fingerprint action order, no random or wall-clock-dependent branching in the driver. The one exception is a control lying under a toast, which is reached or not according to when the toast leaves.
+The harness SHALL expose a library entry point that accepts one candidate TypeScript source string (the H1b bundle contract: single file importing only `vc-sdk`) plus options (budgets, concurrency handle), and returns a run report containing: the diagnostics list, the containment verdict, per-stage timings (build, boot, mount→paint, sweep, per-screen), the syscall/cue invocation trace, the screens declared, visited and cold-mounted, the sweep's counts (actions taken, fingerprints blocked, actions failed, and whether an action cap left some of them), and the applied budget values. Given the same candidate source and options, the sweep SHALL be deterministic: fixed canonical input values, a fixed group-then-sorted-fingerprint action order, no random or wall-clock-dependent branching in the driver. The one exception is a control lying under a toast, which is reached or not according to when the toast leaves.
 
 The report's containment verdict SHALL be three-valued: `true` (a nonce-authenticated `probes` frame reported containment held), `false` (a nonce-authenticated `probes` frame reported a breach), and `null` (no authenticated verdict was ever observed — no `probes` frame arrived, or the one that arrived carried no boolean verdict). The harness SHALL NOT collapse `null` onto `false`, onto `true`, or onto any other single value: "we could not hear the guard" and "the guard said no" are distinct states at the report's type level, so a consumer that ignores the distinction fails to compile rather than silently reproducing the collapse.
 
@@ -116,9 +116,9 @@ The harness's own suite SHALL assert capability-level unreachability for each su
 
 Per rendered screen the harness SHALL enumerate interactive SDK elements from outside the realm, by evaluating in the candidate's frame at browser level, fingerprint each as (structural kind, accessible label, DOM path), and act on each fingerprint at most once: tap `Button`, `Card` and `ListItem`; tap each `SegmentedControl` option, which is a button of its own; type canonical values into `TextInput` and `NumberInput`; choose an option of a `Picker`'s native `<select>` through the driver's select-option call, taking the first enabled option with a non-empty value that is not already selected; type a canonical date, time or date-time into a `DateInput`'s native input; toggle `Switch` and `Checkbox` on and off; click a `Slider`'s track at its low and high ends; dismiss a `Modal` by its backdrop. The kind is inferred from the element's DOM shape, not from a component name. The accessible label is the element's text, or its `aria-label` when it has no text. A wrapper that only hosts a native `<select>` or date input is not a fingerprint of its own, and neither is the SDK's toast host, a fixed `role="status"` region that is not a `Modal` backdrop.
 
-The harness SHALL wait for the quiet window before its first enumeration on a freshly mounted realm, at the initial mount and after each cold-mount, so a control that appears once a mount-time read resolves is enumerated. Before every enumeration it SHALL also wait, up to the action hard cap, until no finite animation is running in the candidate's frame, because the quiet window cannot see motion and a `Modal` sheet that is still sliding in reads as covered. An animation that never ends is not waited for. It SHALL re-enumerate after every action, and SHALL end a screen's sweep when no unvisited fingerprint can be acted on or when the per-screen action cap is reached. The total budget ends the whole run from outside the sweep. A screen that reaches the cap with unvisited fingerprints left SHALL mark the report truncated, never silently complete.
+The harness SHALL wait for the quiet window before its first enumeration on a freshly mounted realm, at the initial mount and after each cold-mount, so a control that appears once a mount-time read resolves is enumerated. Before every enumeration it SHALL also wait, up to the action hard cap, until no finite animation is running in the candidate's frame, because the quiet window cannot see motion and a `Modal` sheet that is still sliding in reads as covered. An animation that never ends is not waited for. It SHALL re-enumerate after every action, and SHALL end a screen's sweep when no unvisited fingerprint can be acted on or when an action cap is reached: the screen's own, or the whole run's. The run's cap SHALL be a fixed count below what the total budget covers, so that the size of an app never ends its run on the clock. A screen entered after the run's cap is spent is still mounted and enumerated, so its render failures and its controls are still reported. A cap that leaves unvisited fingerprints SHALL be reported in the sweep's counts as `capped`, which is coverage and never a diagnostic, never silently complete. The total budget ends the whole run from outside the sweep.
 
-A label that carries a running value mints a new fingerprint at the same DOM path on every press. The harness SHALL act on one DOM path of a screen at most three times however its label changes, a `Modal` backdrop excepted, and SHALL retire any further fingerprint at that path: it is not acted on, does not keep the screen's sweep open, does not mark the report truncated and is not counted as blocked.
+A label that carries a running value mints a new fingerprint at the same DOM path on every press. The harness SHALL act on one DOM path of a screen at most three times however its label changes, a `Modal` backdrop excepted, and SHALL retire any further fingerprint at that path: it is not acted on, does not keep the screen's sweep open, does not mark the sweep capped and is not counted as blocked.
 
 #### Scenario: State-minted elements are swept without looping
 
@@ -128,7 +128,12 @@ A label that carries a running value mints a new fingerprint at the same DOM pat
 #### Scenario: A control whose label carries a running value does not exhaust the cap
 
 - **WHEN** a card's label shows a count that rises each time the card is pressed
-- **THEN** the sweep presses that card three times, goes on to the screen's other fingerprints, and the report is not truncated
+- **THEN** the sweep presses that card three times, goes on to the screen's other fingerprints, and the sweep is not capped
+
+#### Scenario: A large healthy app passes with its coverage stated
+
+- **WHEN** a candidate with two screens of 40 working buttons each is run with the default budgets
+- **THEN** the sweep enters both screens and stops at the run's action cap, the report is `ok` and not truncated, and its sweep counts say `capped` and how many controls were left
 
 #### Scenario: A toast is not dismissed as a Modal
 
@@ -182,7 +187,7 @@ An action that passes the test and still fails in the browser driver SHALL be co
 #### Scenario: Toast waits are bounded per run
 
 - **WHEN** every press on a screen raises a toast over the next unvisited button, more than twice in a row
-- **THEN** the sweep waits for a toast twice, ends the screen's sweep with the remaining buttons counted as blocked, and the report is not truncated
+- **THEN** the sweep waits for a toast twice, ends the screen's sweep with the remaining buttons counted as blocked, and the sweep is not capped
 
 #### Scenario: A screen whose remaining controls stay covered ends without a timeout
 
@@ -253,7 +258,7 @@ The mount wait SHALL end only on the authenticated `paint` frame, on the loader'
 
 Activity for the quiet window is every frame, console and CDP event the observers record, plus every capability call the host dispatches and every reply it returns, plus the sweep's own action at the moment the driver call returns, so a candidate that writes to storage and navigates when the write resolves is read after it navigated.
 
-The report's `truncated` flag SHALL be set in two cases: the total budget fired, which also records the `run_truncated` diagnostic, or a screen reached its action cap with unvisited fingerprints left, which records no diagnostic of its own. A consumer SHALL treat the flag, with or without the diagnostic, as an incomplete run and never as a pass.
+The report's `truncated` flag SHALL be set only when the total budget fired, which also records the `run_truncated` diagnostic. A consumer SHALL treat the flag, with or without the diagnostic, as an incomplete run and never as a pass. A sweep that an action cap ended is a complete run and does not set it.
 
 A run the total budget ended SHALL still report what the sweep had reached when it stopped: the declared, visited and cold-mounted screens, the per-screen timings and the sweep counts. A truncated report that reads as if nothing was swept hides how far the run got. The action in flight when the page was killed may be counted as failed.
 

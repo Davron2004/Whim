@@ -22,7 +22,7 @@ export function fakeReport(overrides: Partial<RunReport>): RunReport {
     timings: { buildMs: 0, bootMs: 0, mountToPaintMs: 0, sweepMs: 0, perScreenMs: {} },
     trace: [],
     screens: { declared: [], visited: [], coldMounted: [] },
-    sweep: { actions: 0, blocked: 0, failedActions: 0 },
+    sweep: { actions: 0, blocked: 0, failedActions: 0, capped: false },
     budgets: EMPTY_BUDGETS,
     ...overrides,
   };

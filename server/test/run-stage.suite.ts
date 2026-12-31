@@ -251,8 +251,7 @@ async function testForgeryDetailNeverCrossesTheAdapter(): Promise<void> {
 async function testTruncationIsNotAPass(): Promise<void> {
   section('RunStage — truncation is never a silent pass');
 
-  // A per-screen sweep truncation carries NO diagnostic from the harness itself
-  // (`synthrun/sweep.ts`'s `SweepResult.truncated` is a bare flag) — the adapter must synthesize one.
+  // The harness pairs `truncated` with a diagnostic; a report that did not must still not pass.
   const truncatedNoDiag = fakeReport({ truncated: true, diagnostics: [] });
   const outcome1 = await createRunStage(stubRunCandidate(truncatedNoDiag)).run({ source: 's', manifest: A_MANIFEST, build: { bundle: 'b' } });
   check('truncated candidates still resolve contained:true (the MACHINE decides pass/repair, never the stage)', outcome1.contained === true);
@@ -277,6 +276,16 @@ async function testTruncationIsNotAPass(): Promise<void> {
   const outcome3 = await createRunStage(stubRunCandidate(clean)).run({ source: 's', manifest: A_MANIFEST, build: { bundle: 'b' } });
   if (outcome3.contained) {
     check('red-check: a clean report never gets a spurious run_truncated diagnostic', !outcome3.diagnostics.some((d) => d.kind === 'run_truncated'));
+    check('a sweep no cap ended carries no sweepCap', !('sweepCap' in outcome3));
+  }
+
+  // A sweep an action cap ended is coverage about a finished run, not a truncation (#176).
+  const capped = fakeReport({ sweep: { actions: 45, blocked: 35, failedActions: 0, capped: true } });
+  const outcome4 = await createRunStage(stubRunCandidate(capped)).run({ source: 's', manifest: A_MANIFEST, build: { bundle: 'b' } });
+  check('a capped sweep is contained:true', outcome4.contained === true);
+  if (outcome4.contained) {
+    eq('a capped sweep adds no diagnostic', outcome4.diagnostics, []);
+    eq('and its counts travel for the log', outcome4.sweepCap, { actions: 45, blocked: 35 });
   }
 }
 

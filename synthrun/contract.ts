@@ -173,6 +173,10 @@ export interface SweepCounts {
   /** Actions that passed the hit test and still failed in the browser driver. For a run the total
    *  budget killed, the action in flight when the page was closed may be counted here. */
   failedActions: number;
+  /** An action cap (the screen's or the run's) left fingerprints it had enumerated unvisited. A
+   *  statement of coverage about a run that finished, never a fault: the candidate has more controls
+   *  than one run presses. */
+  capped: boolean;
 }
 
 /** The phase that kept a containment verdict from being observed, taken from the channel the first
@@ -214,10 +218,9 @@ export interface RunReport {
    *  no byte of a forged frame reaches this or any other report field, any diagnostic, any log
    *  line, or any model-facing path. */
   forgeries: ForgeryTally;
-  /** The run is incomplete. Set when the total wall-clock budget fired (the page was killed
-   *  mid-run; a `run_truncated` diagnostic is recorded too) OR when a screen reached its
-   *  per-screen action cap with unvisited fingerprints left (no diagnostic of its own). A consumer
-   *  treats either as an incomplete run, never a pass. */
+  /** The run is incomplete: the total wall-clock budget fired and the page was killed mid-run (a
+   *  `run_truncated` diagnostic is recorded too). A consumer never treats it as a pass. A sweep that
+   *  an action cap ended is a finished run: see `sweep.capped`. */
   truncated: boolean;
   timings: StageTimings;
   trace: TraceEntry[];
