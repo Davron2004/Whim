@@ -161,6 +161,7 @@ The outer runtime page SHALL carry its own CSP with `frame-src 'none'` and `chil
 
 ### Requirement: Every ending of a bundle gets a verdict
 The loader SHALL run the trusted containment probes and post their nonce-authenticated verdict once for every bundle whose script it inserted, however that script ended: mounted, thrown, not compiled, no app exported, or a failed mount. The loader decides this itself after the script returns; the verdict MUST NOT depend on the bundle reaching any line of its own, and MUST NOT be computed before the bundle's script has ended.
+What the loader calls to post the paint and the verdict SHALL be captured before app code runs. An app can still keep its realm from ever finishing, so a verdict that does not arrive SHALL be treated as a failure and never as a pass.
 A bundle that mounted nothing SHALL also be reported by one authenticated fatal `error` frame, whatever app code did to the window's error event. A realm whose script seal did not take gets no verdict, because no app code ran in it.
 
 #### Scenario: A bundle throws at module scope
@@ -170,6 +171,10 @@ A bundle that mounted nothing SHALL also be reported by one authenticated fatal 
 #### Scenario: The verdict of a bundle that threw is measured
 - **WHEN** a bundle throws at module scope in a realm where a counted probe fails
 - **THEN** the `probes` frame reports `contained: false`
+
+#### Scenario: A bundle replaces a built-in the loader uses
+- **WHEN** app code replaces `Math.round` or the page's clock after it has rendered
+- **THEN** the `paint` frame still arrives with a measured time, and the `probes` frame after it
 
 #### Scenario: A bundle calls the loader's entry point early
 - **WHEN** app code calls `__whimAfterBundle` before its own script has ended

@@ -48,6 +48,9 @@
   const isArray = Array.isArray;
   const promiseThen = Promise.prototype.then;
   const nextFrame = window.requestAnimationFrame;
+  const round = Math.round;
+  const clock = window.performance;
+  const clockNow = clock.now;
   const eventSource = ownDescriptor(MessageEvent.prototype, 'source').get;
   const eventData = ownDescriptor(MessageEvent.prototype, 'data').get;
   const React = window.React;
@@ -61,7 +64,7 @@
   }
 
   function now() {
-    return window.performance?.now ? window.performance.now() : Date.now();
+    return apply(clockNow, clock, []);
   }
   const T0 = now();
 
@@ -341,7 +344,7 @@
       apply(nextFrame, window, [function () {
         if (paint) {
           const T1 = now();
-          post('paint', { generation: gen, mountToFirstPaintMs: Math.round((T1 - T0) * 100) / 100, appName: paint.appName });
+          post('paint', { generation: gen, mountToFirstPaintMs: round((T1 - T0) * 100) / 100, appName: paint.appName });
         }
         reportVerdict(gen);
       }]);
