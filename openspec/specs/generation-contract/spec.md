@@ -6,9 +6,7 @@ The shared wire contract between the Whim device and the harness server: zod sch
 diagnostics envelope, the wire app record, and usage shapes. It is the single source of truth
 for every shape crossing the device↔server wire — consumed by the server now, and by the device
 prompt flow (#7), the static checks (#9), and evals (#12) later.
-
 ## Requirements
-
 ### Requirement: Shared wire-contract package
 The repo SHALL provide an npm workspace `contract/` (package `@whim/contract`) that is the
 single source of truth for every shape crossing the device↔server wire. Schemas SHALL be zod
@@ -63,9 +61,9 @@ The exchange SHALL be unary request/response. No clarify event, clarify stage me
 - **THEN** neither mentions clarification
 
 ### Requirement: Generation request and rewrite shapes
-The contract SHALL define `GenerateRequest` (`prompt`, optional `clarifications`, optional `app` carrying the current `source`, the
+The contract SHALL define `GenerateRequest` (`prompt`, optional `clarifications`, optional `name`, optional `app` carrying the current `source`, the
 `manifest`, the `schema`, the `appliedSchema` and the `declaredFields` for the edit flow — full re-send per Model 1, never wire
-diffs) and `RewriteRequest`/`RewriteResponse` (`prompt` plus optional `clarifications` and optional `app` in, `rewrittenPrompt` plus optional `plan` out).
+diffs) and `RewriteRequest`/`RewriteResponse` (`prompt` plus optional `clarifications` and optional `app` in, `rewrittenPrompt` plus optional `name` and optional `plan` out).
 
 `clarifications` SHALL be an optional list of `{ id, question, choices, other?, decide? }` entries — the answers the user gave to the clarify exchange's questions, carried by value so the server holds no per-device state between calls. `choices` is the list of picked options (at most one for a `select: 'one'` question), `other` is the user's typed answer (1–200 characters), and `decide: true` means the user asked Whim to decide that question. An entry SHALL carry either `decide: true` with no choices and no `other`, or at least one choice or an `other`. Its absence and an empty list SHALL both mean "the user answered nothing", which is a legitimate, common state.
 
@@ -434,3 +432,19 @@ The `failure` event SHALL gain an optional `cause` from the closed vocabulary `p
 #### Scenario: An unknown cause is ignored
 - **WHEN** the device receives a `failure` whose `cause` is a value it does not know
 - **THEN** the event is read as a failure with no cause, and the Failure page behaves as it does for any other failure
+
+### Requirement: A new app's proposed name travels out and back
+`RewriteResponse.name` SHALL be the optional name the plan proposes for a new app, and `GenerateRequest.name` the optional name the person approved. Both SHALL be read by the one rule the device reads them by: one line without quotation marks, control, direction or other invisible characters, at most 24 characters, with at least one letter or digit. A value that isn't such a name SHALL be read as absent and SHALL NOT refuse the message. `name` SHALL mean nothing beside `GenerateRequest.app`. The field SHALL NOT raise the protocol level: a client that doesn't know it strips it, and a request without it is served as before.
+
+#### Scenario: A usable name
+- **WHEN** a message carries `name` as `“Pour\nTimer”`
+- **THEN** it is read as `Pour Timer`
+
+#### Scenario: Not a name
+- **WHEN** a message carries a `name` of 25 characters, an empty one, `null` or a number
+- **THEN** the message validates and carries no name
+
+#### Scenario: The released app
+- **WHEN** a client from before the field gets a rewrite response with a `name` and sends a generate request without one
+- **THEN** its plan and its build work as before, and the generator names the app
+
