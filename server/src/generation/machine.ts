@@ -879,7 +879,8 @@ export class GenerationMachine {
   ): AsyncGenerator<GenerationEvent, { text: string; aborted: boolean }> {
     const retries = label === 'plan' || label === 'generate' || label === 'repair' ? MODEL_TURN_RETRIES : 0;
     for (let resends = 0; ; resends++) {
-      const turn = yield* this.streamModelTurn(messages, roleSetting, label, resends > 0, signal, trace, state, emitTokens);
+      const call = { messages, roleSetting, label, afterFailure: resends > 0 };
+      const turn = yield* this.streamModelTurn(call, signal, trace, state, emitTokens);
       if (turn.ok) return { text: turn.text, aborted: turn.aborted };
       const resendable = isUpstreamModelFailure(turn.error) || (label === 'plan' && isOutputLimitError(turn.error));
       if (resends >= retries || signal?.aborted || !resendable) {
@@ -894,15 +895,13 @@ export class GenerationMachine {
   /** One model call of a turn: `runModelTurn`'s stream consumption, reporting a failure instead of
    *  throwing it so the turn can decide whether to resend. */
   private async *streamModelTurn(
-    messages: ModelMessage[],
-    roleSetting: RoleSetting,
-    label: ModelCallLabel,
-    afterFailure: boolean,
+    call: { messages: ModelMessage[]; roleSetting: RoleSetting; label: ModelCallLabel; afterFailure: boolean },
     signal: AbortSignal | undefined,
     trace: RunTrace | undefined,
     state: RunState,
     emitTokens: boolean,
   ): AsyncGenerator<GenerationEvent, TurnAttempt> {
+    const { messages, roleSetting, label, afterFailure } = call;
     const stream = this.deps.model.stream(
       { model: roleSetting.model, messages, reasoning: roleSetting.reasoning, role: label, afterFailure, logger: state.modelLog },
       signal,

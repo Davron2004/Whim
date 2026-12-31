@@ -683,11 +683,11 @@ export class OpenRouterClient {
             yield delta;
           }
           break;
-        } catch (thrown) {
+        } catch (error_) {
           // A refusal or a failure frame keeps its own class and status; anything else (the fetch or
           // a read failing) is wrapped as a transport error, which no cap can have caused.
-          const err = isTypedOpenRouterError(thrown) ? thrown : new OpenRouterNetworkError('OpenRouter: transport failed', thrown);
-          if (err === thrown && firstDeltaAt === undefined && (await readyToResend(err))) continue;
+          const err = isTypedOpenRouterError(error_) ? error_ : new OpenRouterNetworkError('OpenRouter: transport failed', error_);
+          if (err === error_ && firstDeltaAt === undefined && (await readyToResend(err))) continue;
           throw settleFailure(err);
         }
       }
