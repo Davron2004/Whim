@@ -1892,7 +1892,8 @@ function LauncherShell({
    *  entry point's place, carrying the continuation and the screen it replaced (`returnTo`), so
    *  declining knows where to land (design D5). */
   const openWithConsent = (continuation: ConsentContinuation) => {
-    advanceLegalFlow({ continuation, returnTo: screen, refused: false });
+    // An action taken while the age check runs unseen starts over from the screen the check was over.
+    advanceLegalFlow({ continuation, returnTo: isLegalStep(screen) ? screen.returnTo : screen, refused: false });
   };
 
   /**
