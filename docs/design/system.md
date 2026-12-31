@@ -477,7 +477,7 @@ Reanimated's `duration`/`dampingRatio` mode.
 2. **Start from what's on screen.** Read the presentation value, retarget the running spring with its
    velocity. Never restart from a stored value; never disable input while something moves.
    One exception: a sheet's native `Modal` takes every touch until its exit is visibly done (~0.66 s plain,
-   ~1.02 s anchored), so input comes back the frame the sheet is seen gone, never at the spring's end (#224).
+   ~1.02 s anchored), so input comes back the frame the sheet is seen gone, never at the spring's end.
    A sheet that is up always comes to rest with its card seen whole, or gone, whatever page, place, close
    or drag came while it moved; one still growing keeps the place it grows from when its page is replaced.
 3. **Same path out as in**, faster out: a morph opens with `morph`, closes with `smooth`.

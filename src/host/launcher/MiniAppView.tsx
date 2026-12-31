@@ -388,16 +388,24 @@ const clamp01 = (v: number) => {
   return Math.min(1, Math.max(0, v));
 };
 
+/** Whether a closing app's `bg` is within `points` of its tile on every side, or, under Reduce Motion,
+ *  has faded to `opacity`. */
+function closeWithin(k: number, at: TileAt | null, reduced: boolean, points: number, opacity: number): boolean {
+  'worklet';
+  if (reduced) return k <= opacity;
+  if (at === null) return false;
+  const span = Math.max(Math.abs(at.x), Math.abs(at.y), Math.abs(at.frameWidth - at.x - at.width), Math.abs(at.frameHeight - at.y - at.height));
+  return clamp01(k) * span <= points;
+}
+
 /** Whether the `bg` going back in, `k` of the way from the tile `at` to the stage, is drawn where it
  *  lands: faded out under Reduce Motion, else every edge within half a point of the tile's. Unmeasured,
  *  the `bg` is the whole stage (`shapeOf`), which is far from landed. */
 function closeLanded(k: number, at: TileAt | null, reduced: boolean): boolean {
   'worklet';
-  if (reduced) return k <= 1 / 255;
-  if (at === null) return false;
-  const span = Math.max(Math.abs(at.x), Math.abs(at.y), Math.abs(at.frameWidth - at.x - at.width), Math.abs(at.frameHeight - at.y - at.height));
-  return clamp01(k) * span <= 0.5;
+  return closeWithin(k, at, reduced, 0.5, 1 / 255);
 }
+
 const lerp = (a: number, b: number, p: number) => {
   'worklet';
   return a + (b - a) * p;
@@ -472,7 +480,22 @@ function useAppMorph({ morph, appId, frame, reduceMotion, look, failed }: MorphI
     latest.current?.onCovered();
   }, []);
   const veiled = useCallback(() => latest.current?.onVeiled(), []);
-  const closed = useCallback(() => latest.current?.onClosed(), []);
+  // The close waits for a finger that is on the `bg` (`BgTouches`): a view that goes away under one never
+  // hears it lift, and React Native then gives the next tap, wherever it lands, to no one. Lifting, it
+  // turns the app back out like any other tap there; a touch the system takes away lets the close end.
+  const [touch] = useState(() => ({ down: false, closeDue: false }));
+  const closed = useCallback(() => {
+    if (touch.down) touch.closeDue = true;
+    else latest.current?.onClosed();
+  }, [touch]);
+  const onBgTouch = useCallback((phase: BgTouch) => {
+    touch.down = phase === 'down';
+    if (touch.down) return;
+    const due = touch.closeDue;
+    touch.closeDue = false;
+    if (phase === 'tapped' && latest.current?.leaving === true) latest.current.onReopen();
+    else if (due) latest.current?.onClosed();
+  }, [touch]);
   useAnimatedReaction(
     () => grown.value >= 1,
     (now, before) => {
@@ -585,7 +608,7 @@ function useAppMorph({ morph, appId, frame, reduceMotion, look, failed }: MorphI
   const orbStyle = useAnimatedStyle(() => ({ opacity: orbShown.value }));
   // Fading out or faded, the orb takes no touch and is out of the accessibility tree.
   const orbOn = covered && !leaving;
-  return { shape: { grown, veil, tileAt, reduceMotion }, plateStyle, plateMove, labelMove, orbStyle, orbOn, moving };
+  return { shape: { grown, veil, tileAt, reduceMotion }, onBgTouch, plateStyle, plateMove, labelMove, orbStyle, orbOn, moving };
 }
 
 /** Where the app's `bg` is, `k` of the way from the tile `at` to the stage, and its corner radius;
@@ -612,8 +635,16 @@ const reachOf = (on: boolean) =>
     ? { pointerEvents: 'box-none' as const, accessibilityElementsHidden: false, importantForAccessibility: 'auto' as const }
     : { pointerEvents: 'none' as const, accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const };
 
-/** A touch on the app's `bg` while it comes out of its tile: it goes on growing. */
-const noTouch = () => undefined;
+/** A finger on the app's `bg` (`BgTouches`): put down, lifted as a tap, or gone without one (the system
+ *  took the touch, or the view went). */
+type BgTouch = 'down' | 'tapped' | 'lost';
+
+/** How near its tile a closing app's `bg` is, or how faint under Reduce Motion, when Home takes the
+ *  touches inside it: ~0.15 s before the close ends. */
+const TILE_TAKES_TOUCH = { points: 8, opacity: 0.1 };
+
+/** Farther than any screen is wide. */
+const OFF_STAGE = 100_000;
 
 /** The corner discs are drawn at this diameter and scaled uniformly to the corner's radius. */
 const CORNER_DISC = 64;
@@ -674,18 +705,30 @@ function Corner({ corner: [right, bottom], grown, veil, tileAt, reduceMotion, co
 /** What takes the touches inside the app's `bg` while Home is drawn under it (`AppMorph`): one view,
  *  untinted, moved and scaled over the stage as the `bg` is, so a touch lands on it wherever the `bg` is
  *  drawn on that frame and on Home everywhere else. Its corners are square: the `bg`'s rounded ones
- *  are at most a tile's. */
-function BgTouches({ grown, tileAt, reduceMotion, morph }: Readonly<Omit<BgShapeProps, 'veil' | 'color'> & { morph: AppMorph | undefined }>) {
+ *  are at most a tile's. It stays until a finger on it has lifted, though Home has gone from under it
+ *  (`on` false): see `closed` in `useAppMorph`. A close all but over (`TILE_TAKES_TOUCH`) leaves the
+ *  touches to Home: the tile does the same with a tap (`openFromHome`), and is still there after the
+ *  close has ended, when a touch on its way to this view would find it gone. */
+function BgTouches({ grown, tileAt, reduceMotion, on, leaving, onTouch }: Readonly<Omit<BgShapeProps, 'veil' | 'color'> & { on: boolean; leaving: boolean; onTouch: (phase: BgTouch) => void }>) {
   const place = useAnimatedStyle(() => {
+    if (leaving && closeWithin(grown.value, tileAt.value, reduceMotion, TILE_TAKES_TOUCH.points, TILE_TAKES_TOUCH.opacity)) return { transform: [{ translateX: OFF_STAGE }, { translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] };
     const s = shapeOf(clamp01(grown.value), tileAt.value, reduceMotion);
     return { transform: [{ translateX: s.x }, { translateY: s.y }, { scaleX: s.w / s.fw }, { scaleY: s.h / s.fh }] };
   });
-  if (morph?.homeUnder !== true) return null;
+  const [down, setDown] = useState(false);
+  const touched = (phase: BgTouch) => {
+    setDown(phase === 'down');
+    onTouch(phase);
+  };
+  useEffect(() => () => onTouch('lost'), [onTouch]);
+  if (!on && !down) return null;
   return (
     <Animated.View
       style={[styles.shapeBar, place]}
       onStartShouldSetResponder={() => true}
-      onResponderRelease={morph.leaving ? morph.onReopen : noTouch}
+      onResponderGrant={() => touched('down')}
+      onResponderRelease={() => touched('tapped')}
+      onResponderTerminate={() => touched('lost')}
       accessible={false}
       importantForAccessibility="no"
     />
@@ -830,7 +873,7 @@ export default function MiniAppView({
     return () => clearTimeout(cap);
   }, [slotKey, deliveredFor]);
   const look = openingLook(surface, { cap: slotKey !== null && capFor === slotKey, label: slotKey !== null && labelFor === slotKey });
-  const { shape, plateStyle, plateMove, labelMove, orbStyle, orbOn, moving } = useAppMorph({
+  const { shape, onBgTouch, plateStyle, plateMove, labelMove, orbStyle, orbOn, moving } = useAppMorph({
     morph,
     appId: installedApp.id,
     frame,
@@ -921,7 +964,7 @@ export default function MiniAppView({
           </Animated.View>
         ) : null}
       </Animated.View>
-      <BgTouches grown={shape.grown} tileAt={shape.tileAt} reduceMotion={shape.reduceMotion} morph={morph} />
+      <BgTouches grown={shape.grown} tileAt={shape.tileAt} reduceMotion={shape.reduceMotion} on={morph?.homeUnder === true} leaving={morph?.leaving === true} onTouch={onBgTouch} />
       <Animated.View style={[styles.layer, orbStyle]} {...reachOf(orbOn)}>
         <Orb appId={installedApp.id} {...orb} onOpen={onOpenSheet} />
       </Animated.View>
