@@ -47,6 +47,7 @@ function baseSnapshot(overrides: Partial<PreflightSnapshot> = {}): PreflightSnap
     platform: 'android',
     gitStatusPorcelain: '',
     nodeMajorVersion: 26,
+    requiredNodeMajorVersion: 26,
     jdkMajorVersion: 21,
     xcodebuildPresent: undefined,
     credentialFiles: [],
@@ -78,6 +79,14 @@ export async function run(): Promise<void> {
     assert(
       findings.length === 1 && findings[0].reason.includes('major version 22') && findings[0].fix.includes('Node 26'),
       `expected exactly one Node finding naming 22 and the Node 26 fix, got ${JSON.stringify(findings)}`,
+    );
+  });
+
+  await test('preflight: the major a release must run under is the one .nvmrc states, not a fixed one', () => {
+    const findings = evaluatePreflight(baseSnapshot({ requiredNodeMajorVersion: 28 }), PASS_OPTIONS);
+    assert(
+      findings.length === 1 && findings[0].reason === 'Node is major version 26, not 28' && findings[0].fix.includes('Node 28'),
+      `expected one Node finding asking for 28, got ${JSON.stringify(findings)}`,
     );
   });
 

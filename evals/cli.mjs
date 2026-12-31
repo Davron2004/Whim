@@ -37,6 +37,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { serverBundleTarget } from '../server/build.mjs';
+import { nodeTarget } from '../scripts/lib/node-major.mjs';
 
 const evalsDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(evalsDir, '..');
@@ -181,7 +182,7 @@ async function loadFacade() {
     bundle: true,
     platform: 'node',
     format: 'esm',
-    target: 'node26',
+    target: nodeTarget(),
     tsconfigRaw: '{}',
     logLevel: 'warning',
   });
