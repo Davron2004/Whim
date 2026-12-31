@@ -22,7 +22,7 @@ Request options for clarify, rewrite, generate and connectivity probes SHALL com
 
 ### Requirement: The first action that would send data asks for consent at that moment
 
-The launcher SHALL open the first-run sheet over the current screen, in place of the requested screen, whenever the user takes a data-sending action without a current grant. The data-sending actions are: the home composer; changing an app from its tile menu, from inside the running app or from History; and trying a failed or stopped attempt again. After the user agrees, the action they started SHALL continue as if consent had already existed, except that a change sent from inside a running mini-app closes that app when the sheet opens, so after agreeing it continues as a change made from Home (its Describe page, plan and Making page, and closing its Failure page lands on Home) rather than collapsing into the orb of a running app. Reattaching to a run that is already in flight sends nothing and SHALL NOT ask. Where another requirement of this capability says the consent screen opens for a data-sending action, the first-run sheet opens; the consent screen of "Settings shows consent and can review or turn it off" stays a full screen in review mode.
+The launcher SHALL open the first-run sheet over the current screen, in place of the requested screen, whenever the user takes a data-sending action without a current grant. The data-sending actions are: the home composer; changing an app from its tile menu, from inside the running app or from History; and trying a failed or stopped attempt again. After the user agrees, the action they started SHALL continue as if consent had already existed. A running mini-app a change is sent from SHALL stay open under every step of the ask (the age check and its held message, the terms and the consent), so after agreeing the change goes on to its plan over the app and ends in the orb. Reattaching to a run that is already in flight sends nothing and SHALL NOT ask. Where another requirement of this capability says the consent screen opens for a data-sending action, the first-run sheet opens; the consent screen of "Settings shows consent and can review or turn it off" stays a full screen in review mode.
 
 #### Scenario: Composer row on a fresh install
 
@@ -36,8 +36,8 @@ The launcher SHALL open the first-run sheet over the current screen, in place of
 
 #### Scenario: Agreeing on a change sent from inside a running app
 
-- **WHEN** a user with no grant sends a change from the Whim sheet of a running mini-app, the first-run sheet opens, and the user agrees
-- **THEN** the running app is already closed, the change continues as one made from Home, and closing its Failure page lands on Home
+- **WHEN** a user with no grant sends a change from the Whim sheet of a running mini-app, the first-run sheet opens over it, and the user agrees
+- **THEN** the change's plan opens over the same launch of the app with the words already sent, making it collapses the sheet into the orb, and closing its Failure page returns to the app
 
 #### Scenario: Agreeing continues a retry
 
@@ -91,12 +91,17 @@ Neither layer SHALL name any provider company or call the phone ID anonymous, an
 
 The first-run sheet SHALL grant consent only through its explicit agree action (`Agree to send descriptions`), an act separate from the terms checkbox: ticking the checkbox SHALL grant nothing, and the agree action SHALL NOT tick it. Its decline action (`Not now`), close, drag, scrim, system back, and any other exit SHALL grant nothing. Nothing on the sheet SHALL be pre-selected or implied as agreement. The grant SHALL be recorded with the consent version, apart from the terms acceptance and its version (see `terms-acceptance`), and no clarify, rewrite, generate or probe request SHALL be sent until every act that was due is recorded.
 
-Declining SHALL return the user to the screen that opened the sheet, or to Home when that screen was a running mini-app. After declining, every installed app SHALL still open, run, be copied, and show its history, and the next data-sending action SHALL ask again.
+Declining SHALL return the user to the screen that opened the sheet; when that was a running mini-app, to that app as it was left, with the typed words still in its Whim sheet. After declining, every installed app SHALL still open, run, be copied, and show its history, and the next data-sending action SHALL ask again.
 
 #### Scenario: Back declines
 
 - **WHEN** the user presses system back on the first-run sheet
 - **THEN** no grant and no acceptance are stored and the user returns to the screen that opened it
+
+#### Scenario: Declining over a running app returns to it
+
+- **WHEN** the user declines the first-run sheet opened by a change sent from a running mini-app
+- **THEN** the same launch of the app shows, with its state kept and nothing sent, and the Whim sheet still holds the words
 
 #### Scenario: Apps keep working after declining
 

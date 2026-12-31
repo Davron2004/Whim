@@ -1,9 +1,8 @@
 /**
- * consent-flow — the gate every data-sending entry point routes through, and where declining
- * lands (design D1/D2/D5; legal-surface-v2 design D5; spec ai-data-consent "The first action that
- * would send data asks for consent at that moment", "Permission is explicit and declining keeps
- * installed apps usable"; spec terms-acceptance "Terms are accepted in their own step before the
- * consent screen").
+ * consent-flow — the gate every data-sending entry point routes through (design D1/D2/D5;
+ * legal-surface-v2 design D5; spec ai-data-consent "The first action that would send data asks for
+ * consent at that moment", "Permission is explicit and declining keeps installed apps usable"; spec
+ * terms-acceptance "Terms are accepted in their own step before the consent screen").
  *
  * The flow is: data-sending action → the store age check (when the terms step is due and no age
  * outcome holds; legal-surface-v2 D11) → the terms step (if the terms aren't current) → the
@@ -25,16 +24,17 @@ import type { AgeGate } from './age-check';
 import type { DescribeScreen, PlanScreen } from './prompt-flow';
 
 /**
- * What a gated action resumes once the terms and consent are current. The five entry points (the
- * home composer, the tile menu's "Change it", the Whim sheet's change field, and the current
- * version's "Change it" in History all open compose; Retry on a failed/interrupted build re-runs a pending record) collapse to the
- * first two shapes. `resume` is the third: a request the server refused `consent_required`
+ * What a gated action resumes once the terms and consent are current. The home composer, the tile
+ * menu's "Change it" and the current version's "Change it" in History open `compose`. `change` is one
+ * sent from the Whim sheet: its words are written, so it goes on to the plan. `retry` re-runs a
+ * failed or interrupted build's pending record. `resume` is a request the server refused `consent_required`
  * (request-envelope) goes back to the flow step that sent it, exactly as it was — the typed
  * prompt, the answers and the plan rows included. `settings` is Settings' "Turn on AI features":
  * the flow grants through its own steps and ends back on Settings.
  */
 export type ConsentContinuation =
   | { kind: 'compose'; editing?: InstalledApp; text?: string }
+  | { kind: 'change'; editing: InstalledApp; text: string }
   | { kind: 'retry'; record: PendingBuildRecord }
   | { kind: 'resume'; screen: DescribeScreen | PlanScreen }
   | { kind: 'settings' };
@@ -45,9 +45,10 @@ export type LegalStep = 'age-check' | 'age-blocked' | 'terms' | 'consent';
 
 /**
  * One pass through the legal flow, carried unchanged from step to step. `continuation` is what the
- * last step resumes; `returnTo` is the screen the first step replaced, where declining either step
- * lands (`declineTarget`); `refused` marks a flow a `consent_required` refusal started, which
- * always ends on the consent screen and heads it with the permission line.
+ * last step resumes; `returnTo` is the screen the first step replaced, where declining any step
+ * lands; a running mini-app stays open under the flow (spec ai-data-consent "The first action that would
+ * send data asks for consent at that moment"). `refused` marks a flow a `consent_required` refusal
+ * started, which always ends on the consent screen and heads it with the permission line.
  */
 export interface LegalFlow<S> {
   readonly continuation: ConsentContinuation;
@@ -81,21 +82,4 @@ export function nextLegalStep(age: AgeGate, terms: TermsStatus, consent: Consent
  */
 export function consentGrantDue(consent: ConsentStatus, refused: boolean): boolean {
   return refused || consent.kind !== 'granted';
-}
-
-/** The minimal shape `declineTarget` needs from the screen that opened the legal flow — any
- *  caller's own richer screen type structurally satisfies this. */
-export interface ConsentReturnScreen {
-  readonly kind: string;
-}
-
-/**
- * Where declining (or system back) on the age check, the terms step or an ask-mode consent screen
- * returns to (spec "Declining SHALL return the user to the screen that opened the consent screen,
- * or to Home when that screen was a running mini-app"): the screen that opened the flow, UNLESS
- * that screen was a running mini-app (`kind: 'app'`) — a torn-down realm is never resumed, so that
- * one case goes Home instead.
- */
-export function declineTarget<S extends ConsentReturnScreen>(returnTo: S): S | { kind: 'home' } {
-  return returnTo.kind === 'app' ? { kind: 'home' } : returnTo;
 }

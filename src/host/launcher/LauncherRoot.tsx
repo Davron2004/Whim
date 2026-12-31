@@ -166,7 +166,7 @@ import { runAgeCheck, storedAgeGate, type AgeGate, type AgeHold, type Significan
 import { installedAgeSignal, installedSignificantUpdate } from './installed-age-signal';
 import { activeLegalLanguage, chooseLegalLanguage, type LegalLanguage } from './legal-language';
 import { deviceLocale as installedDeviceLocale } from './device-locale';
-import { consentGrantDue, declineTarget, nextLegalStep } from './consent-flow';
+import { consentGrantDue, nextLegalStep } from './consent-flow';
 import type { ConsentContinuation, LegalFlow } from './consent-flow';
 import { REFUSAL_RULES, refusalRemedy, refusalText, retryAtOf, serviceRefusalOf } from './service-refusal';
 import type { ServiceRefusal } from './service-refusal';
@@ -234,7 +234,7 @@ type Screen =
   // The legal flow (legal-surface-v2 design D5; `consent-flow.ts`): the terms step, then the
   // ask-mode consent screen, each open in place of a data-sending action taken without a current
   // terms acceptance / consent grant. Both carry the flow (`LegalFlow`): the continuation to
-  // resume, the screen the flow replaced (`returnTo`, read by `declineTarget`), and `refused` — a
+  // resume, the screen the flow replaced (`returnTo`, where declining lands), and `refused` — a
   // `consent_required` refusal started it (request-envelope), not an entry point.
   // `age` comes first while the terms step is due (legal-surface-v2 D11; spec store-age-signals):
   // the store's age signal is being read (no `held`), or it held the user (`held`: why, which
@@ -304,12 +304,36 @@ function overApp(screen: Screen): screen is Extract<Screen, { kind: 'describe' |
   return screen.kind === 'describe' || screen.kind === 'plan' || screen.kind === 'failure';
 }
 
-/** The running app a change's page sits over (`overApp`): the app the Whim sheet sent the change from,
+/** A step of the legal flow: the store age check, the terms, or the consent ask. */
+type LegalScreen = Extract<Screen, LegalFlow<Screen>>;
+
+function isLegalStep(screen: Screen): screen is LegalScreen {
+  return 'returnTo' in screen;
+}
+
+/** The app `screen` can show over while it runs, by id: the one a change's page (`overApp`) changes.
+ *  A step of the legal flow stands where the screen it replaced stood. */
+function appIdOver(screen: Screen): string | undefined {
+  if (isLegalStep(screen)) return screen.returnTo.kind === 'app' ? screen.returnTo.app.id : appIdOver(screen.returnTo);
+  return overApp(screen) ? screen.editing?.id : undefined;
+}
+
+/** The running app a change's page sits over (`appIdOver`): the app the Whim sheet sent the change from,
  *  or whose failed change the toast's See why opened (`under`), while the page is for that app. The
  *  app keeps running under the sheet, and the shell is laid out as over the app. `null` anywhere else. */
 function appUnder(screen: Screen, under: AppScreen | null): AppScreen | null {
-  if (under === null || !overApp(screen)) return null;
-  return screen.editing?.id === under.app.id ? under : null;
+  return under !== null && appIdOver(screen) === under.app.id ? under : null;
+}
+
+/** Whether the held-age message shows over a running app (`running`). It is a full screen: it covers the
+ *  app, orb and all. */
+function heldOver(screen: Screen, running: AppScreen | null): boolean {
+  return running !== null && screen.kind === 'age' && screen.held !== undefined;
+}
+
+/** The screen that reaches the window's top edge, whose colours the status bar reads on. */
+function topScreen(screen: Screen, running: AppScreen | null): Screen {
+  return heldOver(screen, running) ? screen : running ?? screen;
 }
 
 /** Where a change to the running app `on` stands, for this launch of it. */
@@ -404,7 +428,7 @@ function stackFor(screen: Screen): readonly StackScreen[] | null {
   const home = { kind: 'home' } as const;
   // The first-run ask and the age check sit over the screen they replaced (Settings, History) and
   // over Home when that screen has no place on the stack.
-  if (screen.kind === 'terms' || screen.kind === 'age' || (screen.kind === 'consent' && screen.mode === 'ask')) {
+  if (isLegalStep(screen)) {
     return screen.kind === 'age' && screen.held !== undefined ? null : (stackFor(screen.returnTo) ?? [home]);
   }
   if (screen.kind === 'home' || isSheetScreen(screen)) return [home];
@@ -916,7 +940,7 @@ function LauncherShell({
   // returns to it. Dropped once the screen leaves those pages.
   const [under, setUnder] = useState<AppScreen | null>(null);
   useEffect(() => {
-    if (!overApp(screen)) setUnder(null);
+    if (appIdOver(screen) === undefined) setUnder(null);
   }, [screen]);
   const running = screen.kind === 'app' ? screen : appUnder(screen, under);
   // The running app coming out of its tile or going back into it (M2, M3, `AppMorph`), by its launch's
@@ -1778,13 +1802,16 @@ function LauncherShell({
   // on further down this component.
 
   /** What a gated action resumes once terms and consent are current: a compose continuation
-   *  reopens the composer, scoped exactly as the entry point asked; a retry continuation re-runs
+   *  reopens the composer, scoped exactly as the entry point asked; a change sent from the Whim sheet
+   *  goes on to its plan; a retry continuation re-runs
    *  the stored prompt on the SAME pending-build record, exactly as an unguarded Retry would; a resume
    *  continuation (a `consent_required` refusal) returns to the step that sent the request, as it
    *  was, for the user to send it again. */
   const runContinuation = (continuation: ConsentContinuation) => {
     if (continuation.kind === 'compose') {
       openCompose(continuation.editing, continuation.text);
+    } else if (continuation.kind === 'change') {
+      sendChange(continuation.editing, continuation.text);
     } else if (continuation.kind === 'resume') {
       setScreen(continuation.screen);
     } else if (continuation.kind === 'settings') {
@@ -1903,10 +1930,10 @@ function LauncherShell({
   };
 
   /** Declining the legal flow (`Not now`, close, and hardware back — all routed through the
-   *  sheet's or screen's one `onClose`): grants and accepts nothing, and returns to whatever screen the flow
-   *  replaced (design D5: Home for a running mini-app, since a torn-down realm is never resumed). */
+   *  sheet's or screen's one `onClose`): grants and accepts nothing, and returns to whatever screen the
+   *  flow replaced. A running app stayed open under the flow, and is returned to as it runs now. */
   const onLegalDecline = (returnTo: Screen) => {
-    setScreen(declineTarget<Screen>(returnTo));
+    setScreen(returnTo.kind === 'app' ? running ?? HOME : returnTo);
   };
 
   /** Turning AI features on from their review screen (spec terms-acceptance "One pass through the
@@ -3437,6 +3464,11 @@ function LauncherShell({
    *  inside `renderScreenContent`, whose complexity budget goes to the screen kinds. */
   const onOpenDevProbe = devLogOverlayEnabled(__DEV__) ? () => setScreen({ kind: 'dev' }) : undefined;
 
+  /** The message for an age the store held. */
+  const renderHeldAge = (step: LegalScreen, held: AgeHold): React.ReactNode => (
+    <AgeScreen language={legalLanguage} onLanguageChange={onLegalLanguageChange} held={held} onClose={() => onLegalDecline(step.returnTo)} />
+  );
+
   /** The ready-gated screen switch, pulled out of `LauncherShell`'s own body (a nested
    *  closure sonarjs's cognitive-complexity rule assesses separately) purely to keep the
    *  count of `Screen` kinds this shell can render from ever competing with `LauncherShell`'s
@@ -3446,15 +3478,7 @@ function LauncherShell({
     if (screen.kind === 'dev') {
       return <DevProbeScreen onExit={goHome} />;
     } else if (screen.kind === 'age' && screen.held !== undefined) {
-      const { returnTo } = screen;
-      return (
-        <AgeScreen
-          language={legalLanguage}
-          onLanguageChange={onLegalLanguageChange}
-          held={screen.held}
-          onClose={() => onLegalDecline(returnTo)}
-        />
-      );
+      return renderHeldAge(screen, screen.held);
     } else if (screen.kind === 'link-missing') {
       return <AppLinkMissingScreen onBackToApps={goHome} />;
     } else if (screen.kind === 'update-required') {
@@ -3486,24 +3510,26 @@ function LauncherShell({
 
   /** The Whim sheet's send: the same sheet grows into the plan page for a change of the running app,
    *  which keeps running under it (`under`). Where the terms or consent are due, the first-run ask
-   *  comes first, as for every action that sends, and continues on Describe with the words. */
+   *  comes first, as for every action that sends, over the running app too; declining it leaves the
+   *  words in the Whim sheet's field. */
   const onWhimSend = () => {
     if (screen.kind !== 'app') return;
     const from: AppScreen = { ...screen, sheet: undefined };
     const text = whimWords?.appId === from.app.id ? whimWords.text : '';
     const editing = reachableApps().find((app) => app.id === from.app.id);
     if (text.trim() === '' || !editing) return;
-    const flow: LegalFlow<Screen> = { continuation: { kind: 'compose', editing, text }, returnTo: from, refused: false };
-    if (legalScreen(flow) !== undefined) {
-      setWhimWords(null);
-      advanceLegalFlow(flow);
-      return;
-    }
-    if (!resolveClientOptions()) return;
-    setWhimWords(null);
     setUnder(from);
+    advanceLegalFlow({ continuation: { kind: 'change', editing, text }, returnTo: from, refused: false });
+  };
+
+  /** Sends the words typed in the Whim sheet as a change of `editing`: on to the plan page, as Describe's
+   *  Continue goes. Describe shows, with the words, only when nothing can be sent. */
+  const sendChange = (editing: InstalledApp, text: string) => {
+    const page = describeStep(editing, text);
+    setWhimWords(null);
+    setScreen(page);
     readAbout(editing, 'whimSheetSend');
-    onDescribeContinue(describeStep(editing, text)).catch((e: unknown) => logGenError('clarify continuation failed', e));
+    onDescribeContinue(page).catch((e: unknown) => logGenError('clarify continuation failed', e));
   };
 
   // ── Changing an app while it runs (app-launcher "Changing an app keeps it running and offers Reload") ──
@@ -3617,7 +3643,8 @@ function LauncherShell({
    *  the Making page was drawn; on Describe and Plan the in-flight
    *  clarify or rewrite is aborted and the draft kept (`goHome` → `keepDraft`), or, over the app the
    *  Whim sheet sent the change from, the app shows again; on Ready it is Done; on Failure it leaves
-   *  the attempt as it is, its tile and journal kept. The Whim sheet closes onto its running app.
+   *  the attempt as it is, its tile and journal kept. The Whim sheet closes onto its running app. A
+   *  step of the legal flow over a running app is declined (Android back reaches it through the app).
    *  History has no sheet: a close there is Android back reaching the Whim sheet's window while it still
    *  slides away after its History row (the window takes the press, not History's back listener), and
    *  it means History's own Back. */
@@ -3628,6 +3655,8 @@ function LauncherShell({
       onLeaveRunning();
     } else if (screen.kind === 'app') {
       setScreen({ ...screen, sheet: undefined });
+    } else if (isLegalStep(screen)) {
+      onLegalDecline(screen.returnTo);
     } else if (running !== null) {
       keepDraft(screen);
       setScreen(running);
@@ -3904,7 +3933,8 @@ function LauncherShell({
   /** The mini-app container, mounted under every screen once the shell is ready (design-system-v1
    *  task 18.4): hidden, with one WebView waiting, while no app is open; the open app when one is.
    *  Both branches render it at the same place, so opening and closing never remount it. The app stays
-   *  open under a change's pages the Whim sheet grew into (`running`). */
+   *  open under a change's pages the Whim sheet grew into, and under the legal flow a change waits on
+   *  (`running`). */
   const renderMiniApp = (sheetOpen: boolean, screenContent: React.ReactNode): React.ReactNode => {
     if (!ready) return screenContent;
     if (running === null) return <MiniAppStage launch={null} onFrame={setAppFrame}>{screenContent}</MiniAppStage>;
@@ -3939,7 +3969,24 @@ function LauncherShell({
         onReopen: () => setStageMorph((m) => (m?.at === tappedAt && m.leaving ? { ...m, leaving: false } : m)),
       },
     };
-    return <MiniAppStage launch={launch} onFrame={setAppFrame}>{screenContent}</MiniAppStage>;
+    return <MiniAppStage launch={launch} covered={heldOver(screen, running)} onFrame={setAppFrame}>{screenContent}</MiniAppStage>;
+  };
+
+  /** The mini-app container with the shell's `content` in it, or, for a full screen over a running app
+   *  (`heldOver`), that screen over the container. The container keeps its place in both, so the app
+   *  under it is never mounted again. */
+  const renderStage = (screenContent: React.ReactNode): React.ReactNode => {
+    const over = heldOver(screen, running);
+    return (
+      <>
+        {renderMiniApp(sheetPage !== null || isLegalStep(screen), over ? null : screenContent)}
+        {over && (
+          <SafeAreaView edges={['top', 'bottom']} style={[StyleSheet.absoluteFill, { backgroundColor: tokens.colors.bg }]}>
+            {screenContent}
+          </SafeAreaView>
+        )}
+      </>
+    );
   };
 
   // What the shell is laid out around: the running app while a change's pages sit over it, else the screen.
@@ -3993,7 +4040,7 @@ function LauncherShell({
   // failing-screen identifier in the log record and the reset key, so navigating away and back
   // re-attempts a screen that failed once.
   const exit = SCREEN_EXITS[screen.kind];
-  const frame = shellFrame(base, tokens, appFrame, scrimsUp);
+  const frame = shellFrame(topScreen(screen, running), tokens, appFrame, scrimsUp);
 
   return (
     <SafeAreaView edges={frameEdgesFor(base.kind, baseOnStack)} style={[styles.root, { backgroundColor: frame.background }]}>
@@ -4006,7 +4053,7 @@ function LauncherShell({
           FallbackComponent={ScreenErrorFallback}
           onLeave={exit.back === 'root' ? undefined : goHome}
         >
-          {renderMiniApp(sheetPage !== null, content)}
+          {renderStage(content)}
           <MakingSheet content={sheetPage} onClose={closeSheet} anchor={sheetAnchor()} />
           {checkingAge !== undefined && <AgeCheckBack onLeave={() => onLegalDecline(checkingAge.returnTo)} />}
           <FirstRunHost

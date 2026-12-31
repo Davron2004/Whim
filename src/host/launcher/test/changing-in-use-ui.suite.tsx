@@ -12,6 +12,7 @@ import { COPY, changedTitle } from '../copy';
 import HomeScreen from '../HomeScreen';
 import HistoryScreen from '../HistoryScreen';
 import MiniAppView from '../MiniAppView';
+import AgeScreen from '../AgeScreen';
 import FailurePage from '../FailurePage';
 import MakingPage from '../MakingPage';
 import { DescribePage } from '../DescribePage';
@@ -26,12 +27,12 @@ import { RUN_SIGNAL_TICK_MS } from '../prompt-flow';
 import type { KVBackend } from '../../version-store/fs/kv-fs';
 import { PendingPurgeStore, completePurge } from '../pending-purge';
 import { failNativeStorageRemovalsWhen } from './native-storage';
-import { pageToken, signed } from './native-host';
+import { hardwareBack, pageToken, signed } from './native-host';
 import { afterRelaunch } from './attempt-lifecycle-ui.suite';
 import { button, hostType, press, textOf, unmountScreen } from './react-screen';
 import { iosPop } from './native-screens';
 import { dismissToast, pressToastAction, tile, tileLabels, toastOf } from './home-rig';
-import { makingSheetOpen, planLoaded, resultEvent, settle, sseStream, tap, waitFor, withLauncher, type Tree } from './rendered-launcher';
+import { firstRunOpen, json, makingSheetOpen, planLoaded, resultEvent, settle, sseStream, tap, waitFor, withLauncher, type SentRequest, type Tree } from './rendered-launcher';
 import { startBuild, streamingServer } from './prompt-flow-ui.suite';
 import {
   APP_NAME,
@@ -119,6 +120,13 @@ export async function makeChange(tree: Tree, streams: readonly unknown[]): Promi
   await waitFor(() => streams.length === before + 1, 'the change being made');
 }
 
+/** From the running app: orb → type → Send, with nothing agreed to yet. */
+async function sendBeforeConsent(tree: Tree): Promise<void> {
+  await openSheet(tree);
+  await typeWords(tree, WORDS);
+  await press(button(tree, COPY.whimSheetSend));
+}
+
 /** The change on `streams[at]` lands: its result, its stream's end, its record gone. */
 async function landChange(tree: Tree, kv: KVBackend, streams: readonly ReturnType<typeof sseStream>[], at: number): Promise<void> {
   streams[at].push(resultEvent(APP_NAME));
@@ -197,6 +205,128 @@ export async function runChangingInUseUiTests(h: Harness): Promise<void> {
       h.ok(!opening(tree), 'its page shown, not covered');
       h.eq(orbState(tree), COPY.orbStateChanging, 'the orb says a change is being made');
     });
+  });
+
+  for (const terms of [true, false]) {
+    await h.test(`changing in use: the first change ${terms ? 'without consent' : 'on a fresh install, its age check included,'} asks over the running app; Agree goes on to the plan over it, and the change ends in the orb (#243)`, async () => {
+      const streams: ReturnType<typeof sseStream>[] = [];
+      let homeSeen = false;
+      const watch = { on: false };
+      const onCommit = (tree: Tree) => { if (watch.on && showing(tree, HomeScreen)) homeSeen = true; };
+      await withLauncher({ examples: true, consent: false, terms, server: streamingServer(streams), onCommit }, async ({ tree, kv, sent }) => {
+        await openTipSplitter(tree);
+        const web = await paintRunningApp(tree);
+        const launch = runningApp(tree).props.tappedAt;
+        const same = () => showing(tree, MiniAppView) && runningApp(tree).props.tappedAt === launch && boundWebView(tree) === web && deliveriesInto(web).length === 1;
+        watch.on = true;
+        await sendBeforeConsent(tree);
+        await waitFor(() => firstRunOpen(tree), 'the first-run sheet');
+        h.ok(same() && !opening(tree), 'the app runs on under the sheet, in the same realm');
+        h.eq(sent.length, 0, 'nothing has been sent');
+        if (!terms) await press(button(tree, COPY.firstRunTermsCheck));
+        await press(button(tree, COPY.consentAgree));
+        await waitFor(() => planLoaded(tree), 'the change’s plan');
+        h.eq(sent.filter((r) => r.path === '/v1/clarify').map((r) => r.body?.prompt), [WORDS], 'the words sent are the ones typed, once, with no second Continue');
+        h.ok(same() && makingSheetOpen(tree), 'the plan opens over the same running app');
+        await press(button(tree, COPY.planBuildEdit));
+        await waitFor(() => streams.length === 1, 'the change being made');
+        h.ok(same() && !makingSheetOpen(tree), 'and the sheet collapses into the orb');
+        h.eq(orbState(tree), COPY.orbStateChanging, 'which says a change is being made');
+        streams[0].push({ type: 'failure', reason: 'The change did not build.', attempts: 1, diagnostics: [] });
+        streams[0].end();
+        await waitFor(() => changeFailed(kv), 'the change to fail');
+        await settle();
+        await pressToastAction(tree);
+        await waitFor(() => showing(tree, FailurePage), 'the Failure page');
+        await press(button(tree, COPY.sheetClose));
+        h.ok(same() && !makingSheetOpen(tree), 'closing its Failure page shows the app');
+        h.ok(!homeSeen, 'and Home never showed');
+      });
+    });
+  }
+
+  for (const [way, decline] of [
+    ['Not now', (tree: Tree) => press(button(tree, COPY.consentDecline))],
+    ['Android back', () => TestRenderer.act(async () => { hardwareBack(); })],
+  ] as const) {
+    await h.test(`changing in use: declining the first change by ${way} shows the running app again, and the words wait in the Whim sheet (#243)`, async () => {
+      await withLauncher({ examples: true, consent: false, server: streamingServer([]) }, async ({ tree, sent, probes }) => {
+        await openTipSplitter(tree);
+        const web = await paintRunningApp(tree);
+        const launch = runningApp(tree).props.tappedAt;
+        await sendBeforeConsent(tree);
+        await waitFor(() => firstRunOpen(tree), 'the first-run sheet');
+        await decline(tree);
+        h.ok(!firstRunOpen(tree) && !makingSheetOpen(tree), 'no sheet is left open');
+        h.ok(showing(tree, MiniAppView) && !showing(tree, HomeScreen) && runningApp(tree).props.tappedAt === launch, 'the app is back, the same launch');
+        h.ok(boundWebView(tree) === web && deliveriesInto(web).length === 1, 'in the same realm');
+        h.eq([sent.length, probes.length], [0, 0], 'nothing was sent');
+        await openSheet(tree);
+        h.eq(sheetModal(tree).find((n) => hostType(n) === 'TextInput').props.value, WORDS, 'the words typed are still in the field');
+      });
+    });
+  }
+
+  await h.test('changing in use: leaving the store age check by Android back shows the running app again, and its late answer opens nothing (#243)', async () => {
+    let answer: (signal: string) => void = () => {};
+    const ageSignal = () => new Promise<unknown>((resolve) => { answer = resolve; });
+    await withLauncher({ examples: true, consent: false, terms: false, ageSignal, server: streamingServer([]) }, async ({ tree }) => {
+      await openTipSplitter(tree);
+      const web = await paintRunningApp(tree);
+      await sendBeforeConsent(tree);
+      h.ok(showing(tree, MiniAppView) && boundWebView(tree) === web && !firstRunOpen(tree), 'the app stays while the store is asked');
+      await TestRenderer.act(async () => { hardwareBack(); });
+      await TestRenderer.act(async () => answer('adult'));
+      await settle();
+      h.ok(showing(tree, MiniAppView) && !showing(tree, HomeScreen) && !firstRunOpen(tree), 'the app, and nothing over it');
+      await openSheet(tree);
+    });
+  });
+
+  await h.test('changing in use: a held age shows its message over the running app, which is out of a screen reader’s reach; Back shows the app again (#243)', async () => {
+    await withLauncher({ examples: true, consent: false, terms: false, ageSignal: () => Promise.resolve('under-13'), server: streamingServer([]) }, async ({ tree, sent }) => {
+      await openTipSplitter(tree);
+      const web = await paintRunningApp(tree);
+      const launch = runningApp(tree).props.tappedAt;
+      const hiddenFrom = (n: Node): boolean => {
+        for (let at: Node | null = n; at !== null; at = at.parent) {
+          if (typeof at.type === 'string' && at.props.importantForAccessibility === 'no-hide-descendants' && at.props.accessibilityElementsHidden === true) return true;
+        }
+        return false;
+      };
+      h.ok(!hiddenFrom(web), 'precondition: the app is read');
+      await sendBeforeConsent(tree);
+      await waitFor(() => showing(tree, AgeScreen), 'the 13-and-over message');
+      h.ok(boundWebView(tree) === web && runningApp(tree).props.tappedAt === launch, 'the app runs on under it');
+      h.ok(hiddenFrom(web) && hiddenFrom(orb(tree)), 'the app and its orb are hidden from a screen reader');
+      h.ok(!hiddenFrom(tree.root.findByType(AgeScreen).find((n) => hostType(n) === 'Pressable' && n.props.accessibilityLabel === COPY.ageBack)), 'the message is not');
+      const all = tree.root.findAll((n) => n.type === AgeScreen || n.type === MiniAppView);
+      h.eq(all.map((n) => n.type === AgeScreen), [false, true], 'and it is drawn over the app, its orb included');
+      await press(button(tree, COPY.ageBack));
+      h.ok(showing(tree, MiniAppView) && !showing(tree, AgeScreen) && !showing(tree, HomeScreen) && boundWebView(tree) === web, 'Back shows the same app');
+      h.ok(!hiddenFrom(web), 'within reach again');
+      h.eq(sent.length, 0, 'nothing was sent');
+    });
+  });
+
+  await h.test('changing in use: a change the server refuses for want of consent asks over the running app, and either answer keeps it open (#243)', async () => {
+    for (const reply of [COPY.consentAgree, COPY.consentDecline]) {
+      let refusals = 1;
+      const server = (r: SentRequest) => (r.path === '/v1/clarify' && refusals-- > 0
+        ? json({ error: 'consent_required', hint: 'Whim needs your permission first.' }, 403)
+        : json({ questions: [], rewrittenPrompt: String(r.body?.prompt), plan: [] }));
+      await withLauncher({ examples: true, server }, async ({ tree }) => {
+        await openTipSplitter(tree);
+        const web = await paintRunningApp(tree);
+        await sendBeforeConsent(tree);
+        await waitFor(() => firstRunOpen(tree), 'the first-run sheet');
+        h.ok(boundWebView(tree) === web && !showing(tree, HomeScreen), 'the app runs on under it');
+        await press(button(tree, reply));
+        h.eq(tree.root.findByType(DescribePage).props.text, WORDS, `${reply}: Describe, with the words`);
+        await press(button(tree, COPY.sheetClose));
+        h.ok(showing(tree, MiniAppView) && !showing(tree, HomeScreen) && boundWebView(tree) === web, `${reply}: closing it shows the same app`);
+      });
+    }
   });
 
   await h.test('changing in use: the orb’s ember follows the change’s stream: dark until tokens arrive, lit and flickering while they do', async () => {

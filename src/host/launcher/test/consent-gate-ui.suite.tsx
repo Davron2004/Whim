@@ -15,12 +15,13 @@ import HomeScreen from '../HomeScreen';
 import HistoryScreen from '../HistoryScreen';
 import FailurePage from '../FailurePage';
 import { DescribePage } from '../DescribePage';
+import { PlanPage } from '../PlanPage';
 import ConsentScreen from '../ConsentScreen';
 import { FirstRunSheet } from '../FirstRunSheet';
 import { Icon } from '../../ui/Icon';
 import { TYPE_SCALE } from '../../../design/tokens';
 import { StoreAccess } from '../store-access';
-import { grantConsent } from '../ai-consent';
+import { grantConsent, revokeConsent } from '../ai-consent';
 import { acceptTerms } from '../terms-acceptance';
 import { AppIndex, type InstalledApp } from '../app-index';
 import { PendingBuildStore } from '../pending-builds';
@@ -31,7 +32,8 @@ import { resetNativeStorage } from './native-storage';
 import { button, press, renderScreen, textOf, unmountScreen, captureTimeouts, hostType } from './react-screen';
 import { Linking, windowMetrics } from './native-host';
 import { testAppInfo } from './client-fixtures';
-import { buildIt, firstRunOpen, makingSheetOpen, onHome, planLoaded, sseStream, tap, waitFor, withLauncher as withRenderedLauncher } from './rendered-launcher';
+import { buildIt, firstRunOpen, makingSheetOpen, planLoaded, sseStream, waitFor, withLauncher as withRenderedLauncher } from './rendered-launcher';
+import { pressToastAction, toastOf } from './home-rig';
 import { streamingServer } from './prompt-flow-ui.suite';
 import { openSheet, openTipSplitter, showing, typeWords } from './whim-sheet-ui.suite';
 import { paintRunningApp } from './changing-in-use-ui.suite';
@@ -86,11 +88,13 @@ const ENTRIES: Entry[] = [
       await TestRenderer.act(async () => field.props.onChangeText('Add a lap button'));
       await press(button(tree, COPY.whimSheetSend));
     },
-    continued: (tree) => {
-      const scoped = composeFor(app)(tree);
-      if (scoped !== null) return scoped;
-      const words = tree.root.findByType(DescribePage).props.text;
-      return words === 'Add a lap button' ? null : `the words sent were lost (describe shows "${words}")`;
+    continued: (tree, requests) => {
+      if (tree.root.findAllByType(MiniAppView).length !== 1) return 'the running app is gone';
+      const plan = tree.root.findAllByType(PlanPage);
+      if (plan.length !== 1) return `expected the plan page, found ${plan.length}`;
+      const { editing, text } = plan[0].props.screen as { editing?: InstalledApp; text: string };
+      if (editing?.id !== app.id || text !== 'Add a lap button') return `the plan is for "${text}" on ${editing?.name}`;
+      return requests.includes('/v1/clarify') ? null : `the words were not sent (sent ${JSON.stringify(requests)})`;
     },
   },
   {
@@ -233,39 +237,46 @@ export async function runConsentGateUiTests(h: Harness): Promise<void> {
     });
   });
 
-  await h.test('consent gate: declining from a running app lands on Home and sends nothing', async () => {
+  await h.test('consent gate: declining from a running app returns to that app and sends nothing', async () => {
     await withLauncher('none', async (tree, requests) => {
       await ENTRIES[3].trigger(tree);
       await press(button(tree, COPY.consentDecline));
-      h.ok(onHome(tree), 'declining returns to Home, not to the torn-down app');
+      h.ok(showing(tree, MiniAppView) && tree.root.findAllByType(HomeScreen).length === 0 && !firstRunOpen(tree), 'declining returns to the app, not to Home');
       h.eq(requests, [], 'nothing was sent');
     });
   });
 
-  await h.test('consent gate: a change sent from inside a running app closes the app as the first-run sheet opens; after agreeing it runs as a change made from Home, and its Failure page closes to Home', async () => {
+  await h.test('consent gate: Try again on a change that failed in a running app, with AI features turned off meanwhile, asks over the app and then collapses into its orb', async () => {
     const streams: ReturnType<typeof sseStream>[] = [];
-    await withRenderedLauncher({ examples: true, consent: false, server: streamingServer(streams) }, async ({ tree }) => {
+    await withRenderedLauncher({ examples: true, server: streamingServer(streams) }, async ({ tree, kv }) => {
       await openTipSplitter(tree);
       await paintRunningApp(tree);
       await openSheet(tree);
       await typeWords(tree, 'Add a tip slider');
       await press(button(tree, COPY.whimSheetSend));
-      await waitFor(() => firstRunOpen(tree), 'the first-run sheet');
-      h.ok(!showing(tree, MiniAppView), 'the running app is already gone once the first-run sheet is up');
-      await press(button(tree, COPY.consentAgree));
-      await waitFor(() => tree.root.findAllByType(DescribePage).length === 1, 'the Describe page');
-      h.ok(!showing(tree, MiniAppView), 'agreeing does not bring the app back: the change continues as one made from Home');
-      await tap(() => tree.root.findByType(DescribePage).props.onContinue());
       await waitFor(() => planLoaded(tree), 'the change’s plan');
       await buildIt(tree);
-      await waitFor(() => streams.length === 1 && showing(tree, MakingPage), 'the change being made');
-      h.ok(!showing(tree, MiniAppView), 'it is made over Home, not collapsed into the orb of a running app');
+      await waitFor(() => streams.length === 1, 'the change being made');
       streams[0].push({ type: 'failure', reason: 'The change did not build.', attempts: 1, diagnostics: [] });
       streams[0].end();
+      await waitFor(() => toastOf(tree) !== null, 'the failed change’s toast');
+      await pressToastAction(tree);
       await waitFor(() => showing(tree, FailurePage), 'the Failure page');
-      await press(button(tree, COPY.sheetClose));
-      h.ok(onHome(tree) && !showing(tree, MiniAppView), 'closing the Failure page lands on Home, not on the app it was sent from');
-      h.ok(!makingSheetOpen(tree), 'with the sheet closed');
+      h.ok(showing(tree, MiniAppView), 'the Failure page is over the running app');
+
+      revokeConsent(kv);
+      await TestRenderer.act(async () => tree.root.findByType(FailurePage).props.onRetry());
+      await waitFor(() => firstRunOpen(tree), 'the first-run sheet');
+      h.ok(showing(tree, MiniAppView), 'the app runs on under the first-run sheet');
+      h.eq(streams.length, 1, 'nothing is sent before agreeing');
+      await press(button(tree, COPY.consentDecline));
+      h.ok(showing(tree, FailurePage) && showing(tree, MiniAppView), 'declining returns to the Failure page, still over the app');
+      await TestRenderer.act(async () => tree.root.findByType(FailurePage).props.onRetry());
+      await waitFor(() => firstRunOpen(tree), 'the first-run sheet again');
+      await press(button(tree, COPY.consentAgree));
+      await waitFor(() => streams.length === 2, 'the change being made again');
+      h.ok(showing(tree, MiniAppView) && !showing(tree, MakingPage), 'it is made under the running app, with no Making page');
+      h.ok(!makingSheetOpen(tree) && !firstRunOpen(tree), 'and no sheet left open');
     });
   });
 
