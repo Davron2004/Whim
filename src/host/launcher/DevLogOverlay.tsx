@@ -13,7 +13,7 @@
 // This is a developer surface, like `DevProbeScreen` — its labels are mechanism words and are
 // deliberately NOT in `copy.ts`, which is the product surface's table.
 import React, { useEffect, useState } from 'react';
-import { FlatList, Modal, StatusBar, TouchableOpacity, View } from 'react-native';
+import { FlatList, StatusBar, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RADII, SPACE } from '../../design/tokens';
 // `@whim/contract` is a TYPE-ONLY import (design D6) — importing the zod schema VALUES would pull
@@ -32,6 +32,7 @@ import {
   formatRecordTime,
   visibleRecords,
 } from './dev-log-view';
+import { OverlayModal, useOverlayTurn } from '../ui/OverlayModal';
 import { Text } from '../ui/Text';
 import { useTokens } from '../ui/tokens';
 import { makeStyles } from '../ui/tokens-pure';
@@ -46,7 +47,14 @@ export interface DevLogOverlayProps {
   buffer?: LogRing;
 }
 
-export default function DevLogOverlay({ visible, onClose, buffer = log.buffer }: Readonly<DevLogOverlayProps>) {
+export default function DevLogOverlay(props: Readonly<DevLogOverlayProps>) {
+  return devLogOverlayEnabled(__DEV__) ? <DevLogPanel {...props} /> : null;
+}
+
+/** The overlay without its gate, for the Node suite, which runs with `__DEV__` off; the app renders
+ *  `DevLogOverlay`. It takes its turn on the screen like every other overlay (`OverlayModal`), and
+ *  comes and goes at once. */
+export function DevLogPanel({ visible, onClose, buffer = log.buffer }: Readonly<DevLogOverlayProps>) {
   const t = useTokens();
   const s = styles(t);
   const [channel, setChannel] = useState<Channel | typeof ALL_CHANNELS_FILTER>(DEFAULT_DEV_LOG_FILTER.channel);
@@ -58,19 +66,23 @@ export default function DevLogOverlay({ visible, onClose, buffer = log.buffer }:
     if (visible) setSnapshot(buffer.snapshot());
   }, [visible, buffer]);
 
-  if (!devLogOverlayEnabled(__DEV__)) return null;
+  const turn = useOverlayTurn(visible, { onRefused: onClose });
+  const { open, up, exited } = turn;
+  // It has no exit to play: its window goes as soon as it is closed.
+  useEffect(() => {
+    if (up && !open) exited();
+  }, [up, open, exited]);
 
   const rows = visibleRecords(snapshot, { channel, minLevel });
 
-  // Like the `Sheet`'s `OverlayModal`: the Modal's window draws under both system bars on every
-  // Android version (Whim draws edge to edge), so the overlay keeps clear of them with that
-  // window's own insets.
+  // The window draws under both system bars on every Android version (Whim draws edge to edge), so
+  // the overlay keeps clear of them with that window's own insets.
   return (
-    <Modal visible={visible} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+    <OverlayModal turn={turn} onRequestClose={onClose}>
       {/* The bar reads on the panel's own bg, like every shell screen (`shellFrame`), not on whatever
           the panel opened over: DevProbe asks for light content, which stayed white on a light panel
           (wbp-d8). Mounted with the panel only, so closing it hands the bar back to the screen. */}
-      {visible && <StatusBar barStyle={statusBarStyleOver(t.colors.bg)} />}
+      {open && <StatusBar barStyle={statusBarStyleOver(t.colors.bg)} />}
       <SafeAreaProvider>
         <InsetFrame>
             <View style={s.header}>
@@ -101,7 +113,7 @@ export default function DevLogOverlay({ visible, onClose, buffer = log.buffer }:
             />
         </InsetFrame>
       </SafeAreaProvider>
-    </Modal>
+    </OverlayModal>
   );
 }
 
