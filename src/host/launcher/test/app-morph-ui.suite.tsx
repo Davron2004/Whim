@@ -220,6 +220,11 @@ function touchAt(tree: Tree, x: number, y: number): Node | 'home' {
 }
 /** Whether the view with tag `viewTag`, which a finger was put down on, is still drawn. */
 const holdsTouch = (tree: Tree, viewTag: number): boolean => tree.root.findAll((n) => typeof n.type === 'string' && n.props.viewTag === viewTag).length > 0;
+/** What the app's touch layer is told when a finger goes down on it or moves, at (`x`, `y`) on the screen. */
+const fingerAt = (x: number, y: number) => ({ nativeEvent: { pageX: x, pageY: y } });
+const putDown = (node: Node, x = 200, y = 400) => TestRenderer.act(async () => node.props.onResponderGrant(fingerAt(x, y)));
+const moveTo = (node: Node, x: number, y: number) => TestRenderer.act(async () => node.props.onResponderMove(fingerAt(x, y)));
+const liftFinger = (node: Node) => TestRenderer.act(async () => node.props.onResponderRelease());
 /** The centre of the app's `bg` as drawn. */
 const shapeCentre = (tree: Tree): [number, number] => {
   const { x, y, w, h } = shapeOf(tree);
@@ -731,7 +736,8 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
       h.eq(growing, ['app', 'app', 'app', 'app'], 'coming out, a touch inside the bg lands on the app, which spans the bg as drawn');
       const from = animations.length;
       const inside = touchAt(tree, ...shapeCentre(tree)) as Node;
-      await TestRenderer.act(async () => inside.props.onResponderRelease());
+      await putDown(inside);
+      await liftFinger(inside);
       h.ok(stepsSince(from).length === 0 && appOpen(tree) && homeShown(tree), 'and does nothing: it goes on growing');
       await TestRenderer.act(async () => release());
       await paint(tree);
@@ -744,7 +750,8 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
       h.ok(back !== 'home', 'going back in, a touch inside the bg lands on the app');
       const before = insetsOf(tree);
       const turned = animations.length;
-      await TestRenderer.act(async () => (back as Node).props.onResponderRelease());
+      await putDown(back as Node);
+      await liftFinger(back as Node);
       h.eq(insetsOf(tree), before, 'the touch leaves the bg where it was');
       h.ok(stepsSince(turned).some((st) => st.kind === 'spring' && st.to === 1 && isConfig(st, MORPH)), 'and turns it back out on morph');
       await TestRenderer.act(async () => held());
@@ -762,7 +769,7 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
         await shrinkTo(tree, 0.3);
         const finger = touchAt(tree, ...shapeCentre(tree)) as Node;
         const tag = viewTagOf(finger);
-        await TestRenderer.act(async () => finger.props.onResponderGrant?.());
+        await putDown(finger);
         for (let i = 0; i < 40 && grownFrom(tree, TIMER_TILE) > 0.008; i++) await TestRenderer.act(async () => elapseSprings(10));
         h.ok(appOpen(tree) && touchAt(tree, ...shapeCentre(tree)) === 'home', `${lift}: with the bg all but in its tile, a new touch there lands on Home, whose tile outlives the close`);
         await TestRenderer.act(async () => release());
@@ -780,12 +787,78 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
       await TestRenderer.act(async () => elapseSprings(100));
       const finger = touchAt(tree, ...shapeCentre(tree)) as Node;
       const tag = viewTagOf(finger);
-      await TestRenderer.act(async () => finger.props.onResponderGrant?.());
+      await putDown(finger);
       await TestRenderer.act(async () => release());
       h.ok(!homeShown(tree) && holdsTouch(tree, tag), 'opening: Home has gone, the view under the finger has not');
       await TestRenderer.act(async () => finger.props.onResponderRelease());
       h.ok(appOpen(tree) && !holdsTouch(tree, tag), 'lifted: it goes, and the app stays open with nothing over its page');
     });
+  });
+
+  await h.test('M3: a finger that moves more than 10 pt on the shrinking app is a swipe: the app goes on into its tile, however late the finger lifts and wherever it is by then; a finger that only trembles is a tap; either way the close waits for the lift', async () => {
+    for (const [what, path, opens] of [
+      ['trembles', [[206, 407], [193, 394]], true],
+      ['swipes across', [[204, 400], [180, 402], [90, 410]], false],
+      ['swipes down', [[200, 411]], false],
+      ['swipes and comes back', [[150, 400], [200, 400]], false],
+    ] as const) {
+      for (const late of [false, true]) {
+        await withLauncher(async ({ tree }) => {
+          await tapTile(tree, 'Timer');
+          await paint(tree);
+          const release = holdAnimations();
+          await shrinkTo(tree, 0.5);
+          const finger = touchAt(tree, ...shapeCentre(tree)) as Node;
+          const tag = viewTagOf(finger);
+          await putDown(finger);
+          for (const [x, y] of path) await moveTo(finger, x, y);
+          const name = `${what}, lifted ${late ? 'after the app came to rest' : 'as it shrinks'}`;
+          if (late) {
+            await TestRenderer.act(async () => release());
+            h.ok(appOpen(tree) && holdsTouch(tree, tag), `${name}: the view under the finger waits for it`);
+          }
+          await liftFinger(finger);
+          if (!late) await TestRenderer.act(async () => release());
+          await settle();
+          h.eq([appOpen(tree), homeShown(tree)], opens ? [true, false] : [false, true], `${name}: ${opens ? 'the app is open again' : 'Home stays'}`);
+        });
+      }
+    }
+  });
+
+  await h.test('M2: an app that fails under a finger as it opens can still be left: the touch went with the view, so the close waits for no one', async () => {
+    await withLauncher(async ({ tree, clock }) => {
+      const release = holdAnimations();
+      await tapTile(tree, 'Timer');
+      await deliver(tree);
+      await TestRenderer.act(async () => elapseSprings(100));
+      await putDown(touchAt(tree, ...shapeCentre(tree)) as Node);
+      await TestRenderer.act(async () => clock.fire(STARTUP_DEADLINE_MS));
+      h.ok(crashed(tree), 'the crash screen takes the place of the app and of the view under the finger');
+      await TestRenderer.act(async () => release());
+      await TestRenderer.act(async () => { hardwareBack(); });
+      await settle();
+      h.ok(!appOpen(tree) && homeShown(tree), 'and back leaves it for Home');
+    });
+  });
+
+  await h.test('M3 under Reduce Motion: the fading app takes the touches over the screen until it is all but gone (a tenth of its opacity), then Home does, before the close ends', async () => {
+    await withLauncher(async ({ tree }) => {
+      await tapTile(tree, 'Timer');
+      await paint(tree);
+      const release = holdAnimations();
+      await TestRenderer.act(async () => { hardwareBack(); });
+      await TestRenderer.act(async () => elapse(FADE_OUT_MS));
+      const frames: { opacity: number; home: boolean }[] = [];
+      for (let i = 0; i < 80; i++) {
+        await TestRenderer.act(async () => elapse(4));
+        if (!appOpen(tree)) break;
+        frames.push({ opacity: shapeOf(tree).opacity as number, home: touchAt(tree, STAGE.width / 2, STAGE.height / 2) === 'home' });
+      }
+      h.ok(frames.some((f) => f.home) && frames.some((f) => !f.home), `both are seen before the close ends (${frames.length} frames)`);
+      h.eq(frames.filter((f) => f.home !== f.opacity <= 0.1), [], 'Home takes the touches exactly from a tenth of the opacity on');
+      await TestRenderer.act(async () => release());
+    }, true);
   });
 
   await h.test('M3: a touch on Home where the shrinking bg is not drawn reaches Home: a tile tapped there opens its app, the closing one torn down, its answer still in flight dropped, the new one at a later generation', async () => {

@@ -738,6 +738,11 @@ Shell motion SHALL use Reanimated with the named springs and timings of the toke
 - **WHEN** the user taps where an app is shrinking back into its tile, at any moment of the shrink after the sheet over it has gone, its last frame and a finger still down as it ends included
 - **THEN** the app opens again, and the next tap anywhere is heard as usual
 
+#### Scenario: A swipe that starts on an app going back into its tile opens nothing
+
+- **WHEN** a finger put down on the shrinking app moves more than 10 pt before it lifts, wherever it lifts
+- **THEN** the app goes on into its tile and Home stays, and the next tap anywhere is heard as usual
+
 #### Scenario: A literal spring fails the check
 
 - **WHEN** a component passes `{ stiffness: 300, damping: 20 }` to `withSpring`
