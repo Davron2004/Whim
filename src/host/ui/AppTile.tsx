@@ -25,9 +25,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import type { PressableInstance } from 'react-native';
 import Animated, {
-  FadingTransition,
   LinearTransition,
-  ReduceMotion,
   useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
@@ -61,7 +59,6 @@ import {
   PRESS_RETENTION,
   springConfig,
   springReachMs,
-  timingOf,
   type EmberSize,
   type EmberState,
   type ShellTokens,
@@ -92,14 +89,10 @@ const SMOOTH = springConfig('smooth');
 const MORPH = springConfig('morph');
 
 /** M18: when a tile leaves or comes back, its neighbours reflow on `smooth`, a Reanimated layout
- *  transition (system.md §4.3 rule 4); under Reduce Motion they cross-fade in place instead, over the
- *  160 ms `fade-in`, which Reanimated's OS Reduce Motion default must not skip. */
+ *  transition (system.md §4.3 rule 4). Under Reduce Motion they are simply there: one view cannot
+ *  cross-fade with itself, so a fade there took every tile that moved out and back in, a blink of the
+ *  whole grid. */
 export const REFLOW = LinearTransition.springify().mass(SMOOTH.mass).stiffness(SMOOTH.stiffness).damping(SMOOTH.damping);
-export const REFLOW_REDUCED = FadingTransition.duration(timingOf('fadeIn').duration).reduceMotion(ReduceMotion.Never);
-const reflowOf = (reflows: boolean, reduced: boolean) => {
-  if (!reflows) return undefined;
-  return reduced ? REFLOW_REDUCED : REFLOW;
-};
 
 /** A leaving tile (M18) takes no touch and a screen reader skips it. */
 const LEAVING = { pointerEvents: 'none', accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' } as const;
@@ -402,8 +395,8 @@ export interface AppTileProps {
    *  both happen at once. */
   presence?: TilePresence;
   onPresenceSettled?: () => void;
-  /** Whether a change of its place in the grid moves it there (M18's reflow; a cross-fade under Reduce
-   *  Motion). Off, it is simply there: Home holds it off while its grid is still being laid out. On
+  /** Whether a change of its place in the grid moves it there (M18's reflow; under Reduce Motion it is
+   *  simply there). Off, it is simply there: Home holds it off while its grid is still being laid out. On
    *  by default. */
   reflows?: boolean;
   /** The names its plate is registered under as a place (`SheetAnchor`): a run's, whose making sheet
@@ -414,6 +407,9 @@ export interface AppTileProps {
 
 export type TileEntrance = 'hold' | number | 'done';
 export type TilePresence = 'shown' | 'leaving' | 'returning';
+
+/** How a tile takes a new place in the grid (`AppTileProps.reflows`). */
+const reflowOf = (reflows: boolean, reduced: boolean) => (reflows && !reduced ? REFLOW : undefined);
 
 const cellStyles = makeStyles((t) => ({
   column: { alignItems: 'center' as const, paddingHorizontal: GRID.labelSidePadding },
