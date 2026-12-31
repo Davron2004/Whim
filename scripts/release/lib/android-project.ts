@@ -409,13 +409,11 @@ function checkNewArchitecture(repoRoot: string): AndroidProjectFinding[] {
   const file = ANDROID_GRADLE_PROPERTIES_PATH;
   const absolute = path.join(repoRoot, file);
   const lines = fs.existsSync(absolute) ? fs.readFileSync(absolute, 'utf8').split('\n') : [];
-  const value = lines
-    .map((line) => line.split('='))
-    .filter(([key]) => key.trim() === 'newArchEnabled')
-    .at(-1)
-    ?.slice(1)
-    .join('=')
-    .trim();
+  let value: string | undefined;
+  for (const line of lines) {
+    const [key, ...rest] = line.split('=');
+    if (key.trim() === 'newArchEnabled') value = rest.join('=').trim();
+  }
   if (value === 'true') return [];
   const found = value === undefined ? 'it is missing' : `it is "${value}"`;
   return [{ file, message: `newArchEnabled must be true, and ${found}: libraries that read it (react-native-webview, react-native-mmkv and others) would build for the old architecture` }];

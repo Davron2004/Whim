@@ -385,8 +385,10 @@ function editTurnDiagnostics(ctx: CheckContext, incoming: SchemaArtifact, anchor
   if (ctx.appliedSchema) diagnostics.push(...identityContinuityDiagnostics(ctx.appliedSchema, incoming, anchor));
   const burned = burnedSchema(ctx.appliedSchema, ctx.declaredFields);
   if (burned) {
-    diagnostics.push(...allocationFloorDiagnostics(burned, incoming, anchor));
-    diagnostics.push(...declaredCollectionDiagnostics(ctx, burned, incoming, anchor));
+    diagnostics.push(
+      ...allocationFloorDiagnostics(burned, incoming, anchor),
+      ...declaredCollectionDiagnostics(ctx, burned, incoming, anchor),
+    );
   }
   if (ctx.declaredFields) diagnostics.push(...declaredTypeDiagnostics(ctx.appliedSchema, ctx.declaredFields, incoming, anchor));
   return diagnostics;

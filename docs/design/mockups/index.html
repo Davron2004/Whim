@@ -1464,7 +1464,8 @@ function historyBody(c, { expanded = -1, currentIndex = 0 } = {}) {
 function customizeSheet(c) {
   const app = { ...APPS.water, tint: 'ocean' };
   const sw = TOKENS.tints.map(([n]) => `<span class="w-swatch tint-${n}${n === app.tint ? ' sel' : ''}" aria-label="${n}"><span>${n === app.tint ? icon('check', 20, 2) : ''}</span></span>`).join('');
-  const glyphs = GLYPHS_FOR_SHEET.map((n) => `<span class="w-glyph${n === app.icon ? ` sel tint-${app.tint}` : ''}">${icon(n, 24, 2)}</span>`).join('');
+  const selected = ` sel tint-${app.tint}`;
+  const glyphs = GLYPHS_FOR_SHEET.map((n) => `<span class="w-glyph${n === app.icon ? selected : ''}">${icon(n, 24, 2)}</span>`).join('');
   const head = `<div class="w-sheet-head"><div class="t-title2">Customize tile</div>${closeBtn()}</div>`;
   return frame(c, homeUnder(c), { overlay: flowSheet(c, `<div style="display:flex;justify-content:center;margin-top:8px">${tile(app, { size: 96, label: false })}</div>
 <div class="w-sec-h">Colour</div><div class="w-pad"><div class="w-swatches">${sw}</div></div>

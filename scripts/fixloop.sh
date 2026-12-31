@@ -219,11 +219,11 @@ case "$cmd" in
     # skipped, and the exit status is still 0. The gate would then report the difference as tampering.
     # Ignored files count too: only node_modules may be there. not_the_tip prints every difference.
     not_the_tip() {
-      [ "$(git -C "$wt" rev-parse HEAD)" = "$tip" ] || echo "HEAD is not $tip"
+      [[ "$(git -C "$wt" rev-parse HEAD)" = "$tip" ]] || echo "HEAD is not $tip"
       git -C "$wt" status --porcelain "$@" || echo "git status failed"
     }
     stray="$(not_the_tip --ignored | grep -vE '^!! ([^/]+/)?node_modules/$')"
-    if [ -n "$stray" ]; then
+    if [[ -n "$stray" ]]; then
       echo "INCOMPLETE CHECKOUT of $branch: $wt is not exactly the committed tip:" >&2
       printf '%s\n' "$stray" | sed 's/^/  /' >&2
       echo "This is NOT tamper. Usual causes: the checkout could not write those paths (under the OS" >&2
@@ -233,7 +233,7 @@ case "$cmd" in
 
     # A branch cut before the parallel gate existed gates with its own serial script.
     gate=(node scripts/gate-parallel.mjs)
-    if [ "$mode" = --serial ] || [ ! -f "$wt/scripts/gate-parallel.mjs" ]; then gate=(./scripts/gate-full.sh); fi
+    if [[ "$mode" = --serial ]] || [[ ! -f "$wt/scripts/gate-parallel.mjs" ]]; then gate=(./scripts/gate-full.sh); fi
     ( cd "$wt" && exec env GATE_BASE="$base" "${gate[@]}" ) >&2 &
     gate_pid=$!
     wait "$gate_pid"; rc=$?
@@ -241,10 +241,10 @@ case "$cmd" in
 
     # The verdict is about the tip only if the run did not change tracked files under itself.
     changed="$(not_the_tip --untracked-files=no)"
-    if [ -n "$changed" ]; then
+    if [[ -n "$changed" ]]; then
       echo "THE GATE CHANGED ITS OWN TREE, so its verdict is not about $branch:" >&2
       printf '%s\n' "$changed" | sed 's/^/  /' >&2
-      [ "$rc" -ne 0 ] || rc=1
+      [[ "$rc" -ne 0 ]] || rc=1
     fi
 
     if [ "$rc" -eq 0 ]; then

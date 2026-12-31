@@ -278,20 +278,24 @@ function dockerfileProblems(text: string, playwrightVersion: string): string[] {
 }
 
 /** The runtime stage's resolve check: the command of its `RUN` that resolves every dependency of
- *  server/package.json, which must run as the non-root user, or why there is none. */
-function resolveStep(dockerfile: string): { command: string } | string {
+ *  server/package.json, which must run as the non-root user, and the WORKDIR it runs in; or why there
+ *  is none. */
+function resolveStep(dockerfile: string): { command: string; workdir: string } | string {
   const runtime = dockerStages(dockerInstructions(dockerfile)).at(-1)?.body ?? [];
   const at = runtime.findIndex((i) => i.keyword === 'RUN' && i.args.includes('import.meta.resolve'));
   if (at < 0) return 'the runtime stage has no RUN that resolves the server dependencies';
   const user = runtime.slice(0, at).filter((i) => i.keyword === 'USER').at(-1)?.args.split(':')[0] ?? '';
   if (!/^[1-9]\d*$/.test(user)) return 'the resolve check does not run as the non-root user';
-  return { command: runtime[at]!.args };
+  const workdir = runtime.slice(0, at).filter((i) => i.keyword === 'WORKDIR').reduce((dir, i) => absoluteIn(dir, i.args), '/');
+  return { command: runtime[at]!.args, workdir };
 }
 
-/** Runs the step's command as `docker build` does, with `/bin/sh -c` in the image's `/app`. */
-function runResolveStep(command: string, appDir: string): SpawnSyncReturns<string> {
+/** Runs the step's command as `docker build` does, with `/bin/sh -c` in its WORKDIR; `appDir` stands
+ *  for the image's `/app`. */
+function runResolveStep(step: { command: string; workdir: string }, appDir: string): SpawnSyncReturns<string> {
+  const cwd = path.join(appDir, path.posix.relative('app', step.workdir));
   const env = { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin` };
-  return spawnSync('/bin/sh', ['-c', command], { cwd: appDir, env, encoding: 'utf8', timeout: SPAWN_HANG_MS });
+  return spawnSync('/bin/sh', ['-c', step.command], { cwd, env, encoding: 'utf8', timeout: SPAWN_HANG_MS });
 }
 
 /** A temp `/app` with `server/package.json` declaring `declared`, and in each `installed` directory
@@ -323,16 +327,16 @@ function imageResolveStepTests(files: ReadonlyMap<string, string>): void {
   checkCaught('  red: the step run as root fails', [String(resolveStep(plant(dockerfile, 'USER 10001:10001\n', '')))], 'non-root user');
 
   withImageApp(['at-root', 'nested', '@whim/contract'], ['node_modules/at-root', 'server/node_modules/nested'], (appDir) => {
-    const run = runResolveStep(step.command, appDir);
+    const run = runResolveStep(step, appDir);
     check('every dependency resolving, from either tree, passes (the bundled @whim packages are not looked for)', run.status === 0, `${run.status}: ${run.stderr}`);
   });
   // `elsewhere` is installed, but in a directory Node does not search from /app/server.
   withImageApp(['at-root', 'elsewhere', 'absent'], ['node_modules/at-root', 'node_modules/server/elsewhere'], (appDir) => {
-    const run = runResolveStep(step.command, appDir);
+    const run = runResolveStep(step, appDir);
     const named = `do not resolve from ${path.join(appDir, 'server')}: elsewhere, absent`;
     check('  red: dependencies that do not resolve from /app/server fail the build, each named', run.status === 1 && run.stderr.includes(named), `${run.status}: ${run.stderr}`);
   });
-  const here = runResolveStep(step.command, ROOT);
+  const here = runResolveStep(step, ROOT);
   check('every dependency server/package.json declares today resolves from server/', here.status === 0, `${here.status}: ${here.stderr}`);
 }
 
