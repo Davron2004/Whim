@@ -14,6 +14,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
 import { serverBundleTarget } from '../build.mjs';
+import { nodeTarget } from '../../scripts/lib/node-major.mjs';
 
 if (!process.env.FIRESTORE_EMULATOR_HOST) {
   console.error('stores:firestore:test FAILED — FIRESTORE_EMULATOR_HOST is unset; run via the npm script.');
@@ -34,7 +35,7 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'esm',
-  target: 'node26',
+  target: nodeTarget(),
   logLevel: 'warning',
 });
 

@@ -28,6 +28,7 @@ import type { JudgeCriterionScore, JudgeVerdict } from '../contract';
 import { RUBRIC_CRITERIA, RUBRIC_VERSION } from '../rubric';
 import type { Judge, JudgeInput } from './judge';
 import { tmpBundlePath } from '../../scripts/lib/tmp-bundle.mjs';
+import { nodeTarget } from '../../scripts/lib/node-major.mjs';
 
 export const LIVE_JUDGE_CREDENTIAL_ENV_VAR = 'OPENROUTER_API_KEY';
 
@@ -69,7 +70,7 @@ function loadOpenRouterModule(): Promise<OpenRouterModuleShape> {
         '--bundle',
         '--platform=node',
         '--format=esm',
-        '--target=node22',
+        `--target=${nodeTarget()}`,
         '--tsconfig-raw={}',
         '--log-level=warning',
       ]);

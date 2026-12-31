@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpBundlePath } from '../scripts/lib/tmp-bundle.mjs';
+import { nodeTarget } from '../scripts/lib/node-major.mjs';
 
 const TREE_DIR = path.join('server', 'dist', 'app');
 
@@ -72,7 +73,7 @@ export function serverBundleTarget(name, serverDir) {
 }
 
 /**
- * Bundles one server entry point with the production settings: ESM for Node 26, a linked source
+ * Bundles one server entry point with the production settings: ESM for the `.nvmrc` Node, a linked source
  * map, and exactly the declared runtime packages external. Every entry that ships in or on top of
  * the runtime tree goes through here, so all of them bundle identically.
  *
@@ -87,7 +88,7 @@ export async function bundleServerEntry({ entry, outfile, write = true }) {
     bundle: true,
     platform: 'node',
     format: 'esm',
-    target: 'node26',
+    target: nodeTarget(),
     sourcemap: 'linked',
     external: declaredRuntimePackages(),
     metafile: true,

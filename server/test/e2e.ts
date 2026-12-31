@@ -40,6 +40,7 @@ import { containedDetail } from './run-stage-fixtures';
 import { PROTOCOL_HEADER_LINE, PROTOCOL_HEADERS } from './route-doubles';
 import { runLoadtestServer, LOADTEST_HEALTHZ_SERVICE } from '../src/loadtest/server';
 import { buildReport, leakProbe, runDevice, runDevices, feedSseBuffer, isRealFrame, parseGenerationEvent, verdict } from '../src/loadtest/drive';
+import { nodeTarget } from '../../scripts/lib/node-major.mjs';
 
 const ROOT = process.cwd();
 
@@ -571,7 +572,7 @@ async function spawnDrainServer(dataDir: string): Promise<DrainServer> {
     bundle: true,
     platform: 'node',
     format: 'esm',
-    target: 'node26',
+    target: nodeTarget(),
     logLevel: 'warning',
   });
 

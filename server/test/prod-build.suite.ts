@@ -37,6 +37,7 @@ import { CURRENT_NOTICE_ID } from '../src/waitlist/notices';
 import { DEV_WAITLIST_FINGERPRINT_KEY } from '../src/config';
 import { MANIFESTS, keepLimit, latestVersion } from '../../contract/src/disclosure-manifest';
 import { browserLaunchOptions } from '../../synthrun/session';
+import { nodeTarget } from '../../scripts/lib/node-major.mjs';
 
 const ROOT = process.cwd();
 const BUNDLES = [
@@ -992,7 +993,7 @@ async function testInlinedBuildModuleBuildsNothing(): Promise<void> {
   try {
     const entry = path.join(dir, 'entry.tmp.mjs');
     fs.writeFileSync(entry, `import { devBundleExternals } from ${JSON.stringify(path.join(ROOT, 'server', 'build.mjs'))};\nconsole.log(devBundleExternals().length > 0);\n`);
-    await build({ entryPoints: [entry], ...serverBundle, bundle: true, platform: 'node', format: 'esm', target: 'node26', logLevel: 'silent' });
+    await build({ entryPoints: [entry], ...serverBundle, bundle: true, platform: 'node', format: 'esm', target: nodeTarget(), logLevel: 'silent' });
     check('setup: the bundle inlines build.mjs', fs.readFileSync(outfile, 'utf8').includes('buildRuntimeTree'));
     const run = spawnSync(process.execPath, [outfile], { cwd: ROOT, encoding: 'utf8', timeout: PROCESS_WAIT_MS });
     eq('it runs its own code and exits 0, building no tree', [run.status, run.stdout, run.stderr], [0, 'true\n', '']);

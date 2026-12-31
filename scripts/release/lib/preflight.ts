@@ -18,6 +18,7 @@ import { checkAndroidProject, type AndroidProjectFinding } from './android-proje
 import { checkAssets, GENERATE_ASSETS_COMMAND, type AssetFinding } from './assets';
 import { checkStoreListing, type StoreListingFinding } from './store-listing';
 import { checkDisclosureRelease } from './disclosure-check';
+import { nodeMajor } from '../../lib/node-major.mjs';
 
 declare module 'node:fs' {
   export function existsSync(path: string): boolean;
@@ -77,6 +78,8 @@ export interface PreflightSnapshot {
   readonly platform: ReleasePlatform;
   readonly gitStatusPorcelain: string;
   readonly nodeMajorVersion: number;
+  /** The major `.nvmrc` states, which the release must run under. */
+  readonly requiredNodeMajorVersion: number;
   readonly jdkMajorVersion: number | undefined;
   readonly xcodebuildPresent: boolean | undefined;
   readonly credentialFiles: readonly CredentialFileStatus[];
@@ -113,8 +116,9 @@ function fileFindings(findings: PreflightFinding[], entries: readonly { readonly
 
 function toolchainFindings(snapshot: PreflightSnapshot): PreflightFinding[] {
   const findings: PreflightFinding[] = [];
-  if (snapshot.nodeMajorVersion !== 26) {
-    findings.push({ reason: `Node is major version ${snapshot.nodeMajorVersion}, not 26`, fix: 'run under Node 26 (nvm use 26; check PATH ordering against Homebrew\'s node)' });
+  const required = snapshot.requiredNodeMajorVersion;
+  if (snapshot.nodeMajorVersion !== required) {
+    findings.push({ reason: `Node is major version ${snapshot.nodeMajorVersion}, not ${required}`, fix: `run under Node ${required} (nvm use ${required}; check PATH ordering against Homebrew's node)` });
   }
   if (snapshot.platform === 'android' && snapshot.jdkMajorVersion !== 21) {
     const found = snapshot.jdkMajorVersion === undefined ? 'not found' : `major version ${snapshot.jdkMajorVersion}`;
@@ -341,6 +345,7 @@ export function collectPreflightSnapshot(repoRoot: string, platform: ReleasePlat
     platform,
     gitStatusPorcelain: gitStatusPorcelain(repoRoot),
     nodeMajorVersion: nodeMajorVersion(),
+    requiredNodeMajorVersion: nodeMajor(repoRoot),
     jdkMajorVersion: platform === 'android' ? jdkMajorVersion(repoRoot) : undefined,
     xcodebuildPresent: platform === 'ios' ? xcodebuildPresent() : undefined,
     credentialFiles: CREDENTIAL_FILES_BY_PLATFORM[platform].map(credentialFileStatus),

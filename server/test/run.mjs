@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { serverBundleTarget } from '../build.mjs';
 import { parseOnly, entryFilter } from '../../scripts/lib/only-filter.mjs';
+import { nodeTarget } from '../../scripts/lib/node-major.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..');
@@ -54,7 +55,7 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'esm',
-  target: 'node26', // the Node major the server runs on (engines) — match dev.mjs, not a misleading node20
+  target: nodeTarget(),
   logLevel: 'warning',
 });
 
