@@ -112,11 +112,15 @@ app is regenerated.
 - **THEN** every operation behaves exactly as before, because the runnable bundle is unchanged
 
 ### Requirement: Version enumeration and restore are lineage-correct
-`timeline` SHALL enumerate only snapshots created on the active lineage's own line. A snapshot that is a DAG descendant of the current position but was created on a DIFFERENT lineage — a sibling fork, or the original after this lineage forked away — SHALL NOT be enumerated. `rollback` SHALL refuse any target not on the active lineage's own line, using the same lineage-correct predicate as `timeline`. The lineage each snapshot belongs to SHALL be recorded per snapshot at creation time and SHALL never appear in any returned value, prompt text, or error message. Snapshots created before this identity existed SHALL be treated as belonging to the primary (`main`) lineage. Single-lineage behavior (an app never forked) SHALL be unchanged.
+`timeline` SHALL enumerate only snapshots on the active lineage's own line: the snapshot the lineage was forked from and everything before it, whichever version the lineage is on, and what was made on the lineage itself. `fork` SHALL record the snapshot a lineage starts from before the lineage exists. A lineage forked before that was recorded SHALL have the snapshot it is on recorded as its start the first time it is rolled back; one an earlier build had already rolled back, with no snapshot of its own, keeps listing what it did, since nothing stored says where it began. A snapshot that is a DAG descendant of the current position but was created on a DIFFERENT lineage — a sibling fork, or the original after this lineage forked away — SHALL NOT be enumerated. `rollback` SHALL refuse any target not on the active lineage's own line, using the same lineage-correct predicate as `timeline`. The lineage each snapshot belongs to SHALL be recorded per snapshot at creation time and SHALL never appear in any returned value, prompt text, or error message. Snapshots created before this identity existed SHALL be treated as belonging to the primary (`main`) lineage. Single-lineage behavior (an app never forked) SHALL be unchanged.
 
 #### Scenario: Non-diverged fork excludes the original's later versions
 - **WHEN** an app is forked and, before the fork makes any snapshot of its own, the original creates further snapshots, and `timeline` is called on the fork
 - **THEN** only the fork's own line (the versions it inherited up to the fork point) is enumerated, and none of the original's later snapshots appear
+
+#### Scenario: A rolled-back fork keeps the versions it was forked with
+- **WHEN** an app with snapshots A→B is forked from B, the original adds C, and the fork, with no snapshot of its own, is rolled back to A
+- **THEN** `timeline` on the fork lists B and A and not C, B is a valid `rollback` target, and the next snapshot made after B follows it on the fork
 
 #### Scenario: Rolled-back original excludes a diverged fork's versions
 - **WHEN** the original lineage is rolled back to a point at or before where a fork diverged, a snapshot exists on the fork's line, and `timeline` is called on the original

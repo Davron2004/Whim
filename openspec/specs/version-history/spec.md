@@ -38,11 +38,15 @@ The version the user is currently on SHALL carry the `Current` badge on its row,
 - **THEN** the `Current` badge is on the now-active version's row and on no other
 
 ### Requirement: Roll-forward — restored-past versions remain listed and reachable
-After the user restores backward, versions later on the same line SHALL remain visible in the history list and SHALL be restorable (roll-forward) exactly like earlier versions. Rolling backward and then forward SHALL never lose or alter any version.
+After the user restores backward, versions later on the same line SHALL remain visible in the history list and SHALL be restorable (roll-forward) exactly like earlier versions. Rolling backward and then forward SHALL never lose or alter any version. A copy's line SHALL begin with the versions up to the one it was copied from: History shows them as the copy's own past, "newest" and "older" are judged on that line, and no version the original gained later appears in it.
 
 #### Scenario: Future stays visible after rewind
 - **WHEN** the user restores to an older version and reopens History
 - **THEN** the versions they rewound past are still listed and individually restorable
+
+#### Scenario: A copy that was never changed goes back
+- **WHEN** a copy is made of an app on version 2, and the user uses version 1 in the copy's History
+- **THEN** version 2 is still listed and can be used, and a change asked for there says the copy is on version 1 of 2
 
 #### Scenario: Round trip
 - **WHEN** the user restores from version B back to A, then forward to B again

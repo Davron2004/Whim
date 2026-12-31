@@ -68,6 +68,9 @@ export interface Pin {
 
 const SNAP_TAG = (id: string) => `whim/snap/${id}`;
 const PIN_TAG = (label: string) => `whim/pin/${label}`;
+/** Where a lineage begins: the snapshot it was forked from. Every snapshot up to it is the lineage's own
+ *  past, whichever one the lineage is on. */
+const LINEAGE_START = (lineageId: string) => `refs/whim/start/${lineageId}`;
 const AUTHOR = { name: 'Whim', email: 'whim@local' };
 
 /** Sentinel delimiting the lineage trailer appended to a commit message (design D1/D2).
@@ -104,6 +107,14 @@ function splitLineageTrailer(message: string): { prompt: string; lineage: string
     prompt: message.slice(0, idx),
     lineage: stripTrailingNewline(message.slice(idx + LINEAGE_SENTINEL.length)),
   };
+}
+
+/** What the store reads of one commit. `parent` is the snapshot it was made on (none for the first; two
+ *  lineages never merge, so there is never a second). */
+interface CommitRead {
+  message: string;
+  timestamp: number;
+  parent?: string;
 }
 
 /** A snapshot id's place in the order snapshots were made (`g7` → 7). `nextSnapId` hands
@@ -321,7 +332,7 @@ export class VersionStore {
 
   /**
    * timeline(appId, {limit}) → same-line enumeration that survives rollback (design D2),
-   * now lineage-correct (design D3, see isLineageCorrect): a sibling fork's commits, or
+   * now lineage-correct (design D3, see lineOf): a sibling fork's commits, or
    * the original's commits made after this lineage forked away, are never enumerated
    * even though they are DAG descendants of a shared ancestor. Newest-first by the
    * version chain (`snapSequence`), never by commit time: commit times are whole
@@ -339,17 +350,12 @@ export class VersionStore {
       if (err instanceof git.Errors.NotFoundError) return []; // unborn HEAD (repo exists, no commits)
       throw err;
     }
-    const activeLineage = (await git.currentBranch({ fs: this.client, gitdir, fullname: false })) || LEGACY_LINEAGE;
+    const lineage = (await git.currentBranch({ fs: this.client, gitdir, fullname: false })) || LEGACY_LINEAGE;
     const map = await this.oidToId(gitdir);
-    const cache = new Map<string, { message: string; timestamp: number }>();
-    const onLine: Array<{ oid: string; id: string }> = [];
-    for (const [oid, id] of map) {
-      if (await this.isLineageCorrect(gitdir, oid, tip, activeLineage, cache)) onLine.push({ oid, id });
-    }
     const snaps: Snapshot[] = [];
-    for (const { oid, id } of onLine) {
-      const { message, timestamp } = await this.readCommitCached(gitdir, oid, cache);
-      snaps.push({ id, prompt: splitLineageTrailer(message).prompt, createdAt: timestamp * 1000 });
+    for (const [oid, { message, timestamp }] of await this.lineOf(gitdir, lineage, tip, map.keys())) {
+      const id = map.get(oid);
+      if (id !== undefined) snaps.push({ id, prompt: splitLineageTrailer(message).prompt, createdAt: timestamp * 1000 });
     }
     snaps.sort((a, b) => snapSequence(b.id) - snapSequence(a.id));
     return snaps.slice(0, limit);
@@ -386,77 +392,81 @@ export class VersionStore {
   }
 
   /**
-   * True iff `target` is on the active lineage's own line relative to `tip` (design D3,
-   * sharpening D4's DAG "same line" predicate with per-snapshot lineage identity):
-   *   - equal to `tip`, or an ANCESTOR of `tip` — shared history up to wherever this
-   *     lineage forked away, always ours regardless of what lineage it happened to be
-   *     stamped with (an ancestor predates any lineage split by definition, so its own
-   *     stamp says nothing about which lines inherit it);
-   *   - a DESCENDANT of `tip` (a roll-forward target) ONLY if it was actually stamped
-   *     as created on `activeLineage` — a sibling fork's commit, or the original's
-   *     commit made after this lineage forked away, can be DAG-reachable from a shared
-   *     ancestor without ever being a continuation of THIS line.
+   * The line of `lineage`, whose current snapshot is `tip`: each commit on it and what it says. `snaps` is
+   * every snapshot of the app. A lineage holds, whichever of them it is on (design D3):
+   *   - `tip` and everything it was built on;
+   *   - the snapshot it was forked from (`LINEAGE_START`) and everything that one was built on: its past,
+   *     which its later rollbacks never take away. The original has none, nor has a fork made before
+   *     forks recorded it, until `rollback` writes one down;
+   *   - what was made on this lineage after `tip` (the roll-forward targets), told by the lineage stamped
+   *     on each commit, with everything those were built on. A sibling fork's commit, or the original's
+   *     made after this lineage forked away, can follow `tip` too without being a part of THIS line.
    */
-  private async isLineageCorrect(
-    gitdir: string,
-    target: string,
-    tip: string,
-    activeLineage: string,
-    cache: Map<string, { message: string; timestamp: number }>,
-  ): Promise<boolean> {
-    if (target === tip) return true;
-    const targetIsAncestorOfTip = await git.isDescendent({ fs: this.client, gitdir, oid: tip, ancestor: target });
-    if (targetIsAncestorOfTip) return true;
-    const targetIsDescendantOfTip = await git.isDescendent({ fs: this.client, gitdir, oid: target, ancestor: tip });
-    if (!targetIsDescendantOfTip) return false;
-    return (await this.lineageOf(gitdir, target, cache)) === activeLineage;
+  private async lineOf(gitdir: string, lineage: string, tip: string, snaps: Iterable<string>): Promise<Map<string, CommitRead>> {
+    const commits = new Map<string, CommitRead>();
+    for (const snap of [tip, ...snaps]) {
+      for (let at: string | undefined = snap; at !== undefined && !commits.has(at); at = commits.get(at)?.parent) {
+        const { commit } = await git.readCommit({ fs: this.client, gitdir, oid: at });
+        commits.set(at, { message: commit.message, timestamp: commit.author.timestamp, parent: commit.parent[0] });
+      }
+    }
+    const line = new Map<string, CommitRead>();
+    const addWithPast = (oid: string): void => {
+      for (let at: string | undefined = oid; at !== undefined && !line.has(at); at = commits.get(at)?.parent) line.set(at, commits.get(at)!);
+    };
+    /** Whether each commit asked about so far was built on `tip`. */
+    const known = new Map([[tip, true]]);
+    const followsTip = (oid: string): boolean => {
+      const path: string[] = [];
+      let at: string | undefined = oid;
+      for (; at !== undefined && !known.has(at); at = commits.get(at)?.parent) path.push(at);
+      const follows = at !== undefined && known.get(at) === true;
+      for (const passed of path) known.set(passed, follows);
+      return follows;
+    };
+    addWithPast(tip);
+    const start = await this.lineageStart(gitdir, lineage);
+    if (start !== undefined) addWithPast(start);
+    for (const [oid, { message }] of commits) {
+      if (splitLineageTrailer(message).lineage === lineage && followsTip(oid)) addWithPast(oid);
+    }
+    return line;
   }
 
-  /** Reads a commit's message + author timestamp once per (gitdir-scoped) `cache`,
-   *  shared across a single timeline()/rollback() call (design D5 — avoid re-reading
-   *  the same commit for both the lineage check and the Snapshot build). */
-  private async readCommitCached(
-    gitdir: string,
-    oid: string,
-    cache: Map<string, { message: string; timestamp: number }>,
-  ): Promise<{ message: string; timestamp: number }> {
-    const cached = cache.get(oid);
-    if (cached) return cached;
-    const { commit } = await git.readCommit({ fs: this.client, gitdir, oid });
-    const entry = { message: commit.message, timestamp: commit.author.timestamp };
-    cache.set(oid, entry);
-    return entry;
+  /** The snapshot `lineage` was forked from; none for the original, or while none is recorded. */
+  private async lineageStart(gitdir: string, lineage: string): Promise<string | undefined> {
+    try {
+      return await git.resolveRef({ fs: this.client, gitdir, ref: LINEAGE_START(lineage) });
+    } catch (err) {
+      if (err instanceof git.Errors.NotFoundError) return undefined;
+      throw err;
+    }
   }
 
-  /** The lineage a snapshot was created on (design D3): the stamped trailer, or the
-   *  legacy fallback for a pre-fix, un-stamped commit (D4). Memoized per enumeration
-   *  call via the caller-supplied `cache`. */
-  private async lineageOf(
-    gitdir: string,
-    oid: string,
-    cache: Map<string, { message: string; timestamp: number }>,
-  ): Promise<string> {
-    const { message } = await this.readCommitCached(gitdir, oid, cache);
-    return splitLineageTrailer(message).lineage;
+  private async recordLineageStart(gitdir: string, lineage: string, oid: string): Promise<void> {
+    await git.writeRef({ fs: this.client, gitdir, ref: LINEAGE_START(lineage), value: oid, force: true });
   }
 
   /** rollback(appId, snapshotId) → the version's files, then the lineage ref; non-destructive (task
    *  3.4). The ref moves last, so a version that cannot be read leaves the app where it was.
-   *  Gated identically to timeline() (design D3, see isLineageCorrect): a DAG-reachable
+   *  Gated identically to timeline() (design D3, see lineOf): a DAG-reachable
    *  snapshot that was stamped as created on a different lineage is refused even though
-   *  pure ancestry would allow it. */
+   *  pure ancestry would allow it. A fork made before forks recorded where they start gets the
+   *  snapshot it is on written down as that before it moves: its start or a later one of its own,
+   *  unless an earlier build had already taken it back, which nothing in the store can tell. */
   async rollback(appId: string, snapshotId: string): Promise<{ activeId: string }> {
     const { dir, gitdir } = this.paths(appId);
     const oid = await this.resolveSnap(gitdir, snapshotId);
     const branch = (await git.currentBranch({ fs: this.client, gitdir, fullname: false })) || LEGACY_LINEAGE;
     const tip = await git.resolveRef({ fs: this.client, gitdir, ref: `refs/heads/${branch}` });
-    const cache = new Map<string, { message: string; timestamp: number }>();
-    if (!(await this.isLineageCorrect(gitdir, oid, tip, branch, cache))) {
+    const line = await this.lineOf(gitdir, branch, tip, (await this.oidToId(gitdir)).keys());
+    if (!line.has(oid)) {
       throw new Error(
         `snapshot ${snapshotId} is not in the active lineage — use fork or switchLineage to reach another lineage's history`,
       );
     }
     await this.materialize(dir, gitdir, oid);
+    if (branch !== LEGACY_LINEAGE && (await this.lineageStart(gitdir, branch)) === undefined) await this.recordLineageStart(gitdir, branch, tip);
     await git.writeRef({ fs: this.client, gitdir, ref: `refs/heads/${branch}`, value: oid, force: true });
     return { activeId: snapshotId };
   }
@@ -500,7 +510,8 @@ export class VersionStore {
   }
 
   /** fork(appId, snapshotId) → the version's files, THEN the branch — TWO calls (task 3.6 / #36
-   *  gotcha). A version that cannot be read makes no lineage. */
+   *  gotcha), with where the lineage starts recorded in between, so no lineage exists without it. A
+   *  version that cannot be read makes no lineage. */
   async fork(appId: string, snapshotId: string): Promise<{ lineageId: string }> {
     const { dir, gitdir } = this.paths(appId);
     const oid = await this.resolveSnap(gitdir, snapshotId);
@@ -511,6 +522,7 @@ export class VersionStore {
     // branch({checkout:true}) moves HEAD but does NOT materialize the working tree — so
     // it is TWO calls: write the files, then create the branch and move HEAD to it.
     await this.materialize(dir, gitdir, oid);
+    await this.recordLineageStart(gitdir, lineageId, oid);
     await git.branch({ fs: this.client, gitdir, ref: lineageId, object: oid, checkout: true });
     return { lineageId };
   }

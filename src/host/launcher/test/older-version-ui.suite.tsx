@@ -473,6 +473,34 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
     });
   });
 
+  await h.test('older version: a copy with no change of its own keeps its versions in History, and a change on its older one asks where it goes and lands on that copy', async () => {
+    await scenario(async ({ tree, kv }, streams) => {
+      const [v1, v2, v3] = await threeVersions(tree, TIPS, 3);
+      const { access, index } = phoneOf(tree);
+      const copy = await access.fork(index.get(TIPS)!, v2);
+      const installed = index.list().length;
+      await TestRenderer.act(async () => home(tree).props.onHistory(copy));
+      const listed = () => [...new Set(tree.root.findAll((n) => typeof n.type === 'function' && n.props.row?.id !== undefined && typeof n.props.onToggle === 'function').map((n) => n.props.row.id))];
+      const versionRow = (id: string) => tree.root.findAll((n) => typeof n.type === 'function' && n.props.row?.id === id && typeof n.props.onToggle === 'function');
+      await waitFor(() => listed().length > 0, 'the copy’s versions');
+      h.eq(listed(), [v2, v1], 'its History lists what it was copied with');
+      await TestRenderer.act(async () => versionRow(v1)[0].props.onToggle());
+      await press(button(tree, COPY.historyUseVersion));
+      await waitFor(() => toastOf(tree)?.action === COPY.toastUndo, 'the switch to land');
+      await settle();
+      h.eq([listed(), await access.activeId(copy)], [[v2, v1], v1], 'on version 1, version 2 is still there to go back to');
+      await press(button(tree, COPY.actionChangeIt));
+      await describeWords(tree, WORDS);
+      await waitFor(() => asked(tree), 'the older-version page');
+      h.ok(textOf(older(tree)).includes(olderVersionLine(NAMES[TIPS], 1, 2)), 'version 1 of 2: the change asks where it goes');
+      await press(row(tree, COPY.olderVersionNewest));
+      await makeIt(tree, streams);
+      await land(kv, streams[0]);
+      h.eq([(await idsOf(access.timeline(copy))).slice(1), index.list().length], [[v2, v1], installed], 'it lands on the copy after version 2, and no other copy appears');
+      h.eq(await idsOf(access.timeline(index.get(TIPS)!)), [v3, v2, v1], 'and the app it was copied from is as it was');
+    });
+  });
+
   await h.test('older version: "Change the newest version" from inside the app opens the app again on that version under the sheet; if it cannot go there, the page stays with the words and says so', async () => {
     await scenario(async ({ tree, sent }) => {
       const [, v2, v3] = await threeVersions(tree, TIPS, 2);

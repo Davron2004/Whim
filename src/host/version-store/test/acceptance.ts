@@ -463,6 +463,75 @@ await test('§lineage-correctness: rollback refuses a DAG-reachable target from 
   eq((await s.active('app'))!.id, 'g1', 'active snapshot on main is unchanged by the refused rollback');
 });
 
+/** The snapshots `s` lists on `lineage`, newest first. */
+async function lineOf(s: VersionStore, lineage: string): Promise<string[]> {
+  await s.switchLineage('app', lineage);
+  return (await s.timeline('app')).map(t => t.id);
+}
+const refusal = (p: Promise<unknown>): Promise<string> => p.then(() => 'nothing refused', (e: unknown) => (e as Error).message);
+
+await test('§lineage-start: a fork keeps the snapshots up to the one it was made from, whichever it goes back to, and none the original made later', async () => {
+  const map = new Map<string, string>();
+  const s = createPersistentStore(new MapKVBackend(map), { now: clock(), autoCompact: false });
+  await s.snapshot('app', { 'bundle.js': BUNDLE(1) }, 'p1');
+  await s.snapshot('app', { 'bundle.js': BUNDLE(2) }, 'p2');
+  await s.snapshot('app', { 'bundle.js': BUNDLE(3) }, 'p3'); // g3: not in the fork
+  await s.fork('app', 'g2'); // fork-1
+  await s.switchLineage('app', 'main');
+  await s.snapshot('app', { 'bundle.js': BUNDLE(4) }, 'p4'); // g4: made after the fork
+  eq(await lineOf(s, 'fork-1'), ['g2', 'g1'], 'setup: the fork is on g2');
+  await s.rollback('app', 'g1');
+  eq(await lineOf(s, 'fork-1'), ['g2', 'g1'], 'back on g1 it still lists g2, and neither g3 nor g4');
+  ok((await refusal(s.rollback('app', 'g3'))).includes('not in the active lineage'), 'the original’s own snapshot is still refused');
+
+  // The same after a restart and a compaction, and a fork of the fork starts where it was made.
+  const again = createPersistentStore(new MapKVBackend(map), { now: clock(), autoCompact: false });
+  await again.compact('app');
+  eq(await lineOf(again, 'fork-1'), ['g2', 'g1'], 'still so after a restart and a compaction');
+  await again.fork('app', 'g1'); // fork-2, of fork-1's older snapshot
+  await again.snapshot('app', { 'bundle.js': BUNDLE(5) }, 'second fork'); // g5, on fork-2
+  eq(await lineOf(again, 'fork-2'), ['g5', 'g1'], 'a fork of the older snapshot never lists the newer one of the fork it came from');
+  eq(await lineOf(again, 'fork-1'), ['g2', 'g1'], 'nor does that fork list its own fork’s');
+
+  await again.rollback('app', 'g2');
+  eq((await again.active('app'))!.artifacts['bundle.js'], BUNDLE(2), 'and g2 can be returned to');
+  await again.snapshot('app', { 'bundle.js': BUNDLE(6) }, 'on the fork'); // g6, on fork-1
+  await again.rollback('app', 'g1');
+  eq(await lineOf(again, 'fork-1'), ['g6', 'g2', 'g1'], 'with a snapshot of its own it lists all three from the oldest');
+  eq(await lineOf(again, 'main'), ['g4', 'g3', 'g2', 'g1'], 'the original lists its own four');
+});
+
+await test('§lineage-start: a fork made before forks recorded where they start loses nothing it still listed', async () => {
+  const START = '/whim/apps/app/.git/refs/whim/start/fork-1';
+  const olderFork = async (own: number): Promise<{ s: VersionStore; backend: MemoryFs }> => {
+    const backend = new MemoryFs();
+    const s = new VersionStore({ backend, config: { now: clock(), autoCompact: false } });
+    await s.snapshot('app', { 'bundle.js': BUNDLE(1) }, 'p1');
+    await s.snapshot('app', { 'bundle.js': BUNDLE(2) }, 'p2');
+    await s.fork('app', 'g2');
+    await backend.unlink(START); // as the older build left it
+    for (let i = 0; i < own; i++) await s.snapshot('app', { 'bundle.js': BUNDLE(10 + i) }, `own ${i}`);
+    return { s, backend };
+  };
+  for (const [own, listed] of [[0, ['g2', 'g1']], [2, ['g4', 'g3', 'g2', 'g1']]] as const) {
+    const { s } = await olderFork(own);
+    for (const to of ['g1', 'g2', 'g1']) {
+      await s.rollback('app', to);
+      eq(await lineOf(s, 'fork-1'), listed, `with ${own} of its own, on ${to} it lists them all`);
+    }
+  }
+  // One the older build had already taken back: what it held is not in the store, so it stays as it was.
+  const { s, backend } = await olderFork(0);
+  await s.rollback('app', 'g1');
+  await backend.unlink(START);
+  eq(await lineOf(s, 'fork-1'), ['g1'], 'one already taken back lists what it did, and never guesses');
+  // …unless it has a snapshot of its own, which says where it was made from.
+  const kept = await olderFork(1);
+  await kept.s.rollback('app', 'g1');
+  await kept.backend.unlink(START);
+  eq(await lineOf(kept.s, 'fork-1'), ['g3', 'g2', 'g1'], 'a snapshot of its own brings back everything it was built on');
+});
+
 await test('§lineage-correctness: a pre-existing un-stamped commit is treated as lineage main', async () => {
   const backend = new MemoryFs();
   const s = new VersionStore({ backend, config: { now: clock(), autoCompact: false } });
