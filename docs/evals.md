@@ -146,6 +146,19 @@ Each run uses a fresh device id. The Markdown and `summary.tallies` in the JSON 
 how many runs clarify answered with a `limit`, with questions, with no question, or with a failure.
 `--save-sources` is refused with `--repeat` above 1 and with `--stop-after clarify`.
 
+## Checking the History summaries
+
+`evals/sets/summary` holds four short requests with a change each, "Count my coffees" (#326) among them. Two things are read by hand in its output:
+whether each summary states only what the saved source does, and whether a change touched only what it was asked to (#106).
+
+```sh
+node server/flowbench.mjs --url http://127.0.0.1:8799 --eval-set evals/sets/summary --parallel 2 --save-sources /tmp/summary-after --json /tmp/summary-after.json
+node -e 'for (const c of require("/tmp/summary-after.json").cases) console.log(c.caseId, "|", c.phases.generate?.terminal?.summary, "|", c.change?.generate.terminal?.summary)'
+for c in coffee-counter tip-splitter habit-tracker chore-rotation; do git diff --no-index --stat /tmp/summary-after/$c-s1.ts /tmp/summary-after/$c-s1.change.ts; done
+```
+
+It makes eight builds, about $0.15 at the averages measured in December 2026.
+
 ## Recorded result: beta-1 flow benchmark (2026-09-25/26)
 
 Production `https://api.whim.anycognition.ca`, parallel 2, no retries. Before = image `0fb65d51`

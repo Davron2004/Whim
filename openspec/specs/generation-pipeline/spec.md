@@ -425,6 +425,8 @@ After a run produces a deliverable app record, the pipeline SHALL produce a summ
 
 `text` SHALL say what happened, not what the system did — the outcome the user can observe, never a commit identifier, a stage name, a model name, or an internal symbol. It SHALL be sentence case and SHALL contain no exclamation mark. It SHALL NOT acknowledge the same problem twice. Whimsy is permitted only as one vivid noun or verb inside an otherwise minimal sentence; if the playful phrasing is longer than the plain one it is padding and SHALL NOT be used.
 
+`text` SHALL state only behaviour the finished app has. The summariser SHALL be given the validated plan, the delivered source and, when a change altered the source, the source it started from, as fenced data that is never an instruction, and SHALL be told to go by the code where the request or the plan says otherwise and to leave out what it cannot find there. When the sources together pass 100,000 characters, no summary call SHALL be made and the neutral line stands in.
+
 The summariser SHALL be a distinct step that cannot change what is delivered: it reads the run's outcome and produces prose, and it SHALL NOT modify the app record, the manifest, the schema, or the bundle.
 
 #### Scenario: A change lands with a summary
@@ -436,6 +438,16 @@ The summariser SHALL be a distinct step that cannot change what is delivered: it
 
 - **WHEN** a run that took two repair attempts is summarised
 - **THEN** the text names what the app now does or no longer does, and contains no stage name, commit identifier, model name, or diagnostic `kind` string
+
+#### Scenario: The summary has the code to go by
+
+- **WHEN** a build for "Count my coffees. After the third one, gently judge me" is summarised
+- **THEN** the summariser's prompt carries the plan and the delivered source, and tells it not to state a reset the code does not show
+
+#### Scenario: Unrequested code is there to be named
+
+- **WHEN** a change also added a timer nobody asked for
+- **THEN** the summariser's prompt carries the source from before and the delivered one, and asks what the app now does differently, asked for or not
 
 #### Scenario: The summariser cannot alter the delivery
 
@@ -489,7 +501,9 @@ The same turn SHALL carry three continuity instructions:
 - every concept that already exists SHALL keep the burned collection and field ids it already has, because the user's rows live under those ids and a new id is a new, empty table or column;
 - the storage locations the current source reads and writes — the kv keys and record collections named in it — SHALL be listed, with the instruction to keep reading and writing them and to add locations rather than replace them.
 
-When `app.source` is absent or failed pre-flight, no `Current source:` block and no storage-location list SHALL be rendered, and the honest-regeneration path SHALL be unchanged. A request with no `app` SHALL carry none of these instructions.
+A turn that renders the `Current source:` block SHALL also tell the model to change only what the request needs and to leave all other code exactly as it is, adding, fixing and restyling nothing else.
+
+When `app.source` is absent or failed pre-flight, no `Current source:` block, no change-only-this rule and no storage-location list SHALL be rendered, and the honest-regeneration path SHALL be unchanged. A request with no `app` SHALL carry none of these instructions.
 
 #### Scenario: The edit turn contains the current source it claims to contain
 

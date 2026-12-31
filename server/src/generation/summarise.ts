@@ -5,9 +5,10 @@
  * Two guarantees are structural rather than promised:
  *
  *  1. **It cannot change what is delivered.** `SummariserInput` carries no `WireAppRecord`, no
- *     bundle, no schema and no manifest object — only a handful of copied primitives. There is
- *     nothing here to mutate, so no summariser (model-backed, fake, or hostile) can alter the
- *     record the run assembled before it ran.
+ *     bundle, no schema and no manifest object — only copied primitives, the delivered source among
+ *     them as a string, and the internal plan, which is never delivered. There is nothing here
+ *     whose mutation reaches the record, so no summariser (model-backed, fake, or hostile) can alter
+ *     what the run assembled before it ran.
  *  2. **It cannot fail a run.** `summarise` resolves `{}` instead of rejecting on every failure
  *     path (bad JSON, unusable prose, transport error, timeout), and `machine.ts` additionally
  *     catches — so a run that produced a deliverable record still emits its `result`, with the
@@ -26,6 +27,7 @@ import { invalidateCreditCache } from '../admission/credit';
 import { buildSummaryMessages } from './prompts';
 import { parseJsonBlock } from './json-block';
 import type { ServerLogger } from '../logger';
+import type { Plan } from './plan';
 
 /** Whether the delivered source is byte-identical to the one the request started from (beta-1
  *  D13), as the caller computed it: `unknown` when the request carried no starting source (a new
@@ -48,6 +50,12 @@ export interface SummariserInput {
   diagnostics: Diagnostic[];
   /** Whether the delivered source changed — a fact the caller decided, never the model. */
   sourceChange: SourceChange;
+  /** The validated plan the app was written from. */
+  plan: Plan;
+  /** The delivered source: with the plan, the only evidence of what the app does (#326). */
+  source: string;
+  /** The source the request started from, when there was one. */
+  previousSource?: string;
 }
 
 /** `summary` absent = "no summary for this run", a legitimate state. `usage` is the summariser's
@@ -73,6 +81,10 @@ const KINDS: readonly SummaryKind[] = ['Start', 'Added', 'Changed', 'Removed', '
 const MAX_TOUCHED = 4;
 
 const DEFAULT_TIMEOUT_MS = 20_000;
+
+/** The most code one summary may read, both sources together: about 28,000 tokens, $0.003 under the
+ *  short calls' price cap. The largest app in the 2026-12-22 benchmark was 18,000 characters. */
+export const MAX_SUMMARY_SOURCE_CHARS = 100_000;
 
 // ─── Pure shaping (exported for the acceptance suite) ────────────────────────
 
@@ -197,7 +209,8 @@ export function claimsNoChange(text: string): boolean {
 }
 
 /** What a no-change claim is replaced with when the source is not shown to be unchanged (beta-1
- *  D13): a line that claims no change and names none. */
+ *  D13), and all that is said of an app too long to read: a line that claims no change and names
+ *  none. */
 export function neutralSummary(input: SummariserInput): RunSummary {
   return { text: input.isEdit ? 'Your app was updated.' : 'Your app is ready.', kind: fallbackKindFor(input), touched: [], marks: [] };
 }
@@ -233,6 +246,8 @@ function timeoutAfter(ms: number): { promise: Promise<undefined>; cancel: () => 
  * The production `Summariser`: one turn on the roster's `summary` role (design D2) — defaults to
  * the rewrite model and reasoning off, independently overridable (`WHIM_SUMMARY_MODEL`,
  * `WHIM_SUMMARY_REASONING`), since the summariser writes one sentence of product prose, not code.
+ * An app too long to read whole gets the neutral line and no call: a summary of half the code could
+ * not be held to it.
  */
 export function createModelSummariser(options: ModelSummariserOptions): Summariser {
   const { model, roster } = options;
@@ -240,6 +255,7 @@ export function createModelSummariser(options: ModelSummariserOptions): Summaris
 
   return {
     async summarise(input: SummariserInput, signal?: AbortSignal, logger?: ServerLogger): Promise<SummariseResult> {
+      if (input.source.length + (input.previousSource?.length ?? 0) > MAX_SUMMARY_SOURCE_CHARS) return { summary: neutralSummary(input) };
       const controller = new AbortController();
       const forwardAbort = (): void => controller.abort();
       signal?.addEventListener('abort', forwardAbort, { once: true });

@@ -1,0 +1,34 @@
+{
+  "setId": "summary-dev-v1",
+  "visibility": "visible",
+  "cases": [
+    {
+      "caseId": "coffee-counter-s1",
+      "appSlug": "water-counter",
+      "prompt": "Count my coffees. After the third one, gently judge me",
+      "change": "make the number bigger",
+      "assertions": [{ "english": "the app renders without throwing an error", "kind": "renders-without-error" }]
+    },
+    {
+      "caseId": "tip-splitter-s1",
+      "appSlug": "tip-splitter",
+      "prompt": "make a tip calculator that splits the bill between friends",
+      "change": "round each person's share up to the nearest dollar",
+      "assertions": [{ "english": "the app renders without throwing an error", "kind": "renders-without-error" }]
+    },
+    {
+      "caseId": "habit-tracker-s1",
+      "appSlug": "habit-tracker",
+      "prompt": "a habit tracker with streaks",
+      "change": "let me rename a habit",
+      "assertions": [{ "english": "the app renders without throwing an error", "kind": "renders-without-error" }]
+    },
+    {
+      "caseId": "chore-rotation-s1",
+      "appSlug": "chore-rotation",
+      "prompt": "spin to see who does the dishes tonight",
+      "change": "use a calmer color",
+      "assertions": [{ "english": "the app renders without throwing an error", "kind": "renders-without-error" }]
+    }
+  ]
+}

@@ -44,6 +44,7 @@ import {
   SOURCE_INCLUDED_CLAIM,
   STORAGE_LOCATIONS_HEADING,
   IDENTITY_CONTINUITY,
+  MINIMAL_EDIT_RULE,
   MINI_APP_LIMITS,
   CLARIFY_OPTION_MAX_CHARS,
   TILE_IDENTITY_SECTION,
@@ -404,6 +405,7 @@ async function testEditTurnPrompt(): Promise<void> {
   check('generate (edit): the current-source block holds the source verbatim', withSource.includes(`${CURRENT_SOURCE_HEADING}\n${PREVIOUS_SOURCE}`));
   check('generate (edit): the prompt claims the source is included — and it is', withSource.includes(SOURCE_INCLUDED_CLAIM));
   check('generate (edit): identity continuity is carried', withSource.includes(IDENTITY_CONTINUITY));
+  check('generate (edit): the turn is told to change only what the request needs (#106)', withSource.includes(MINIMAL_EDIT_RULE));
   check('generate (edit): both storage locations are named', withSource.includes('habitCompletionHistory') && withSource.includes('Completions'));
   check('generate (edit): the storage-locations section is rendered', withSource.includes(STORAGE_LOCATIONS_HEADING));
 
@@ -416,12 +418,14 @@ async function testEditTurnPrompt(): Promise<void> {
   check('generate (edit, no source): no claim that source is included', !withoutSource.includes(SOURCE_INCLUDED_CLAIM));
   check('generate (edit, no source): the honest-regeneration instruction survives', withoutSource.includes('Regenerate it honestly from the manifest and schema'));
   check('generate (edit, no source): no storage-locations section', !withoutSource.includes(STORAGE_LOCATIONS_HEADING));
+  check('generate (edit, no source): nothing to leave alone, so no such rule', !withoutSource.includes(MINIMAL_EDIT_RULE));
   check('generate (edit, no source): identity continuity still applies', withoutSource.includes(IDENTITY_CONTINUITY));
 
-  // A new app is unconstrained: none of the three continuity markers.
+  // A new app is unconstrained: none of the continuity markers.
   const newApp = userContent(buildGenerateMessages({ request: NEW_APP_REQUEST, plan: PLAN, schemaContext: '' }, inputs));
   check('generate (new app): no current-source block', !newApp.includes(CURRENT_SOURCE_HEADING));
   check('generate (new app): no storage-locations section', !newApp.includes(STORAGE_LOCATIONS_HEADING));
+  check('generate (new app): no change-only-this rule', !newApp.includes(MINIMAL_EDIT_RULE));
   check('generate (new app): no identity-continuity section', !newApp.includes(IDENTITY_CONTINUITY));
 
   // The plan turn does not render the source (design D2) — so it must not claim to.
