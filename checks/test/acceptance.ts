@@ -39,6 +39,7 @@ import { run as runDesignSystem } from './repo/design-system.suite';
 import { run as runBindingProvenance } from './repo/binding-provenance.suite';
 import { run as runOnlyFilter } from './repo/only-filter.suite';
 import { run as runRunSuiteTests } from './repo/run-suite.suite';
+import { run as runConsoleGuardTests } from './repo/console-guard.suite';
 import { run as runWebviewFloor } from './repo/webview-floor.suite';
 import { run as runOverlayModal } from './repo/overlay-modal.suite';
 import { run as runDependencyPins } from './repo/dependency-pins.suite';
@@ -1562,6 +1563,7 @@ async function main(): Promise<void> {
   await runNodeMajor();
   await runOnlyFilter();
   await runRunSuiteTests();
+  await runConsoleGuardTests();
 }
 
 await main();

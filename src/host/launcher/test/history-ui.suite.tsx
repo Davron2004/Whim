@@ -38,7 +38,7 @@ import { accessibilitySettings, Alert, emitAccessibility, focusedCells, hardware
 import { iosPop, stackItems, stackMoveEnds, stackUnmountsMidMove } from './native-screens';
 import { elapse, holdAnimations, layoutAnimations, layoutCommits, playedUnder, viewTagOf, type LayoutAnimation } from './native-reanimated';
 import { springConfig, springReachMs, timingOf } from '../../ui/tokens-pure';
-import { androidBack, button, captureTimeouts, press, renderScreen, textOf, unmountScreen, hostType } from './react-screen';
+import { inAct, androidBack, button, captureTimeouts, press, renderScreen, textOf, unmountScreen, hostType } from './react-screen';
 import { chooseRow, dismissToast, longPress, pressToastAction, renderHome, sheetRows, sheetTitled, tile, toastOf } from './home-rig';
 import { saveUserData } from './native-storage';
 import { recordsSince } from './log-ring';
@@ -604,7 +604,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       await TestRenderer.act(async () => { finish.resolve(); });
       await waitFor(() => toastOf(tree) !== null, 'the toast');
       h.eq(toastOf(tree), { message: 'Back on version 2', action: COPY.toastUndo }, '“Back on version 2 · Undo”');
-      h.eq(await access.activeId(app), middle.id, 'the app now runs that version');
+      h.eq(await inAct(() => access.activeId(app)), middle.id, 'the app now runs that version');
       await waitFor(() => textsSaying(row(tree, 'add a chime'), 'Current').length === 1, 'the rows to follow');
       h.eq(['make it louder', 'add a chime', 'a tea timer'].map((w) => textsSaying(row(tree, w), 'Current').length), [0, 1, 0], 'and the list says so, every version still listed');
       h.eq(rows(tree).map((r) => r.props.accessibilityState.expanded), [false, true, false], 'the row stays open');
@@ -618,12 +618,12 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       await waitFor(() => rows(tree).length === 4, 'the versions to load');
       await openAndPress(tree, 'let me pick V60 or Chemex', COPY.historyUseVersion);
       await waitFor(() => toastOf(tree) !== null, 'the toast');
-      h.eq(await access.activeId(app), v3.id, 'version 3 is in use');
+      h.eq(await inAct(() => access.activeId(app)), v3.id, 'version 3 is in use');
       await pressToastAction(tree);
       await waitFor(() => textsSaying(row(tree, 'the countdown stops early'), 'Current').length === 1, 'version 4 to be current again');
-      h.eq(await access.activeId(app), v4.id, 'Undo returned the app to version 4');
+      h.eq(await inAct(() => access.activeId(app)), v4.id, 'Undo returned the app to version 4');
       h.eq(rows(tree).length, 4, 'and every version, 3 and 4 among them, is still listed');
-      h.eq(await access.activeBundle(app), 'V4', 'running version 4’s own code');
+      h.eq(await inAct(() => access.activeBundle(app)), 'V4', 'running version 4’s own code');
     });
   });
 
@@ -638,7 +638,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       await waitFor(() => toastOf(tree) === null, 'the toast to go');
       await openAndPress(tree, 'the countdown stops early', COPY.historyUseVersion);
       await waitFor(() => textsSaying(row(tree, 'the countdown stops early'), 'Current').length === 1, 'version 4 to be current again');
-      h.eq(await access.activeId(app), v4.id, 'the newer version is used again from its row');
+      h.eq(await inAct(() => access.activeId(app)), v4.id, 'the newer version is used again from its row');
       h.eq(toastOf(tree)?.message, 'Now on version 4', 'with its own toast, saying the app moved forward, not back');
       await openAndPress(tree, 'let me pick V60 or Chemex', COPY.historyUseVersion);
       await waitFor(() => toastOf(tree)?.message !== 'Now on version 4', 'the next toast');
@@ -660,11 +660,11 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       h.ok(textOf(tree.root).includes(COPY.historyMakeCopyBusy), 'setup: the copy is being made');
       await pressToastAction(tree);
       await settle();
-      h.eq((await store.active(storeIdOf(app)))?.id, v3.id, 'while the copy runs, the app stays where it is');
+      h.eq((await inAct(() => store.active(storeIdOf(app))))?.id, v3.id, 'while the copy runs, the app stays where it is');
       await TestRenderer.act(async () => { finish.resolve(); });
       await waitFor(() => textsSaying(row(tree, 'the countdown stops early'), 'Current').length === 1, 'the Undo to land');
-      h.eq(await access.activeId(app), v4.id, 'then the Undo goes back to version 4');
-      h.ok((await access.timeline(app)).some((v) => v.id === v3.id), 'and version 3 stays listed');
+      h.eq(await inAct(() => access.activeId(app)), v4.id, 'then the Undo goes back to version 4');
+      h.ok((await inAct(() => access.timeline(app))).some((v) => v.id === v3.id), 'and version 3 stays listed');
     });
   });
 
@@ -684,7 +684,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       await TestRenderer.act(async () => { second.resolve(); });
       await waitFor(() => toastOf(tree)?.message === 'Back on version 2', 'the second switch’s toast');
       await settle();
-      h.eq(await access.activeId(app), v2.id, 'the app is on version 2');
+      h.eq(await inAct(() => access.activeId(app)), v2.id, 'the app is on version 2');
       h.eq(toastOf(tree)?.message, 'Back on version 2', 'as the toast showing says');
       h.ok(textsSaying(row(tree, 'add a chime'), 'Current').length === 1, 'and the list says so');
     });
@@ -706,7 +706,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       await TestRenderer.act(async () => { second.resolve(); });
       await waitFor(() => toastOf(tree)?.message === COPY.historyUseVersionFailed, 'the second switch’s failure to be said');
       await waitFor(() => textsSaying(row(tree, 'the countdown stops early'), 'Current').length === 1, 'the Undo to land');
-      h.eq(await access.activeId(app), before, 'the Undo ran: the app is back on the version that was current');
+      h.eq(await inAct(() => access.activeId(app)), before, 'the Undo ran: the app is back on the version that was current');
     });
   });
 
@@ -717,13 +717,13 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       await openAndPress(tree, 'a tea timer', COPY.historyUseVersion);
       await waitFor(() => toastOf(tree) !== null, 'the toast');
       h.eq(toastOf(tree)?.message, 'Back on version 1', 'v1 is a version like any other');
-      h.eq(await access.activeBundle(app), 'V1', 'running its code');
+      h.eq(await inAct(() => access.activeBundle(app)), 'V1', 'running its code');
       await pressToastAction(tree);
       await waitFor(() => textsSaying(row(tree, 'make it louder'), 'Current').length === 1, 'Undo to land');
       access.rollback = async () => { throw new Error('the store is unwritable'); };
       await openAndPress(tree, 'add a chime', COPY.historyUseVersion);
       await waitFor(() => toastOf(tree)?.message === COPY.historyUseVersionFailed, 'the failure to be said');
-      h.eq(await access.activeId(app), current.id, 'the version that was current is still in use');
+      h.eq(await inAct(() => access.activeId(app)), current.id, 'the version that was current is still in use');
       h.ok(textOf(row(tree, 'make it louder')).includes('Current') && textOf(tree.root).includes(COPY.historyUseVersion), 'the list still says so, and the action can be tried again');
     });
   });
@@ -787,9 +787,9 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       await pressToastAction(tree);
       h.eq(opened.length, 1, 'Open opens one app');
       h.ok(opened[0].id !== app.id && opened[0].forkedFrom?.id === app.id, 'the copy, not the original');
-      h.eq(await access.activeBundle(opened[0]), 'V2', 'which runs the copied version’s code');
-      h.eq(await access.activeId(app), (await access.timeline(app))[0].id, 'and the original is still on its own current version');
-      h.eq(await access.activeBundle(app), 'V3', 'running its own code');
+      h.eq(await inAct(() => access.activeBundle(opened[0])), 'V2', 'which runs the copied version’s code');
+      h.eq(await inAct(() => access.activeId(app)), (await inAct(() => access.timeline(app)))[0].id, 'and the original is still on its own current version');
+      h.eq(await inAct(() => access.activeBundle(app)), 'V3', 'running its own code');
     }, { canCopyData: true, onFork, onOpen: (a) => { opened.push(a); } });
   });
 
@@ -913,8 +913,8 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       withEngine(state, access.engineAppId(orig), SCHEMA, (engine) => { engine.records.append('Notes', { title: 'only in the original' }); });
       h.eq(titles(access.engineAppId(orig)), ['written before the copy', 'only in the original'], 'the original never sees the copy’s writes');
       h.eq(titles(access.engineAppId(copy)), ['written before the copy', 'only in the copy'], 'and the copy never sees the original’s');
-      h.eq(await access.activeBundle(copy), 'V1', 'the copy runs the version it was made from');
-      h.eq(await access.activeBundle(orig), 'V2', 'and the original is unchanged');
+      h.eq(await inAct(() => access.activeBundle(copy)), 'V1', 'the copy runs the version it was made from');
+      h.eq(await inAct(() => access.activeBundle(orig)), 'V2', 'and the original is unchanged');
     } finally {
       disposeDeviceState(state);
     }
@@ -1018,7 +1018,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       }, { canCopyData: true, onOpen: (a) => { opened.push(a); } });
       const [copy] = opened;
       h.ok(copy !== undefined && copy.id !== orig.id, 'choosing “Start fresh” made a copy');
-      h.eq(await access.activeBundle(copy), 'V1', 'of the version it was asked from');
+      h.eq(await inAct(() => access.activeBundle(copy)), 'V1', 'of the version it was asked from');
       h.eq(filesOf(state, access.engineAppId(copy)), [], 'starting with no data');
     } finally {
       disposeDeviceState(state);
@@ -1183,7 +1183,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
         h.eq(tree.root.findByType(MiniAppView).props.installedApp.id, app.id, 'the same app');
         h.eq(stackUnmountsMidMove(), midMove, 'and the stack is never popped to Home under it');
       } finally {
-        release();
+        await TestRenderer.act(async () => release());
       }
     });
   });
@@ -1447,7 +1447,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       await waitFor(() => showing(HistoryScreen) && rows(tree).length === 1, 'its history');
       await stackMoveEnds();
       const access: StoreAccess = tree.root.findByType(HistoryScreen).props.access;
-      const firstCode = await access.activeBundle(app);
+      const firstCode = await inAct(() => access.activeBundle(app));
       const changed = await rebuild(access, app, { record: app.record, bundleSource: `${firstCode}\n// v2`, prompt: envelope('a second version') });
       await TestRenderer.act(async () => home().props.onHistory(changed));
       await waitFor(() => rows(tree).length === 2, 'both versions');
@@ -1461,8 +1461,8 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       const copy: InstalledApp | undefined = home().props.apps.find((a: InstalledApp) => a.forkedFrom?.id === app.id);
       h.eq(home().props.apps.length, before + 1, 'one new app on Home');
       h.ok(copy !== undefined && access.engineAppId(copy) === copy.id && copy.id !== access.engineAppId(app), 'with its own storage-engine appId, never the original’s');
-      h.eq(await access.activeBundle(copy!), firstCode, 'running the version it was made from');
-      h.eq(await access.activeBundle(changed), `${firstCode}\n// v2`, 'while the original keeps its current version');
+      h.eq(await inAct(() => access.activeBundle(copy!)), firstCode, 'running the version it was made from');
+      h.eq(await inAct(() => access.activeBundle(changed)), `${firstCode}\n// v2`, 'while the original keeps its current version');
       await pressToastAction(tree);
       await waitFor(() => showing(MiniAppView), 'the copy to open');
       const view = tree.root.findByType(MiniAppView).props;
@@ -1478,7 +1478,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       const counter = () => waterCounterOn(tree);
       await waitFor(() => showing(HomeScreen) && counter() !== undefined, 'the examples');
       const { access, codes } = await counterWithLaterVersions(tree, counter);
-      const newest = await access.activeId(counter());
+      const newest = await inAct(() => access.activeId(counter()));
 
       await TestRenderer.act(async () => home().props.onHistory(counter()));
       await waitFor(() => showing(HistoryScreen) && rows(tree).length === 3, 'its three versions');
@@ -1491,7 +1491,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       h.eq(counter().record.manifest.capabilities, ['storage'], 'setup: Home came back holding version 1’s record');
       await pressToastAction(tree);
       await settle();
-      h.eq(await access.activeId(counter()), newest, 'setup: the Undo returned the app to its newest version');
+      h.eq(await inAct(() => access.activeId(counter())), newest, 'setup: the Undo returned the app to its newest version');
 
       await tap(() => home().props.onOpen(counter()));
       await waitFor(() => showing(MiniAppView), 'the app to open from Home');
@@ -1533,7 +1533,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
       const counter = () => waterCounterOn(tree);
       await waitFor(() => showing(HomeScreen) && counter() !== undefined, 'the examples');
       const { access } = await counterWithLaterVersions(tree, counter);
-      const newest = await access.activeId(counter());
+      const newest = await inAct(() => access.activeId(counter()));
       await TestRenderer.act(async () => home().props.onHistory(counter()));
       await waitFor(() => showing(HistoryScreen) && rows(tree).length === 3, 'its three versions');
       await stackMoveEnds();
@@ -1560,7 +1560,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
         VersionStore.prototype.fork = fork;
       }
       await waitFor(() => counter().record.manifest.capabilities.includes('cues'), 'Home to follow the Undo');
-      h.eq(await access.activeId(counter()), newest, 'the app is on the version it left');
+      h.eq(await inAct(() => access.activeId(counter())), newest, 'the app is on the version it left');
       h.eq(counter().record.manifest.capabilities, TIMER_CAPABILITIES, 'and Home shows it');
     });
   });
@@ -1678,7 +1678,7 @@ export async function runHistoryUiTests(h: Harness): Promise<void> {
         await press(row(tree, 'add a chime'));
         layoutAnimations.splice(0);
         await press(row(tree, 'add a chime'));
-      } finally { release(); }
+      } finally { await TestRenderer.act(async () => release()); }
       h.eq(rows(tree).map((r) => r.props.accessibilityState.expanded), [false, false, false], 'the second tap closes it');
       const closed = cardOf(tree, 'add a chime');
       h.ok(viewTagOf(closed) === card, 'the card the opening ran on is the card that closes: its transition retargets from the frame on screen');

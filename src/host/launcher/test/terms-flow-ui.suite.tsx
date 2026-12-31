@@ -503,7 +503,7 @@ export async function runTermsFlowUiTests(h: Harness): Promise<void> {
         h.eq(closing!.findAll((n) => hostType(n) === 'Pressable' && n.props.accessibilityLabel === COPY.firstRunContinue).length, 0, 'and has not turned into Continue');
         h.ok(textOf(closing!).includes(COPY.consentOutdatedLine), 'and the line saying consent changed is still there');
       } finally {
-        release();
+        await TestRenderer.act(async () => release());
       }
     });
   });

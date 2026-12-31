@@ -1,6 +1,7 @@
 /** System-back lifetime, boundary recovery, safe-area policy and rendered exit controls. */
 import React from 'react';
 import TestRenderer from 'react-test-renderer';
+import { expectConsole } from '../../../../scripts/lib/console-guard.mjs';
 import { Harness } from './harness';
 import { bindSystemBack } from '../system-back';
 import type { BackHandlerLike } from '../system-back';
@@ -100,6 +101,7 @@ export async function runScreenExitsTests(h: Harness): Promise<void> {
   // ── ScreenBoundary onLeave pass-through (design D7) ──────────────────────────
 
   await h.test('boundary: a throwing screen with onLeave hands the fallback that exact function', () => {
+    expectConsole(/^TypeError: screen exploded\n/);
     const onLeave = () => {};
     let seen: (() => void) | undefined;
     const Fallback = (props: Readonly<ScreenFallbackProps>) => {
@@ -121,6 +123,7 @@ export async function runScreenExitsTests(h: Harness): Promise<void> {
   });
 
   await h.test('boundary: a throwing screen with no onLeave hands the fallback none', () => {
+    expectConsole(/^TypeError: screen exploded\n/);
     let seen: (() => void) | undefined = () => {};
     const Fallback = (props: Readonly<ScreenFallbackProps>) => {
       seen = props.onLeave;

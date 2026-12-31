@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import { tmpBundlePath } from '../../../scripts/lib/tmp-bundle.mjs';
 import { parseOnly, matchesOnly, requireMatched } from '../../../scripts/lib/only-filter.mjs';
 import { runSuite } from '../../../scripts/lib/run-suite.mjs';
+import { guardConsole, takeConsoleProblems } from '../../../scripts/lib/console-guard.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const all = fs
@@ -27,6 +28,8 @@ if (all.length === 0) {
 const only = parseOnly();
 const entries = only ? all.filter((name) => matchesOnly(only, name)) : all;
 if (only) requireMatched(only, entries, all);
+
+guardConsole();
 
 for (const entryName of entries) {
   const entry = path.join(here, entryName);
@@ -46,4 +49,6 @@ for (const entryName of entries) {
   });
 
   await runSuite(outfile, { reports: false });
+  const problems = takeConsoleProblems();
+  if (problems.length > 0) throw new Error([`${entryName} printed what it should not have:`, ...problems].join('\n  - '));
 }

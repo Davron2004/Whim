@@ -12,6 +12,7 @@
 import React from 'react';
 import TestRenderer from 'react-test-renderer';
 import type { DiagnosticsBatch, GenerateRequest } from '@whim/contract';
+import { expectConsole } from '../../../../scripts/lib/console-guard.mjs';
 import { Harness } from './harness';
 import FailurePage from '../FailurePage';
 import { diagnosticsTarget } from '../diagnostics-target';
@@ -217,6 +218,7 @@ export async function runDiagnosticsUiTests(h: Harness): Promise<void> {
   });
 
   await h.test('root boundary: a render error outside every screen is recorded, kept, and still reaches React’s uncaught path; the next launch sends it', async () => {
+    expectConsole(/^TypeError: cannot read 'Alice' of undefined\n/);
     const kv = new MapKVBackend();
     acceptTerms(kv, '2026-09-24T00:00:00.000Z');
     grantConsent(kv, '2026-09-24T00:00:00.000Z');
