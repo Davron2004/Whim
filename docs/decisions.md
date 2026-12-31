@@ -2064,3 +2064,94 @@ Reasoning settings and throughput routing are as in #69.
 - **To reopen it,** finish the comparison with `server/flowbench.mjs` and the judge prompt from #69. To undo it, put
   `deepseek/deepseek-v4.1-flash` (engineer) and `deepseek/deepseek-v4-flash-0731` (rewrite) back in `deploy.env` and deploy. The price caps in
   #93 were set for this model, so look at them again with any change.
+
+### 95. A change of an older version asks where it goes; nothing shares saved data any more `[BUILT — owner direction of 2026-11-07 in #82; openspec: change-from-older-version; issues #184, #211; ends #52's and #53 D5's rewind continuations]`
+
+- **The base travels with the change.** The version a change is made from is settled before the first request and recorded on the attempt. The change lands after
+  that version, decided and written in one step on the app's repo, never from what is active by then. ***Rejected:*** reading the active version again at Make it or
+  at delivery.
+- **The question.** On an older version the making sheet asks, after the words and before anything is sent: change the newest version (the app goes to it first), or a
+  copy of this one. The same page serves the tile menu, History, the Whim sheet, "Ask Whim to fix it" and Try again. On the newest version nothing is asked.
+  ***Rejected:*** asking before the words; a sheet over the sheet; a notice on the plan, when the words would already be sent.
+- **Permission first, then the question.** For a change sent from a running app, the first-run sheet comes before this page, both over the app, and nothing is sent
+  before both are answered. Leaving at any step gives the app back with the words kept.
+- **A copy lands with its change:** fork, change, data, then the one index write. The data is copied at the landing, so what is saved while it is made is in the copy.
+- **A change from a version that is no longer the newest** (two landings of one change) becomes a copy with the app's data, never a version on top of another change.
+- **A landed change is recognised by its base,** so one that landed just before Whim was killed is the app's new version at the next launch, not a failure.
+- **Entries that already share data keep doing so.** "Shares data" is computed from the stores the installed apps resolve to, so both say it, and the last one left stops.
+
+### 96. A new entry never takes an id in use; a delivered app outranks its attempt's record `[BUILT — issues #187, #220, #244–#248, #254, #255; extends #85, amends #84]`
+
+- **Ids.** A new entry is refused (`AppIdTakenError`) when an installed app uses its id as its own, as its repo or as its storage group. At launch, before attempts
+  are marked interrupted, an attempt for a new app whose id is installed is settled as delivered. ***Rejected:*** a bare refusal, which would make Try again fail for
+  good after a death between the install and the record's removal.
+- **The caller's entry only names the app,** for every field, and for going back and pinning too.
+- **The version store moves last.** Going back and copying write a version's files before any ref, so an unreadable version is refused with nothing moved.
+- **A copy says whether it was given data** (`dataCopied`). A copy made by an older build has no mark, so its store is read instead of assuming it is empty.
+- **No nameless app.** A blank name is filled from the description, at most 30 characters, else "Your app". The checker's `blank_name` is a warning and never fails a run.
+- **A delete that can't be recorded changes nothing and says so.** On the phone a store is deleted, opened empty in its place, read once and deleted again, because
+  op-sqlite removes only the `.db` file.
+
+### 97. Every ending of a bundle gets a verdict, and a synthetic run passes only if a screen was shown `[BUILT — issues #273, #274; extends #37's constraint 3 and #92]`
+
+The containment probes ran only from the last line of the delivered script, so a bundle that threw, did not compile, exported nothing or failed to mount ended with
+no verdict. The loader now settles each delivery itself after the script returns: one fatal error frame if nothing mounted, then the probes. What the paint and the
+verdict use is captured before app code runs.
+
+- **The seal still comes first.** If it did not take, no app code ran and no verdict is given. A missing verdict is a failure.
+- **The verdict says the sandbox held, never that the app works.** The synthetic run compares the loader's error frames with the browser's own reports at the end and
+  records any the browser did not make. A run with no paint and no recorded error is itself an error.
+- ***try/finally in the wrapper rejected:*** it moves source-map lines, doesn't cover a script that doesn't compile, and runs inside the app's own script.
+
+### 98. The sweep's size is capped by count; the clock is only for overruns `[DECIDED — owner's delegation, 2026-12-30; issue #176]`
+
+A run takes at most 45 actions, 40 a screen, below what 45 s covers (0.6 s an action; 0.8 s in the slowest of 22 stored apps, which needs 41). Every screen is still
+mounted after the cap. A cap is coverage on the report and one log line, never a diagnostic. With the size capped, a run the clock ends is mostly a hang or an app that
+never goes quiet, and an edit can fix both. So an overrun with no other error gets one repair, told what to look for; a second one fails as `run_overran`.
+
+- ***The full three repairs rejected:*** every try spends the whole time budget and a browser slot again.
+- ***Raising the time budget rejected:*** a hung candidate would hold a browser slot twice as long, and the limit would still depend on the machine.
+
+### 99. A reattached iOS surface gets its link as a property `[BUILT, device check open — issue #279]`
+
+One React Native runtime outlives scene reconnects and keeps the launch options of its first start. So the link belongs to the surface, not to the runtime:
+`reconnectLink` is that connection's URL or null, and its presence means "don't ask for the initial URL". ***Rejected:*** `RCTLinkingManager`'s event, which fires
+before the new surface listens.
+
+### 100. A collection id is burned by a saved version's declaration `[BUILT — issue #210; amends #81's floor bullet and #82]`
+
+A collection that only `declaredFields` names has no table yet, and the saved version or the new change may create it first. The checker knows that version's fields but
+not their defaults, so a change may reuse the id only with every declared field and a default on every field; otherwise it takes the next free id. The prompt states the
+same rule from the same functions. ***Sending defaults on the wire rejected:*** one more thing to keep compatible, for the few fields every version shares.
+
+### 101. Admissions queue inside the process, and the daily counter is not sharded `[BUILT — issue #154]`
+
+Every clarify and rewrite admission writes one global counter, so a burst aborted its own Firestore transactions (25 at once: p50 9.9 s, 2026-10-09). With one server
+instance the contention is all in one process, so the store runs its admissions and refunds one at a time, waiting at most 5 s for a turn. The transaction still decides.
+***Sharding rejected for now:*** it makes every check read N documents to solve a problem only a second instance has. Do it before raising `--max-instances`.
+
+### 102. Shell and SDK rulings of 2026-12-30 `[DECIDED — owner's delegation, 2026-12-30]`
+
+- **The merged first-run sheet is confirmed (#173).** One sheet asks for the terms and for consent as two separate acts, each recorded with its own version. "Full
+  details" may start folded, because the part always in view names what is sent, who gets it, why, and what stays on the phone.
+- **A running app stays open while Whim asks for permission (#243).** Agreeing continues as if consent had been there; declining returns to the app with the words kept.
+- **A terms change always re-runs the store age check (#124).** The stored outcome doesn't say whether a guardian has to be told, and only the store knows. ***Rejected:***
+  storing a "guardian applies" flag, which would be age data kept on the phone.
+- **Outcome colours come only from the writer's marks (#325, #215).** The phone can't tell "failed" from "nothing failed", nor read other languages.
+- **Text and icons.** No positive letter-spacing on iOS, where SF already opens small sizes (#242). Icons beside text scale with it to 150%; header and tile icons stay
+  fixed, apart from a sheet's back and close controls (#190).
+- **A focused field outranks its row above the keyboard (#194).** When a field and what belongs to it don't both fit, the field alone is kept whole.
+- **A keypad keeps its columns at large text (#250).** From 135% a button takes a whole line of its `Row` or two-column `Grid`; in a `Grid` of three or more columns the
+  places are the meaning, and stay.
+- **The runtime root owns the orb's footprint (#327).** Whatever a mini-app renders ends clear of the orb, with or without a `Screen`.
+- **Android pops pushed screens without a preview (#164).** Reopen when react-native-screens' newer stack is stable.
+
+### 103. Gates, versions and the waitlist `[DECIDED — owner's delegation, 2026-12-30; supersedes #50's checkout into the primary tree]`
+
+- **Full gates run in their own worktree, outside the checkout (#74, #284).** Worktrees live in `~/.cache/whim-worktrees/`, with no `node_modules` above them. `gatefull`
+  makes one at the committed tip, gates there and removes it, so several runs may be active. The checks run side by side from the gate scripts' own lines, and split
+  suites prove from their reports that each suite call ran once. ***Rejected:*** hard-coded check totals, which went stale within a week.
+- **The Node major is stated in `.nvmrc` (#287).** Code that can read the file does; a check holds the rest to it.
+- **Every npm override is registered** with a reason and a condition to lift it (#290). **OpenSpec stays on 1.x (#285):** requirement length is not a rule here.
+- **Joining the waitlist needs the news box.** The list is only for news now, so a signup without it would be kept and never used. Nothing is stored without it.
+- **The waitlist's opt-out shadow is gone (#268).** Consent has one stored source; older code refuses the file rather than guess.

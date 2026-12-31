@@ -23,4 +23,4 @@
 
 - [x] 4.1 The pages service at one instance
 - [x] 4.2 Runbook, decisions #93 and #94, capability index
-- [ ] 4.3 Full gate, then deploy; confirm Cloud Monitoring accepts the new alert policy
+- [x] 4.3 Full gate, then deploy; confirm Cloud Monitoring accepts the new alert policy (2026-12-30)

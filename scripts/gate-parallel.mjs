@@ -18,7 +18,7 @@
 // Each shard prints the suite calls it found in the entry and which it kept. The split counts only
 // if every shard found the same calls and each call was kept by exactly one of them. So a new suite
 // needs no edit here, and a lost one fails. Not proved: that a suite run without its neighbours makes as many
-// assertions as it does after them. CI runs both suites whole.
+// assertions as it does after them. CI runs the server suite whole; for synthrun, use --serial.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
