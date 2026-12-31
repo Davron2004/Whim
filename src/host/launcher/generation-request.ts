@@ -8,7 +8,7 @@
  * into the Metro bundle graph (the same discipline `generation-client.ts` documents).
  */
 import type { Clarification, DeclaredField, GenerateRequest, RewriteRequest } from '@whim/contract';
-import { emptyApplied, type AppliedSchema } from '../storage-engine/schema';
+import { diffSchemas, emptyApplied, type AppliedSchema } from '../storage-engine/schema';
 import type { SchemaArtifact } from '../storage-engine/contract';
 import type { InstalledApp } from './app-index';
 import type { Change, StoreAccess } from './store-access';
@@ -42,9 +42,11 @@ export const DECLARED_FIELDS_MAX = 512;
  * version has a genuine `source.ts` artifact — omitted entirely for a legacy snapshot, never
  * substituted with compiled bundle text. `appliedSchema` is ALWAYS sourced from `readApplied` for
  * `access.engineAppId(entry)` — the storage group's live accumulated union — NEVER from the
- * version's declared schema (`schema`; the two can legitimately differ for a grouped entry). A change
- * made on a copy that starts fresh is written for a store that holds nothing yet, so it sends the
- * empty schema; on a copy with the app's data, the app's, which the copy will begin as.
+ * version's declared schema (`schema`; the two can legitimately differ for a grouped entry). On a copy
+ * with the app's data it is the app's too, which the copy will begin as. A copy that starts fresh has a
+ * store of its own that only its own versions ever open: the one the change is made from and those
+ * before it. So its change is checked against the store that version makes (`madeBy`), and declares
+ * what those before it add; nothing from the app's store or its later versions, which it never meets.
  *
  * `declaredFields` carries the fields saved versions declare that the store has not created yet
  * (`fieldsNotHeld`, decision #82): burned ids the server counts in the floor and keeps the type of,
@@ -65,12 +67,14 @@ export async function buildGenerateRequest(
 ): Promise<GenerateRequest> {
   const answers = clarifications.length > 0 ? { clarifications: [...clarifications] } : {};
   if (!change) return { prompt, ...answers };
-  const { app, source } = await access.versionEdit(change.app, change.base.versionId);
-  const declared = await access.declaredSchemas(app).catch((e: unknown) => {
+  const { versionId, copy } = change.base;
+  const fresh = copy === 'fresh';
+  const { app, source } = await access.versionEdit(change.app, versionId);
+  const declared = await access.declaredSchemas(app, fresh ? versionId : undefined).catch((e: unknown) => {
     log.warn(CHANNELS.gen, 'saved versions could not be read for the burned-ID floor', { detail: messageOf(e) });
     return [];
   });
-  const appliedSchema = change.base.copy === 'fresh' ? emptyApplied() : readApplied(access.engineAppId(app));
+  const appliedSchema = fresh ? madeBy(app.record.schemaArtifact) : readApplied(access.engineAppId(app));
   const notHeld = fieldsNotHeld(appliedSchema, declared);
   const declaredFields = notHeld.slice(0, DECLARED_FIELDS_MAX);
   if (declaredFields.length < notHeld.length) {
@@ -87,6 +91,12 @@ export async function buildGenerateRequest(
       ...(declaredFields.length > 0 ? { declaredFields } : {}),
     },
   };
+}
+
+/** What an empty store holds once a version declaring `schema` has opened it, by the engine's own diff. */
+function madeBy(schema: SchemaArtifact | undefined): AppliedSchema {
+  const opened = schema && diffSchemas(emptyApplied(), schema);
+  return opened && opened.kind !== 'conflict' ? opened.nextApplied : emptyApplied();
 }
 
 /**

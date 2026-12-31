@@ -293,14 +293,16 @@ export class VersionStore {
     return { id, prompt, createdAt: ts * 1000 };
   }
 
-  /** history(appId, {limit}) → log, paginated, no git terms in the shape (task 3.2). */
-  async history(appId: string, opts?: { limit?: number }): Promise<Snapshot[]> {
+  /** history(appId, {limit, from}) → log, paginated, no git terms in the shape (task 3.2): the current
+   *  snapshot, or `from`, and everything it was built on, newest first. */
+  async history(appId: string, opts?: { limit?: number; from?: string }): Promise<Snapshot[]> {
     const { gitdir } = this.paths(appId);
     if (!(await this.exists(`${gitdir}/HEAD`))) return [];
     const limit = opts?.limit ?? this.config.historyLimit;
+    const start = opts?.from === undefined ? 'HEAD' : await this.resolveSnap(gitdir, opts.from);
     let commits: Awaited<ReturnType<typeof git.log>>;
     try {
-      commits = await git.log({ fs: this.client, gitdir, ref: 'HEAD', depth: limit });
+      commits = await git.log({ fs: this.client, gitdir, ref: start, depth: limit });
     } catch (err) {
       if (err instanceof git.Errors.NotFoundError) return []; // unborn HEAD (repo exists, no commits)
       throw err;

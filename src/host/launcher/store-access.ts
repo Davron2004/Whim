@@ -626,22 +626,29 @@ export class StoreAccess {
    * A version never changes once saved, so each one's schema is read once per repo and kept
    * (`schemaOf`): a change request reads only the versions saved since the last one, and of each
    * only its manifest and schema, never its code, while it holds the repo.
+   *
+   * With `upTo`, only what that version and the ones it was built on declare: all the versions a copy
+   * made from it holds (`addCopy`), and so all that can ever open a copy's own, empty store.
    */
-  async declaredSchemas(entry: InstalledApp): Promise<SchemaArtifact[]> {
+  async declaredSchemas(entry: InstalledApp, upTo?: string): Promise<SchemaArtifact[]> {
     const repo = storeIdOf(entry);
     const group = this.engineAppId(entry);
+    const limit = Number.POSITIVE_INFINITY;
     return this.serial(repo, async () => {
-      const sharers = this.index.list().filter((e) => e.id !== entry.id && storeIdOf(e) === repo && this.engineAppId(e) === group);
-      const seen = new Set<string>();
-      const schemas: SchemaArtifact[] = [];
-      for (const member of [entry, ...sharers]) {
-        await this.ensureLineage(member);
-        for (const { id } of await this.store.timeline(repo, { limit: Number.POSITIVE_INFINITY })) {
-          if (seen.has(id)) continue;
-          seen.add(id);
-          const schema = await this.schemaOf(repo, id);
-          if (schema != null) schemas.push(schema);
+      const ids = new Set<string>();
+      if (upTo !== undefined) {
+        for (const { id } of await this.store.history(repo, { limit, from: upTo })) ids.add(id);
+      } else {
+        const sharers = this.index.list().filter((e) => e.id !== entry.id && storeIdOf(e) === repo && this.engineAppId(e) === group);
+        for (const member of [entry, ...sharers]) {
+          await this.ensureLineage(member);
+          for (const { id } of await this.store.timeline(repo, { limit })) ids.add(id);
         }
+      }
+      const schemas: SchemaArtifact[] = [];
+      for (const id of ids) {
+        const schema = await this.schemaOf(repo, id);
+        if (schema != null) schemas.push(schema);
       }
       return schemas;
     });

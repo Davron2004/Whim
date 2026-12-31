@@ -64,6 +64,15 @@ Reading the union SHALL apply no artifact and SHALL perform no DDL: asking what 
 must never alter it. An entry whose database does not exist yet SHALL read back as the empty applied schema,
 not as an error.
 
+A change asked for on a copy that starts fresh (`app-data-copy`) writes to a store that does not exist yet and that
+only the copy's own versions will ever open. Its applied schema SHALL be what the version it is made from makes of an
+empty store, and its declared fields those that only the versions before that one declare; nothing the app's store
+holds, or a later version of the app declares, SHALL be sent.
+
+#### Scenario: A change on a copy that starts fresh
+- **WHEN** a change is asked for on a copy of version 1 of 2 that starts fresh, and version 2 added fields and a collection
+- **THEN** the request names version 1's collections and fields only, and version 1's source, unchanged, passes the server's schema check
+
 #### Scenario: A grouped entry ships the whole group's union
 
 - **WHEN** apps A and B share a storage group, each having added its own fields, and B's owner prompts an
