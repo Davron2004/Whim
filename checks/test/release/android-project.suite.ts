@@ -2,7 +2,8 @@
  * Acceptance for `scripts/release/lib/android-project.ts` (chain-4, platform-release-readiness).
  * specs/app-links/spec.md "The Android app verifies and delivers app links";
  * specs/native-release-config/spec.md "Store builds carry no cleartext exception" as beta-1 D20
- * amends it (cleartext at the base, no per-host rules); task 5.6.
+ * amends it (cleartext at the base, no per-host rules), "Android keeps apps and saved data out of phone
+ * backups and transfers"; task 5.6.
  */
 
 import fs from 'node:fs';
@@ -11,6 +12,7 @@ import path from 'node:path';
 import { test, assert } from '../harness';
 import {
   checkAndroidProject,
+  ANDROID_DATA_EXTRACTION_RULES_PATH,
   ANDROID_MANIFEST_PATH,
   ANDROID_MAIN_NETWORK_CONFIG_PATH,
   ANDROID_MAIN_ACTIVITY_PATH,
@@ -42,6 +44,18 @@ function configChangesWithout(change: string): string {
   return REAL_CONFIG_CHANGES.split('|').filter((c) => c !== change).join('|');
 }
 
+const NO_BACKUP = 'android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:fullBackupContent="false"';
+/** The real rules, so the fixture starts from what ships. */
+const REAL_EXTRACTION_RULES = fs.readFileSync(path.join(REPO_ROOT, ANDROID_DATA_EXTRACTION_RULES_PATH), 'utf8');
+/** Their part about a move to a new phone. */
+const TRANSFER_RULES = REAL_EXTRACTION_RULES.slice(REAL_EXTRACTION_RULES.indexOf('<device-transfer>'), REAL_EXTRACTION_RULES.indexOf('</data-extraction-rules>'));
+
+/** `text` with `from` replaced once; throws when it isn't there, so a case can't pass vacuously. */
+function replaced(text: string, from: string, to: string): string {
+  if (!text.includes(from)) throw new Error(`nothing to change: ${from}`);
+  return text.replace(from, to);
+}
+
 /** `linkActivity` moves the app-link filter off the launcher activity onto a sibling activity. */
 function manifest(opts: { autoVerify: boolean; host: string; linkActivity?: string; configChanges?: string }): string {
   const linkFilter = [
@@ -57,7 +71,7 @@ function manifest(opts: { autoVerify: boolean; host: string; linkActivity?: stri
   ];
   return [
     '<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
-    '    <application android:name=".MainApplication">',
+    `    <application android:name=".MainApplication" ${NO_BACKUP}>`,
     '      <activity',
     '        android:name=".MainActivity"',
     '        android:launchMode="singleTask"',
@@ -187,6 +201,7 @@ function gradlePropertiesWith(line: string): string {
 function writeValidFixture(root: string): void {
   writeFile(root, ANDROID_GRADLE_PROPERTIES_PATH, 'newArchEnabled=true\n');
   writeFile(root, ANDROID_MANIFEST_PATH, VALID_MANIFEST);
+  writeFile(root, ANDROID_DATA_EXTRACTION_RULES_PATH, REAL_EXTRACTION_RULES);
   writeFile(root, ANDROID_MAIN_NETWORK_CONFIG_PATH, MAIN_NETWORK_CONFIG);
   writeFile(root, ANDROID_MAIN_ACTIVITY_PATH, REAL_MAIN_ACTIVITY);
 }
@@ -503,6 +518,34 @@ export async function run(): Promise<void> {
       content: () => mainActivityWith(DIALOG_LISTENER_SHELL, '$1'),
       expectFile: ANDROID_MAIN_ACTIVITY_PATH,
       matches: /watchDialogScrims must add a pre-draw listener to each dialog that calls matchNavigationBarToShellScheme/,
+    },
+    ...['android:allowBackup="false"', 'android:dataExtractionRules="@xml/data_extraction_rules"', 'android:fullBackupContent="false"'].map((attribute) => ({
+      name: `a manifest without ${attribute} fails, the other two in place`,
+      file: ANDROID_MANIFEST_PATH,
+      content: () => replaced(VALID_MANIFEST, attribute, ''),
+      expectFile: ANDROID_MANIFEST_PATH,
+      matches: new RegExp(`must declare ${attribute}`),
+    })),
+    {
+      name: 'rules that keep cloud backup out but say nothing of a move to a new phone fail (what isn\'t excluded is moved)',
+      file: ANDROID_DATA_EXTRACTION_RULES_PATH,
+      content: () => replaced(REAL_EXTRACTION_RULES, TRANSFER_RULES, ''),
+      expectFile: ANDROID_DATA_EXTRACTION_RULES_PATH,
+      matches: /<device-transfer> must exclude all of root, file, database/,
+    },
+    {
+      name: 'rules that exclude only the app\'s root directory from a move fail (files and databases are places of their own)',
+      file: ANDROID_DATA_EXTRACTION_RULES_PATH,
+      content: () => replaced(REAL_EXTRACTION_RULES, TRANSFER_RULES, '<device-transfer><exclude domain="root" path="." /></device-transfer>'),
+      expectFile: ANDROID_DATA_EXTRACTION_RULES_PATH,
+      matches: /<device-transfer> must exclude all of file, database/,
+    },
+    {
+      name: 'rules with an <include> beside the exclusions fail',
+      file: ANDROID_DATA_EXTRACTION_RULES_PATH,
+      content: () => replaced(REAL_EXTRACTION_RULES, '<cloud-backup>', '<cloud-backup><include domain="database" path="." />'),
+      expectFile: ANDROID_DATA_EXTRACTION_RULES_PATH,
+      matches: /must include nothing/,
     },
     {
       name: 'a main config that refuses cleartext at the base fails',
