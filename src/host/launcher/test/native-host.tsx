@@ -342,9 +342,12 @@ const whimRandom = {
  *  otherwise. `loads` counts the user-agent reads, which load WebView code on a phone. */
 export const CURRENT_WEBVIEW = { packageName: 'com.google.android.webview', versionName: '158.0.8040.2' };
 export const installedWebViews: { provider: { packageName: string; versionName: string } | null; userAgent: string | null; loads: number } = { provider: CURRENT_WEBVIEW, userAgent: null, loads: 0 };
+/** The views the `WhimWebView` module last blocked focus in, by tag. */
+export const focusBlocked = new Set<number>();
 const whimWebView = {
   provider: () => installedWebViews.provider,
   userAgent: () => { installedWebViews.loads += 1; return installedWebViews.userAgent; },
+  setFocusBlocked: (tag: number, blocked: boolean) => { if (blocked) focusBlocked.add(tag); else focusBlocked.delete(tag); },
 };
 /** The TurboModules this host registers; every other name resolves to null. */
 const turboModules: Record<string, object> = { WhimHaptics: whimHaptics, WhimKeyboard: whimKeyboard, WhimRandom: whimRandom, WhimWebView: whimWebView };

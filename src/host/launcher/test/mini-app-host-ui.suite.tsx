@@ -18,7 +18,7 @@ import { APP_BUNDLES } from '../../../runtime/generated/app-bundles';
 import { APP_RECORDS } from '../../../runtime/generated/app-records';
 import { DiagnosticsBatch } from '@whim/contract';
 import { log } from '../../logging';
-import { accessibilitySettings, emitAccessibility, hardwareBack, injectedScripts, pageToken, Platform, setColorScheme, signed, StyleSheet, windowMetrics } from './native-host';
+import { accessibilitySettings, emitAccessibility, focusBlocked, hardwareBack, injectedScripts, pageToken, Platform, setColorScheme, signed, StyleSheet, windowMetrics } from './native-host';
 import { keyboardWindow, moveKeyboard, resetKeyboard } from './native-keyboard-controller';
 import RENDER_ERROR_FRAME from './render-error-frame.json';
 import { closedDatabases, resetNativeStorage } from './native-storage';
@@ -515,6 +515,26 @@ export async function runMiniAppHostUiTests(h: Harness): Promise<void> {
       h.ok(next !== undefined, 'precondition: a WebView warms beside the open app');
       h.eq(next!.props.textZoom, 100, 'and the one warming beside it');
     });
+  });
+
+  // Issue #198: Android moves a hardware keyboard's focus into an invisible WebView all the same.
+  await h.test('pool: focus is kept out of the WebView that waits, and let in from the handover on; none is left blocked at the end', async () => {
+    focusBlocked.clear();
+    let tag = 0;
+    const tree = await renderScreen(<MiniAppStage launch={null} onFrame={ignoreFrame} />, { createNodeMock: () => ({ nativeTag: ++tag }) });
+    const webViews = () => tree.root.findAll(isWebView);
+    try {
+      const [waiting] = webViews();
+      h.eq([webViews().length, focusBlocked.size], [1, 1], 'the waiting one takes no focus');
+      const [first] = focusBlocked;
+      await TestRenderer.act(async () => waiting.props.onLoadEnd());
+      await TestRenderer.act(async () => waiting.props.onMessage({ nativeEvent: { data: signed(waiting, WARM_ANSWER) } }));
+      await TestRenderer.act(async () => tree.update(<MiniAppStage launch={launchOf(TIP)} onFrame={ignoreFrame} />));
+      h.eq([webViews().length, webViews()[0] === waiting, focusBlocked.size], [1, true, 0], 'handed to an app, it does');
+      await TestRenderer.act(async () => waiting.props.onMessage({ nativeEvent: { data: signed(waiting, firstPaint(generationIn(waiting))) } }));
+      h.eq([webViews().length, focusBlocked.size, focusBlocked.has(first)], [2, 1, false], 'the next one, warming beside the open app, takes none; the app still does');
+    } finally { await unmountScreen(tree); }
+    h.eq(focusBlocked.size, 0, 'and nothing stays blocked on a view that is gone');
   });
 
   await h.test('pool: a warm WebView opens the app at once — delivered as it is handed over, under the opening state — and the timing says warm', async () => {
