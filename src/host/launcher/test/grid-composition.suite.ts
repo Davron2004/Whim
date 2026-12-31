@@ -162,6 +162,22 @@ export async function runGridCompositionTests(h: Harness): Promise<void> {
   });
 
   // ── names and lines ─────────────────────────────────────────────────────────
+  await h.test('attempt name: a description without spaces, or of very long words, gives a name of 30 characters at most, none cut in half', () => {
+    const name = (prompt: string) => attemptName({ prompt, workingTitle: 'fallback' });
+    const chinese = '做一个番茄钟应用，可以设置工作时间和休息时间，并且在时间结束的时候发出提醒声音';
+    h.eq(name(chinese), chinese.slice(0, 30), 'Chinese: the start of it');
+    h.eq(name('番茄钟 应用 可以设置工作时间 和休息时间'), '番茄钟 应用 可以设置工作时间', 'and three words of it when it has them');
+    // Thai writes vowels and tones as marks over the letter before them: here the 30th letter has two.
+    h.eq(name('ก'.repeat(29) + 'ที่' + 'ก'.repeat(9)), 'ก'.repeat(29) + 'ที่', 'Thai: the last letter keeps its marks');
+    const family = '👨‍👩‍👧‍👦';
+    for (const [what, one] of [['a joined emoji', family], ['a skin tone', '👍🏽'], ['a flag', '🇨🇦'], ['a keycap', '1️⃣'], ['a character outside the BMP', '𠮷']]) {
+      h.eq(name(one.repeat(40)), one.repeat(30), `${what} counts as one and stays whole`);
+    }
+    h.eq(name('internationalisation counterrevolutionary timers'), 'Internationalisation', 'long words: as many as fit');
+    h.eq(name('Internationalisation counter app'), 'Internationalisation counter', 'two of the three when they do');
+    h.eq(name('a'.repeat(31)), `A${'a'.repeat(29)}`, 'one long word: its start');
+  });
+
   await h.test('attempt name: the description’s first three words, without a leading article, capitalised', () => {
     const name = (prompt: string) => attemptName({ prompt, workingTitle: 'fallback' });
     h.eq(name('A tea timer that buzzes three times'), 'Tea timer that', 'article dropped, three words kept');

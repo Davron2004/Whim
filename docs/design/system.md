@@ -399,7 +399,7 @@ extracts the way it extracts `capabilities`. `tileColor` is deprecated (§7.2).
 | Shares data | As Ready; only on apps an older Whim made this way | "Shares data" `text-2`, before "Example" and "Copy" | Opens the app | As Ready |
 
 A tile being made is named by the plan's proposed name, else the description's first three words without
-a leading "A", "An" or "The"; a copy being made has the name of the app it is of. The glyph is decorative to screen readers; the label is "Pour Timer,
+a leading "A", "An" or "The", 30 characters at most; a copy being made has the name of the app it is of. The glyph is decorative to screen readers; the label is "Pour Timer,
 making" with the hint "Opens the app" or "Shows progress". A tile being made or changed whose ember or
 ring is stuck (§3.3) reads "No progress" `text-2` in place of "Making…" or "Changing…", and its label is
 "Pour Timer, no progress": the stall is said in words, never by the dimmed light alone. Live tiles are
