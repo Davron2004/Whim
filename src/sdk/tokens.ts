@@ -43,6 +43,11 @@ export const FONT = 'system-ui, -apple-system, sans-serif';
 /** Tabular figures for counting and ticking numbers (timers, totals): spread into a style. */
 export const TABULAR_NUMS = { fontVariantNumeric: 'tabular-nums' } as const;
 
+/** Words that may be anything a person typed or saved: one too long for a line (a link, a key) breaks
+ *  at the line's edge instead of running off the screen. `anywhere`, not `break-word`, so a `Row` or a
+ *  `Grid` column may be narrower than the word too; a word that fits a line is never broken. */
+export const LONG_WORDS = { overflowWrap: 'anywhere' } as const;
+
 export const WEIGHT: Record<WeightToken, number> = {
   regular: 400,
   medium: 500,

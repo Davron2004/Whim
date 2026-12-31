@@ -26,6 +26,7 @@ import {
   textSize,
   textColor,
   FONT,
+  LONG_WORDS,
   TABULAR_NUMS,
   activeTheme,
   own,
@@ -541,6 +542,7 @@ function textStyle({ size = 'body', color: colorToken = 'text', weight: weightTo
     fontWeight: weight(weightToken ?? t.weight),
     color: textColor(colorToken),
     ...(size === 'display' ? TABULAR_NUMS : {}),
+    ...LONG_WORDS,
     ...(align ? { textAlign: align } : {}),
   };
 }

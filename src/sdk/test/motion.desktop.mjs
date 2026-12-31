@@ -220,6 +220,29 @@ function Home() {
 }
 export default defineApp({ name: 'Large text', initial: 'Home', screens: { Home }, capabilities: [] });
 `);
+/** Words with no space to wrap at, longer than any line, wherever an app may show what a person typed or
+ *  saved, and beside them words that must stay whole. */
+const UNBROKEN = 'https://example.com/a/very/long/address/with/no/space/to/wrap/at/anywhere?in=it';
+const LONG_WORDS = await bundleSource(`import { defineApp, Screen, Stack, Row, Grid, Card, Icon, Text, Heading, List, ListItem, Switch } from 'vc-sdk';
+const LONG = ${JSON.stringify(UNBROKEN)};
+const none = () => undefined;
+function Home() {
+  return (
+    <Screen title="Long words">
+      <Stack>
+        <Text>{LONG}</Text>
+        <Heading>{LONG}</Heading>
+        <Row><Icon name="coffee" /><Text>{LONG}</Text></Row>
+        <Row justify="between"><Text>Total</Text><Text>{LONG}</Text><Text>Wednesday</Text></Row>
+        <Grid columns={2}><Card><Text>{LONG}</Text></Card><Card><Text>Tea</Text></Card></Grid>
+        <List><ListItem title={LONG} subtitle={LONG} trailing="12" onPress={none} /></List>
+        <Switch label={LONG} value={true} onChange={none} />
+      </Stack>
+    </Screen>
+  );
+}
+export default defineApp({ name: 'Long words', initial: 'Home', screens: { Home }, capabilities: [] });
+`);
 const TIP_SPLITTER = await bundleSource(await readFile(join(ROOT, 'fixtures/tip-splitter.app.tsx'), 'utf8'));
 
 const dir = await mkdtemp(join(tmpdir(), 'whim-motion-'));
@@ -758,6 +781,29 @@ async function largeTextAtScale(browser, fontScale) {
   await page.close();
 }
 
+/** Words with no space to wrap at end their line at its edge and go on under it, wherever they show;
+ *  a word that fits a line is never broken. */
+async function longWordsAtScale(browser, fontScale) {
+  const tag = `android/light/${Math.round(fontScale * 100)}%:`;
+  const theme = { platform: 'android', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale, increaseContrast: false };
+  const { page, realm, errors } = await openRealm(browser, theme, { app: LONG_WORDS, ready: 'Wednesday', viewport: { width: 360, height: 1800 } });
+  if (process.env.WHIM_SDK_SHOTS) await page.screenshot({ path: join(process.env.WHIM_SDK_SHOTS, `long-words-${Math.round(fontScale * 100)}.png`) });
+  const { long, whole, wide } = await realm.evaluate((unbroken) => {
+    const linesOf = (text) => [...document.querySelectorAll('*')].filter((el) => el.children.length === 0 && el.textContent === text).map((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const lines = [...range.getClientRects()];
+      return { left: Math.min(...lines.map((line) => line.left)), right: Math.max(...lines.map((line) => line.right)), lines: lines.length };
+    });
+    return { long: linesOf(unbroken), whole: ['Total', 'Wednesday', 'Tea', '12'].flatMap(linesOf), wide: document.scrollingElement.scrollWidth };
+  }, UNBROKEN);
+  check(`${tag} words with no space stay on the screen, on as many lines as they need (Text, Heading, Row, Grid, ListItem, a control's label)`, long.length === 8 && long.every((text) => text.left >= 0 && text.right <= 360 && text.lines > 1), JSON.stringify(long));
+  check(`${tag} the page does not scroll sideways for them`, wide <= 360, String(wide));
+  check(`${tag} a word that fits a line stays whole beside them`, whole.length === 4 && whole.every((text) => text.lines === 1), JSON.stringify(whole));
+  check(`${tag} no page error`, errors.length === 0, errors.join('; '));
+  await page.close();
+}
+
 /** One theme: every moment, and the facts about this realm. */
 async function runTheme(browser, theme) {
   const tag = `${theme.platform}/${theme.scheme}/${theme.reduceMotion ? 'reduced' : 'full'}`;
@@ -812,6 +858,7 @@ try {
   for (const fontScale of [1.3, 1.35, 2]) await buttonPairsAtScale(browser, fontScale);
   for (const fontScale of [1, 1.35, 2]) await keypadAtScale(browser, fontScale);
   for (const fontScale of [1, 1.35, 2]) await largeTextAtScale(browser, fontScale);
+  for (const fontScale of [1, 2]) await longWordsAtScale(browser, fontScale);
   for (const fontScale of [1, 2]) await clearsTheOrb(browser, fontScale);
   const all = (name) => CHART_LABELS[name].map((_, i) => i);
   const narrow = { short: all('short'), phrases: all('phrases'), words: [0, 2, 4] };
