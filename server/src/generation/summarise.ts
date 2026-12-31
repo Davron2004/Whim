@@ -24,7 +24,7 @@
 import type { Diagnostic, RunSummary, SummaryKind, SummaryMark, Usage } from '@whim/contract';
 import { isCreditExhaustedError, type ModelClient, type ModelRoster } from './model';
 import { invalidateCreditCache } from '../admission/credit';
-import { buildSummaryMessages } from './prompts';
+import { buildSummaryMessages, comparedSource } from './prompts';
 import { parseJsonBlock } from './json-block';
 import type { ServerLogger } from '../logger';
 import type { Plan } from './plan';
@@ -82,7 +82,7 @@ const MAX_TOUCHED = 4;
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 
-/** The most code one summary may read, both sources together: about 28,000 tokens, $0.003 under the
+/** The most code one summary may read, with the earlier code when it is shown too: about 28,000 tokens, $0.003 under the
  *  short calls' price cap. The largest app in the 2026-12-22 benchmark was 18,000 characters. */
 export const MAX_SUMMARY_SOURCE_CHARS = 100_000;
 
@@ -255,7 +255,7 @@ export function createModelSummariser(options: ModelSummariserOptions): Summaris
 
   return {
     async summarise(input: SummariserInput, signal?: AbortSignal, logger?: ServerLogger): Promise<SummariseResult> {
-      if (input.source.length + (input.previousSource?.length ?? 0) > MAX_SUMMARY_SOURCE_CHARS) return { summary: neutralSummary(input) };
+      if (input.source.length + (comparedSource(input)?.length ?? 0) > MAX_SUMMARY_SOURCE_CHARS) return { summary: neutralSummary(input) };
       const controller = new AbortController();
       const forwardAbort = (): void => controller.abort();
       signal?.addEventListener('abort', forwardAbort, { once: true });
