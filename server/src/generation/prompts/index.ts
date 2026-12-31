@@ -96,6 +96,23 @@ function identityContinuitySection(request: GenerateRequest): string {
   return request.app ? IDENTITY_CONTINUITY : '';
 }
 
+/** An edit is a small change, not a rewrite (#106). The one statement of that, read by both turns that
+ *  decide how far a change goes: a plan with an extra screen in it is built as faithfully as one
+ *  without. Only for an app whose source is on file, so a new app's turns never read it. Exported so a
+ *  test can assert its presence/absence without pinning its wording. */
+export const MINIMAL_EDIT_RULE = [
+  'Change only what this request needs. Add no option, setting, control or screen it can be met without,',
+  'and do not fix, tidy or restyle anything it does not mention. When a small change meets the request,',
+  'that small change is the whole change.',
+].join(' ');
+
+/** What `MINIMAL_EDIT_RULE` means for code, said beside the source by the turn that rewrites it. */
+const UNTOUCHED_CODE_RULE = [
+  'Leave all other code exactly as it is, line for line: its behaviour, state, timers, layout, names and',
+  'wording, even where the plan or the instructions would have you write it differently. Touch other code',
+  'only where the change cannot work without it or the reference does not allow it.',
+].join(' ');
+
 /** The heading the storage half of edit continuity is rendered under. Exported so a test can
  *  assert presence/absence without pinning the keep-reading/add-do-not-replace wording next to it. */
 export const STORAGE_LOCATIONS_HEADING = 'Storage locations the app being edited reads and writes:';
@@ -442,6 +459,7 @@ export function buildPlanMessages(ctx: PlanTurnContext): ModelMessage[] {
     clarificationsSection(ctx.request.clarifications),
     // `false`: the plan turn never renders the source block, so it never claims to (design D2).
     requestEditSection(ctx.request, false),
+    ctx.request.app?.source !== undefined ? MINIMAL_EDIT_RULE : '',
     identityContinuitySection(ctx.request),
     storageSurfaceSection(ctx.storageSurface),
     schemaContextSection(ctx.schemaContext),
@@ -502,16 +520,6 @@ export const TILE_IDENTITY_SECTION = [
   '4. When changing an app, keep its `tint` and `icon` unless the request asks to change its tile.',
 ].join('\n');
 
-/** An edit is a small change, not a rewrite (#106): stated beside the source it is about, so a new
- *  app's turn never reads it and the system message stays the same for everyone. Exported so a test
- *  can assert its presence/absence without pinning its wording. */
-export const MINIMAL_EDIT_RULE = [
-  'Change only what this request needs. Leave all other code exactly as it is, line for line: its',
-  'behaviour, state, timers, layout, names and wording. Do not add, fix, tidy or restyle anything the',
-  'request does not mention, even where the instructions above would have you write it differently.',
-  'Touch other code only where the change cannot work without it or the reference does not allow it.',
-].join(' ');
-
 export function buildGenerateMessages(ctx: GenerateTurnContext, inputs: PromptInputs): ModelMessage[] {
   const system = nonEmptySections(GENERATE_INSTRUCTIONS, TILE_IDENTITY_SECTION, ratingRuleAppendix(), sdkReferenceSection(inputs), fewShotSection(inputs));
   // Already pre-flighted by the composition root, so "present" here means "real, parseable source
@@ -521,7 +529,7 @@ export function buildGenerateMessages(ctx: GenerateTurnContext, inputs: PromptIn
     `Request: ${ctx.request.prompt}`,
     clarificationsSection(ctx.request.clarifications),
     requestEditSection(ctx.request, currentSource !== undefined),
-    currentSource !== undefined ? nonEmptySections(currentSourceSection(currentSource), MINIMAL_EDIT_RULE) : '',
+    currentSource !== undefined ? nonEmptySections(currentSourceSection(currentSource), `${MINIMAL_EDIT_RULE} ${UNTOUCHED_CODE_RULE}`) : '',
     identityContinuitySection(ctx.request),
     storageSurfaceSection(ctx.storageSurface),
     planSection(ctx.plan),

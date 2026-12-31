@@ -534,7 +534,7 @@ The same turn SHALL carry three continuity instructions:
 - every concept that already exists SHALL keep the burned collection and field ids it already has, because the user's rows live under those ids and a new id is a new, empty table or column;
 - the storage locations the current source reads and writes — the kv keys and record collections named in it — SHALL be listed, with the instruction to keep reading and writing them and to add locations rather than replace them.
 
-A turn that renders the `Current source:` block SHALL also tell the model to change only what the request needs and to leave all other code exactly as it is, adding, fixing and restyling nothing else.
+For a request whose `app.source` passed pre-flight, the plan turn and the generate turn SHALL carry one shared rule: change only what the request needs, and add no option, setting, control or screen the request can be met without. The generate turn SHALL also tell the model to leave all other code exactly as it is, fixing and restyling nothing else.
 
 When `app.source` is absent or failed pre-flight, no `Current source:` block, no change-only-this rule and no storage-location list SHALL be rendered, and the honest-regeneration path SHALL be unchanged. A request with no `app` SHALL carry none of these instructions.
 
@@ -552,6 +552,11 @@ When `app.source` is absent or failed pre-flight, no `Current source:` block, no
 
 - **WHEN** the generate messages are built for an edit whose current source reads a kv key `habitCompletionHistory` and a collection `Completions`
 - **THEN** the user message names both locations and instructs the model to keep reading and writing them, adding locations rather than replacing them
+
+#### Scenario: The plan of a change is held to the request
+
+- **WHEN** the plan messages are built for an edit whose source is on file, such as "make the number bigger"
+- **THEN** the user message carries the same change-only-this rule, word for word, as the generate turn's
 
 #### Scenario: A new-app turn carries no continuity instructions
 
