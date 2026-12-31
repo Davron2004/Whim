@@ -68,6 +68,15 @@ independently under the pending record's durable association guard. This adds no
 A current volatile pending failure does not satisfy this persistence requirement; backend
 failure is an explicit durability limit. A `failure` terminal entry SHALL carry the failure detail
 (`reason` and available diagnostics); a `result` terminal entry SHALL carry no failure field.
+Every run's terminal entry SHALL carry that run's final counts. When a retry that journaled nothing of
+its own ends on the earlier run's journal, its terminal entry SHALL instead be marked as carried, and
+the failure screen SHALL NOT count the earlier run's repairs as that ending's.
+
+#### Scenario: A retry that never reached the server ends the earlier run's journal
+
+- **WHEN** a run ended after two repairs, and its Try again fails before anything of it is journaled
+- **THEN** the earlier run's timeline still reads, its last entry is a carried ending with the retry's
+  reason and no counts, and the failure screen claims no repair tries
 
 #### Scenario: Failure writes a terminal entry immediately
 
@@ -196,7 +205,7 @@ ownership evidence. An in-memory unavailable-journal Set alone is insufficient.
 
 ### Requirement: Report eligibility survives interrupted setup and partial rollback
 
-The pending record's durable journal-unavailability marker SHALL suppress any unverified report even when its raw journal bytes remain readable. Journal schema SHALL remain unchanged. New empty-journal setup, recovery journal resets, verified current terminal settlement and exact old-pair restoration SHALL follow the pending-builds association guard and marker-clear rules. Reading a raw journal, matching timestamps, restarting a launcher or restoring bytes for an already-unavailable old record SHALL NOT establish report eligibility.
+The pending record's durable journal-unavailability marker SHALL suppress any unverified report even when its raw journal bytes remain readable. This rule SHALL add no field to the journal. New empty-journal setup, recovery journal resets, verified current terminal settlement and exact old-pair restoration SHALL follow the pending-builds association guard and marker-clear rules. Reading a raw journal, matching timestamps, restarting a launcher or restoring bytes for an already-unavailable old record SHALL NOT establish report eligibility.
 
 #### Scenario: Generic fallback keeps the old journal without borrowing it
 

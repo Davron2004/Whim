@@ -31,6 +31,9 @@ import { stubFutureFrame } from '../../../../server/src/stub-markers';
 import { serverBusyRefusal } from '../../../../server/src/admission/refusals';
 import { testAppInfo, streamResponse } from './client-fixtures';
 
+/** The counts of a run that ended before any output. */
+const NO_COUNTS = { aggregates: { chars: 0, tokens: 0 }, observedDiagnostics: 0 };
+
 const on = (tree: Tree, type: Parameters<Tree['root']['findAllByType']>[0]) => tree.root.findAllByType(type).length === 1;
 const home = (tree: Tree) => tree.root.findByType(HomeScreen);
 const ghosts = (tree: Tree): PendingBuildRecord[] => home(tree).props.pending;
@@ -154,7 +157,7 @@ const savedFailure: NonNullable<LauncherSetup['prepare']> = (kv) => {
   journal.create('failed');
   pending.setJournalAvailability('failed', 'verified');
   journal.appendStage('failed', 'generate');
-  journal.appendTerminal('failed', { failure: { reason: 'The earlier build stopped.' } });
+  journal.appendTerminal('failed', { failure: { reason: 'The earlier build stopped.' }, ...NO_COUNTS });
   pending.setFailed('failed', { reason: 'The earlier build stopped.' });
 };
 
@@ -278,7 +281,7 @@ export async function runAttemptLifecycleUiTests(h: Harness): Promise<void> {
         pending.create({ id: 'recoverable', prompt: 'A dice roller', workingTitle: 'Dice roller' });
         const journal = new RunJournalStore(kv);
         journal.create('unwritable');
-        journal.appendTerminal('unwritable', { failure: { reason: 'An old report must stay unavailable.' } });
+        journal.appendTerminal('unwritable', { failure: { reason: 'An old report must stay unavailable.' }, ...NO_COUNTS });
         clearWriteFailure = failNativeStorageWritesWhen(({ id, key }) => id === 'whim.launcher' && key === 'pending:unwritable');
       },
       server: () => json({}),
@@ -485,7 +488,7 @@ export async function runAttemptLifecycleUiTests(h: Harness): Promise<void> {
         pending.setFailed('failed', { reason: 'The earlier build stopped.', diagnostics: 'Try again.' });
         const journal = new RunJournalStore(kv);
         journal.create('failed');
-        journal.appendTerminal('failed', { failure: { reason: 'The earlier build stopped.' } });
+        journal.appendTerminal('failed', { failure: { reason: 'The earlier build stopped.' }, ...NO_COUNTS });
       },
       server: streamingServer(streams),
     }, async ({ tree, kv, sent }) => {
@@ -535,7 +538,7 @@ export async function runAttemptLifecycleUiTests(h: Harness): Promise<void> {
         pending.setFailed('failed', { reason: 'The earlier build stopped.', diagnostics: 'Try again.' });
         const journal = new RunJournalStore(kv);
         journal.create('failed');
-        journal.appendTerminal('failed', { failure: { reason: 'The earlier build stopped.' } });
+        journal.appendTerminal('failed', { failure: { reason: 'The earlier build stopped.' }, ...NO_COUNTS });
       },
       server: streamingServer(streams),
     }, async ({ tree, kv, sent }) => {
@@ -590,7 +593,7 @@ export async function runAttemptLifecycleUiTests(h: Harness): Promise<void> {
         pending.setFailed('failed', { reason: 'The earlier build stopped.' });
         const journal = new RunJournalStore(kv);
         journal.create('failed');
-        journal.appendTerminal('failed', { failure: { reason: 'The earlier build stopped.' } });
+        journal.appendTerminal('failed', { failure: { reason: 'The earlier build stopped.' }, ...NO_COUNTS });
       },
       server: streamingServer(streams),
     }, async ({ tree, kv }) => {
@@ -643,7 +646,7 @@ export async function runAttemptLifecycleUiTests(h: Harness): Promise<void> {
         pending.setFailed('failed', { reason: 'The earlier build stopped.', diagnostics: 'Try again.' });
         const journal = new RunJournalStore(kv);
         journal.create('failed');
-        journal.appendTerminal('failed', { failure: { reason: 'The earlier build stopped.' } });
+        journal.appendTerminal('failed', { failure: { reason: 'The earlier build stopped.' }, ...NO_COUNTS });
       },
       server: streamingServer(streams),
     }, async ({ tree, kv, sent }) => {
@@ -685,7 +688,7 @@ export async function runAttemptLifecycleUiTests(h: Harness): Promise<void> {
         pending.setFailed('failed', { reason: 'The earlier build stopped.', diagnostics: 'Try again.' });
         const journal = new RunJournalStore(kv);
         journal.create('failed');
-        journal.appendTerminal('failed', { failure: { reason: 'The earlier build stopped.' } });
+        journal.appendTerminal('failed', { failure: { reason: 'The earlier build stopped.' }, ...NO_COUNTS });
       },
       server: () => new Response(JSON.stringify(refusal.body), {
         status: refusal.status,

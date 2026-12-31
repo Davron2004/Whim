@@ -233,7 +233,7 @@ export async function runRunTimelineTests(h: Harness): Promise<void> {
       signals = journalStreamEvent(journal, 'run-1', signals, { type: 'stage', stage: stageName, status }, clock);
     }
     clock += 1_000;
-    journal.appendTerminal('run-1', { failure: { reason: 'It did not run.' }, observedDiagnostics: 4 });
+    journal.appendTerminal('run-1', { failure: { reason: 'It did not run.' }, aggregates: { chars: 0, tokens: 0 }, observedDiagnostics: 4 });
 
     const entries = journal.get('run-1')!;
     const rows = runTimelineRows(entries, true);

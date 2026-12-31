@@ -45,7 +45,7 @@ import { AppGoneError, StoreAccess, type ActiveEdit, type ForkOptions } from './
 import { DataCopyJournal } from './data-copy-journal';
 import { AttemptInFlight, PendingBuildStore } from './pending-builds';
 import type { PendingAttemptLease, PendingBuildFailure, PendingBuildRecord, PendingBuildView, PendingFailureCause, PendingFailureRemedy } from './pending-builds';
-import { JOURNAL_KEY, RunJournalStore } from './run-journal';
+import { JOURNAL_KEY, RunJournalStore, isCarriedEnding } from './run-journal';
 import type { RunJournalEntry, RunTerminalCounts } from './run-journal';
 import {
   deliverAndSettleIfOwned,
@@ -2325,10 +2325,10 @@ function LauncherShell({
     try {
       // A retry that ended before anything of it was journaled (the request never reached the
       // server, or was refused) erases nothing: the earlier run's journal comes back and the retry's
-      // ending is added to it, without counts of its own, so its timeline still reads (and the
-      // missing counts tell `endingRepairAttempts` the earlier run's repairs are not this ending's).
-      const keepsEarlierRun = keepEarlierRun(id, retrySnapshot);
-      journal.appendTerminal(id, { failure: { reason, diagnostics }, ...(keepsEarlierRun ? {} : observed) });
+      // ending is added to it, marked as carried, so its timeline still reads (and
+      // `endingRepairAttempts` knows the earlier run's repairs are not this ending's).
+      if (keepEarlierRun(id, retrySnapshot)) journal.appendCarriedEnding(id, { reason, diagnostics });
+      else journal.appendTerminal(id, { failure: { reason, diagnostics }, ...observed });
       pending.setFailed(id, {
         reason,
         ...(diagnostics.length > 0 ? { diagnostics: diagnostics.map((diagnostic) => diagnostic.hint).join('\n') } : {}),
@@ -3267,12 +3267,11 @@ function LauncherShell({
    *  live stream is involved, so the repair tries are the ones its verified journal recorded, never
    *  invented, and an `interrupted` record (which never carried a payload, because nothing failed)
    *  says whether Whim closed under it or the person stopped it. */
-  /** The repair tries of the ending a record shows. A retry that journaled nothing of its own ends the
-   *  earlier run's restored journal with a terminal that carries no counts (`keepEarlierRun`): that
-   *  ending tried no repairs, whatever the earlier run's were. */
+  /** The repair tries of the ending a record shows. A carried ending (`isCarriedEnding`, a retry that
+   *  journaled nothing of its own) tried no repairs, whatever the earlier run's were. */
   const endingRepairAttempts = (entries: readonly RunJournalEntry[]): number => {
     const ending = entries.filter((entry) => entry.kind === 'terminal').at(-1);
-    return ending != null && ending.aggregates == null ? 0 : repairAttemptsIn(entries);
+    return ending != null && isCarriedEnding(ending) ? 0 : repairAttemptsIn(entries);
   };
 
   const failureFromRecord = (rec: PendingBuildRecord): Screen => {
