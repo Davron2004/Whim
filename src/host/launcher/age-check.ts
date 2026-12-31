@@ -9,8 +9,9 @@
  * check's own answer within the session; a stored `blocked` is asked again anyway.
  *
  * The legal flow (`consent-flow.ts#nextLegalStep`) asks for a check ahead of the terms step when
- * no outcome still holds: none stored, one older than 30 days, or a blocked one, so a parent's
- * approval through the store takes effect at the next attempt.
+ * no outcome still holds: none stored, one older than 30 days, a blocked one, so a parent's approval
+ * through the store takes effect at the next attempt, or terms accepted at an older version, so a
+ * terms change always reaches a supervised minor's guardian (#124).
  *
  * The store gets 3 seconds to answer (beta-1 D1, #100): a native call still unsettled by then
  * counts as `unavailable`, through the same reduction as any other answer.
@@ -147,20 +148,27 @@ function readStored(kv: KVBackend): StoredAgeCheck | undefined {
 /**
  * The age input the legal flow starts from: `allowed` while a stored `allowed` outcome is less than
  * 30 days old, else `unchecked`. A blocked outcome, a missing or unreadable one, and one dated after
- * `now` all read as `unchecked`.
+ * `now` all read as `unchecked`, and so does any outcome over terms accepted at an older version: the
+ * stored outcome doesn't say whether a guardian has to hear of the change, only the store does.
  */
 export function storedAgeGate(kv: KVBackend, now: Date): AgeGate {
+  if (acceptedOlderTerms(kv)) return 'unchecked';
   const stored = readStored(kv);
   if (stored?.outcome !== 'allowed') return 'unchecked';
   const age = now.getTime() - Date.parse(stored.checkedAt);
   return age >= 0 && age <= RECHECK_AFTER_MS ? 'allowed' : 'unchecked';
 }
 
+/** Whether the stored terms acceptance is for an older terms version than the current one. */
+function acceptedOlderTerms(kv: KVBackend): boolean {
+  const terms = termsStatus(kv);
+  return terms.kind === 'outdated' && terms.version < TERMS_VERSION;
+}
+
 /** Whether a guardian has to acknowledge the terms change first: the stored acceptance is for an
  *  older terms version, and no acknowledgment of the current one is kept. */
 function acknowledgmentDue(kv: KVBackend): boolean {
-  const terms = termsStatus(kv);
-  return terms.kind === 'outdated' && terms.version < TERMS_VERSION && kv.getString(ACKNOWLEDGMENT_KEY) !== ACKNOWLEDGED_RECORD;
+  return acceptedOlderTerms(kv) && kv.getString(ACKNOWLEDGMENT_KEY) !== ACKNOWLEDGED_RECORD;
 }
 
 /** The guardian's answer: `unavailable` unless the store says, within 3 seconds, that the

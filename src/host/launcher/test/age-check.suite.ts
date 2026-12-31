@@ -292,6 +292,16 @@ export async function runAgeCheckTests(h: Harness): Promise<void> {
     h.eq(storedAgeGate(await checkedDaysAgo('adult', -1), CHECKED), 'unchecked', 'an outcome dated after now (a moved clock) is asked again');
   });
 
+  await h.test('age-check: no stored outcome holds over terms accepted at an older version, however fresh (#124)', async () => {
+    const kv = withOlderTerms();
+    await runAgeCheck(kv, () => Promise.resolve('minor-approved'), () => CHECKED);
+    h.eq(storedRecord(kv).outcome, 'allowed', 'precondition: allowed, checked just now');
+    h.eq(storedAgeGate(kv, CHECKED), 'unchecked', 'the terms moved on since: checked again before the terms step');
+    acceptTerms(kv, CHECKED.toISOString());
+    h.eq(storedAgeGate(kv, CHECKED), 'allowed', 'with the current terms accepted the outcome holds as before');
+    h.eq(Object.keys(storedRecord(kv)).sort((a, b) => a.localeCompare(b)), ['checkedAt', 'outcome'], 'and nothing more is stored');
+  });
+
   await h.test('age-check: an unreadable or wrongly shaped record means no outcome holds', () => {
     for (const raw of ['{"outcome":"allowed","checkedAt":', '{"outcome":"adult","checkedAt":"2026-09-24T09:00:00.000Z"}', '{"outcome":"allowed"}', 'null']) {
       const kv = new MapKVBackend();
