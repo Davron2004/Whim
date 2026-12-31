@@ -103,6 +103,11 @@ export default [
     },
   },
   {
+    // What a request needs travels as one RequestDeps, never as a row of arguments to put in order (#81).
+    files: ['server/src/routes/**/*.ts'],
+    rules: { 'max-params': ['error', 7] },
+  },
+  {
     // The house harness (checks/test/harness.ts) asserts via its own
     // assert/assertHasKind/assertNoKind helpers, which S2699 does not recognize.
     files: ['checks/test/**'],
