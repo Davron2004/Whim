@@ -526,3 +526,8 @@ When the rewrite of a new app carries a usable name, the Plan page SHALL show it
 - **WHEN** the proposed name is that of an installed app
 - **THEN** the new app is made under it as an app of its own, and the installed one is untouched
 
+#### Scenario: A proposed name of characters that draw nothing
+
+- **WHEN** the plan proposes a name of only invisible characters, or one with an emoji
+- **THEN** the first is no name, and the second keeps its emoji, on the phone as on the server
+
