@@ -3,36 +3,21 @@
 # (openspec: harden-gate-preconditions — capability `gate-preconditions`).
 #
 # WHAT THIS LOCKS, AND WHY IT ASSERTS ON MESSAGES
-# `gatefull` checks a branch's committed tip out into the primary working tree and runs the full
-# gate against it. Every failure this suite covers was ALREADY a non-zero exit before the change —
-# the gate refused, correctly. The defect was that it refused *stating the wrong cause*: a
-# half-applied checkout surfaced as a tamper accusation, and the operator had to disprove a
-# security finding to discover a failed `git checkout`. So a suite that asserted only on exit
-# status would pass against the buggy behaviour and lock the defect in. Every assertion here is on
-# message CONTENT (design D2).
+# `gatefull` checks a branch's committed tip out into a worktree of its own and runs the full gate
+# there. It has refused correctly while *stating the wrong cause*: a half-applied checkout surfaced as
+# a tamper accusation, and the operator had to disprove a security finding to discover a failed
+# `git checkout`. A suite that asserted only on exit status would lock that in, so the refusals here are
+# asserted on message CONTENT (design D2).
 #
 # HOW THE HALF-APPLIED CHECKOUT IS REPRODUCED
-# Not by simulating the sandbox — the sandbox is a property of the invoking harness and is not
-# reproducible from inside a test (design D4). It is reproduced by the mechanism the sandbox merely
-# happens to trigger: git's own behaviour when it cannot write a tracked path. Measured:
-#
-#     error: unable to unlink old 'a/x.txt': Permission denied
-#     checkout rc=0                      <-- the entire defect, in git itself
-#
-# git warns per file, updates every path it CAN write, and still exits 0. Any write barrier
-# produces it; a read-only parent directory is the portable one. This is stronger than a
-# hand-dirtied tree, which `gatefull` would reject at its dirty-tree guard before reaching the
-# assertion under test.
-#
-# ROOT BYPASSES DIRECTORY PERMISSIONS, so the barrier would silently not bite. That is checked, not
-# assumed — an ineffective barrier is reported as a FAILURE, never skipped. A suite that cannot
-# build its fixture certifies nothing, and silently degrading to a pass is precisely the defect
-# class this change exists to eliminate. Every environment the gate runs in is non-root (CI:
-# ubuntu-latest as `runner`; devcontainer: `USER node`).
+# git warns about a tracked path it cannot write, updates the rest, and still exits 0. A new worktree
+# has no read-only directory to trip it, so the fixture reaches the same state through git's own
+# post-checkout hook, which `git worktree add` runs: it changes the new tree after the checkout.
 #
 # The fixture is a throwaway repo holding a VERBATIM COPY of the real `scripts/fixloop.sh` plus a
-# stub `scripts/gate-full.sh`. The copy is the real logic; the stub keeps the suite fast and lets
-# the negative control prove the gate was actually REACHED rather than merely not-failed.
+# and `scripts/worktree.sh`, plus a stub `scripts/gate-full.sh`. The copies are the real logic; the stub
+# keeps the suite fast and lets the negative control prove the gate was actually REACHED rather than
+# merely not-failed. Fixture worktrees go next to the fixture (WHIM_WORKTREES), never into ~/.cache.
 #
 # This file is human-edited only (Class-2 adjacent: it verifies the verifier).
 set -uo pipefail
@@ -42,16 +27,22 @@ set -uo pipefail
 # GIT_* variables from the environment. An exported GATE_BASE made the nested gate refuse on config
 # drift against the caller's base and never reach the message a case asserts. A case that needs one
 # sets it itself.
-for _v in $(compgen -e | grep -E '^(GATE_|FIXLOOP_|WHIM_MAIN$|WHIM_WORKTREE_COPY$|GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|PREFIX)$)'); do unset "$_v"; done
+for _v in $(compgen -e | grep -E '^(GATE_|FIXLOOP_|WHIM_MAIN$|WHIM_WORKTREES$|WHIM_WORKTREE_COPY$|GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|PREFIX)$)'); do unset "$_v"; done
 unset _v
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REAL_FIXLOOP="$REPO/scripts/fixloop.sh"
 REAL_CLEANUP="$REPO/scripts/git-cleanup-check.sh"
+REAL_WORKTREE="$REPO/scripts/worktree.sh"
+REAL_GATE="$REPO/scripts/gate.sh"
 
 PASSED=0
 FAILURES=0
-FIXTURES=()
+# Everything a case creates lands in here. A list of fixtures would stay empty: the builders run in
+# command substitutions, whose variable changes never reach this shell.
+FIXTURE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/whim-preflight.XXXXXX")" || exit 1
+FIXTURE_ROOT="$(cd "$FIXTURE_ROOT" && pwd -P)" || exit 1
+export TMPDIR="$FIXTURE_ROOT"
 
 pass() { printf 'PASS: %s\n' "$1"; PASSED=$((PASSED + 1)); }
 fail() {
@@ -61,12 +52,10 @@ fail() {
 }
 
 cleanup() {
-  local fx
-  for fx in ${FIXTURES+"${FIXTURES[@]}"}; do
-    [ -d "$fx" ] || continue
-    chmod -R u+rwX "$fx" 2>/dev/null || true
-    rm -rf "$fx"
-  done
+  case "$FIXTURE_ROOT" in
+    /*/whim-preflight.??????) rm -rf "$FIXTURE_ROOT" ;;
+    *) echo "not deleting an unexpected fixture root: '$FIXTURE_ROOT'" >&2 ;;
+  esac
 }
 trap cleanup EXIT
 
@@ -117,12 +106,38 @@ assert_rc_zero() {
   if [ "$rc" -eq 0 ]; then pass "$name"; else fail "$name (expected exit 0, got $rc)" "$out"; fi
 }
 
+assert_rc_is() {
+  local name="$1" want="$2" rc="$3" out="$4"
+  if [ "$rc" -eq "$want" ]; then pass "$name"; else fail "$name (expected exit $want, got $rc)" "$out"; fi
+}
+
 # ---- fixture -----------------------------------------------------------------------------------
 # Topology:
 #   base   (integration branch)  locked/x.txt=v1  free/y.txt=v1
 #   target (branch under gate)   locked/x.txt=v2  free/y.txt=v2      -- descends from base
 #   alien  (orphan)                                                  -- no merge-base with base
-# The primary tree sits on `base`, so gating `target` must rewrite both files.
+# The primary tree sits on `base` throughout.
+
+# Every fixture's worktrees, one directory per fixture, outside all of them.
+FIXTURE_WORKTREES="$FIXTURE_ROOT/worktrees"
+# Where copy-on-write clones are impossible (Linux without reflinks), `create` must refuse loudly;
+# the resolution cases then run with the explicit full-copy opt-in, so they hold on every platform.
+cow_available() {
+  local probe
+  probe="$(mktemp -d "${TMPDIR:-/tmp}/whim-cow.XXXXXX")" || return 1
+  echo x > "$probe/a"
+  case "$(uname -s)" in
+    Darwin) cp -c "$probe/a" "$probe/b" 2>/dev/null || return 1 ;;
+    Linux)  cp --reflink=always "$probe/a" "$probe/b" 2>/dev/null || return 1 ;;
+    *)      return 1 ;;
+  esac
+  return 0
+}
+NM_COPY=""
+cow_available || NM_COPY=full
+
+# worktrees_of <fixture>: the directory that fixture's scripts create worktrees in.
+worktrees_of() { printf '%s/%s' "$FIXTURE_WORKTREES" "$(basename "$1")"; }
 
 fgit() {
   git -c user.email=whim@example.invalid -c user.name=whim -c commit.gpgsign=false \
@@ -132,19 +147,27 @@ fgit() {
 new_fixture() {
   local fx
   fx="$(mktemp -d "${TMPDIR:-/tmp}/whim-preflight.XXXXXX")" || return 1
-  FIXTURES+=("$fx")
 
   fgit init -q -b base "$fx" >/dev/null 2>&1 || return 1
   mkdir -p "$fx/scripts" "$fx/locked" "$fx/free"
 
-  # The real script under test, byte-for-byte.
+  # The real scripts under test, byte-for-byte.
   cp "$REAL_FIXLOOP" "$fx/scripts/fixloop.sh"
-  chmod +x "$fx/scripts/fixloop.sh"
+  cp "$REAL_WORKTREE" "$fx/scripts/worktree.sh"
+  chmod +x "$fx/scripts/fixloop.sh" "$fx/scripts/worktree.sh"
+  printf 'node_modules/\nignored/\n' > "$fx/.gitignore"
+  echo '{ "name": "fx", "private": true }' > "$fx/package.json"
+  echo '{ "lockfileVersion": 3 }' > "$fx/package-lock.json"
+  mkdir -p "$fx/node_modules"
 
-  # Stub gate: fast, and it announces itself so the negative control can prove it was REACHED.
+  # Stub gate: fast, and it announces itself so the negative control can prove it was REACHED. It
+  # also says what it was given: where, which content, which base.
   cat > "$fx/scripts/gate-full.sh" <<'STUB'
 #!/usr/bin/env bash
 echo "STUB-GATE-FULL-RAN"
+echo "stub in $(pwd -P) with x=$(cat locked/x.txt) base=$GATE_BASE others=$(ls | tr '\n' ',')"
+[ -z "${STUB_EDITS_TREE:-}" ] || echo edited > locked/x.txt
+[ -z "${STUB_SLEEP:-}" ] || { : > "$STUB_SLEEP"; exec sleep 30; }
 exit "${STUB_GATE_FULL_RC:-0}"
 STUB
   chmod +x "$fx/scripts/gate-full.sh"
@@ -160,6 +183,8 @@ STUB
   fgit -C "$fx" add -A >/dev/null 2>&1
   fgit -C "$fx" commit -qm "target" >/dev/null 2>&1 || return 1
   fgit -C "$fx" switch -q base >/dev/null 2>&1 || return 1
+  # npm's install stamp, newer than the lockfile: the install is current.
+  echo '{ "lockfileVersion": 3 }' > "$fx/node_modules/.package-lock.json"
 
   printf '%s' "$fx"
 }
@@ -183,89 +208,97 @@ STUB
   fgit -C "$fx" switch -q base >/dev/null 2>&1 || return 1
 }
 
-# lock_dir <dir> — make <dir> unwritable and PROVE it. Returns 1 if the barrier does not bite.
-lock_dir() {
-  local d="$1"
-  chmod 500 "$d" 2>/dev/null || return 1
-  if : > "$d/.barrier-probe" 2>/dev/null; then
-    rm -f "$d/.barrier-probe" 2>/dev/null
-    chmod 700 "$d" 2>/dev/null
-    return 1
-  fi
-  return 0
-}
-
-# run_gatefull <cwd> <integration-branch> <target-branch> -> OUT / RC
+# run_gatefull <cwd> <integration-branch> <target-branch> [option] -> OUT / RC
+# The worktree directory is named after the fixture whose repository <cwd> belongs to.
 run_gatefull() {
-  local cwd="$1" integ="$2" target="$3"
-  OUT="$(cd "$cwd" && FIXLOOP_INTEGRATION_BRANCH="$integ" ./scripts/fixloop.sh gatefull "$target" 2>&1)"
+  local cwd="$1" integ="$2" target="$3" primary
+  shift 3
+  primary="$(dirname "$(fgit -C "$cwd" rev-parse --path-format=absolute --git-common-dir)")"
+  OUT="$(cd "$cwd" && FIXLOOP_INTEGRATION_BRANCH="$integ" WHIM_WORKTREES="$(worktrees_of "$primary")" WHIM_WORKTREE_COPY="$NM_COPY" \
+    ./scripts/fixloop.sh gatefull "$target" "$@" 2>&1)"
   RC=$?
 }
 
-# ================================================================================================
-# Case 1 — a checkout that could not write every tracked path is reported as an INCOMPLETE
-# CHECKOUT, naming the stranded paths, and never reaches the gate.
-# ================================================================================================
-case_incomplete_checkout() {
-  local fx; fx="$(new_fixture)" || { fail "case 1 fixture" "could not build fixture"; return; }
+# assert_no_gate_worktree <name> <fixture> — the run's worktree is gone from git's list and the disk.
+assert_no_gate_worktree() {
+  local name="$1" fx="$2" listed left
+  listed="$(fgit -C "$fx" worktree list --porcelain | grep gatefull- || true)"
+  left="$(ls -A "$(worktrees_of "$fx")" 2>/dev/null || true)"
+  if [ -z "$listed$left" ]; then pass "$name"; else fail "$name" "listed: $listed; on disk: $left"; fi
+}
 
-  if ! lock_dir "$fx/locked"; then
-    fail "case 1 fixture barrier" \
-      "chmod 500 did not prevent writes to $fx/locked — running as root, or a filesystem that ignores directory permissions. The fixture cannot reproduce a half-applied checkout, so this suite certifies nothing here. This is reported as a failure rather than skipped, deliberately."
-    return
-  fi
-
-  run_gatefull "$fx" base target
-  chmod 700 "$fx/locked" 2>/dev/null
-
-  assert_rc_nonzero  "incomplete checkout refuses"                  "$RC"  "$OUT"
-  assert_contains    "incomplete checkout names its cause"          "$OUT" "INCOMPLETE CHECKOUT"
-  assert_contains    "incomplete checkout names the stranded path"  "$OUT" "locked/x.txt"
-  assert_not_contains "incomplete checkout does not reach the gate" "$OUT" "STUB-GATE-FULL-RAN"
-  # The whole point: the operator must not be told this is tamper. Asserted against the ACTUAL
-  # misleading message — `gate.sh`'s tripwire wording — rather than the bare word "tamper", which
-  # a substring match cannot distinguish from the message explicitly disclaiming it.
-  assert_not_contains "the gate's tripwire is not the reporting mechanism" "$OUT" "GATE REFUSING TO RUN"
-  assert_contains     "incomplete checkout actively disclaims tamper"      "$OUT" "NOT tamper"
-  # D3: the diagnostic git already emitted must survive, not go to /dev/null.
-  assert_contains    "checkout stderr is preserved"                 "$OUT" "Permission denied"
-  # This is where the false restore alarm was actually OBSERVED (task 1.6 red check): the
-  # half-applied path reached the gate, then reported FAILED TO RESTORE although the working tree
-  # content had in fact returned to the starting ref. Two misleading messages stacked on one bug.
-  assert_not_contains "incomplete checkout does not also cry restore-failure" "$OUT" "FAILED TO RESTORE"
-
-  # The EXIT trap fires on THIS path, and it is the path where the restore is most likely to be
-  # impeded too — the same write barrier that broke the checkout can break the restore. So the
-  # early-exit restore must be verified, not silently attempted. Asserting the outcome, because a
-  # message-only test would leave the operator's tree unchecked exactly when it is most at risk.
-  local head_after tree_diff
-  head_after="$(fgit -C "$fx" symbolic-ref --quiet --short HEAD 2>/dev/null)"
-  tree_diff="$(fgit -C "$fx" diff --name-only base 2>/dev/null)"
-  if [ "$head_after" = "base" ] && [ -z "$tree_diff" ]; then
-    pass "incomplete-checkout exit path leaves the tree restored"
-  else
-    fail "incomplete-checkout exit path leaves the tree restored" \
-         "HEAD='$head_after' (want 'base'); still differing: ${tree_diff:-<none>}"
-  fi
+# add_post_checkout <fixture> <script body> — a hook `git worktree add` runs in the new tree.
+add_post_checkout() {
+  local fx="$1" body="$2"
+  printf '#!/usr/bin/env bash\n%s\nexit 0\n' "$body" > "$fx/.git/hooks/post-checkout"
+  chmod +x "$fx/.git/hooks/post-checkout"
 }
 
 # ================================================================================================
-# Case 2 — invoked from a linked worktree, `gatefull` refuses for THAT reason, rather than failing
-# later inside the gate with an unrelated dependency-resolution error.
+# Case 1 — a checkout that is not exactly the committed tip is reported as an INCOMPLETE CHECKOUT,
+# naming the paths, and never reaches the gate: a path left behind, an untracked file, an ignored one.
 # ================================================================================================
-case_linked_worktree() {
-  local fx; fx="$(new_fixture)" || { fail "case 2 fixture" "could not build fixture"; return; }
-  local wt="$fx/../$(basename "$fx")-wt"
+case_incomplete_checkout() {
+  local fx what body path
+  for what in "a stranded path" "an untracked file" "an ignored file"; do
+    case "$what" in
+      "a stranded path")   path="locked/x.txt"; body='echo v1 > locked/x.txt; echo "error: unable to unlink old: Permission denied" >&2' ;;
+      "an untracked file") path="stray.txt";    body='echo poison > stray.txt' ;;
+      *)                   path="ignored/";     body='mkdir -p ignored; echo poison > ignored/built.js' ;;
+    esac
+    fx="$(new_fixture)" || { fail "case 1 fixture" "could not build fixture"; return; }
+    add_post_checkout "$fx" "$body"
+    run_gatefull "$fx" base target
 
-  fgit -C "$fx" worktree add -q --detach "$wt" base >/dev/null 2>&1 \
-    || { fail "case 2 fixture" "worktree add failed"; return; }
-  FIXTURES+=("$wt")
+    assert_rc_nonzero   "$what: refuses"                          "$RC"  "$OUT"
+    assert_contains     "$what: names its cause"                  "$OUT" "INCOMPLETE CHECKOUT"
+    assert_contains     "$what: names the path"                   "$OUT" "$path"
+    assert_not_contains "$what: does not reach the gate"          "$OUT" "STUB-GATE-FULL-RAN"
+    # The operator must not be told this is tamper. Asserted against the ACTUAL misleading message,
+    # `gate.sh`'s tripwire wording: the bare word also appears in the message disclaiming it.
+    assert_not_contains "$what: the gate's tripwire is not the reporting mechanism" "$OUT" "GATE REFUSING TO RUN"
+    assert_contains     "$what: actively disclaims tamper"        "$OUT" "NOT tamper"
+    assert_no_gate_worktree "$what: the worktree is removed on the refusal path" "$fx"
+    # D3: the diagnostic git already emitted must survive, not go to /dev/null.
+    [ "$path" != "locked/x.txt" ] || assert_contains "checkout stderr is preserved" "$OUT" "Permission denied"
+  done
+}
 
-  run_gatefull "$wt" base target
+# ================================================================================================
+# Case 2 — the gate sees the branch's committed tip and nothing else, wherever it is started and
+# whatever the checkouts around it hold.
+# ================================================================================================
+case_gates_the_committed_tip() {
+  local fx wt before after where from
+  fx="$(new_fixture)" || { fail "case 2 fixture" "could not build fixture"; return; }
+  # The fixer's worktree has the branch checked out, with uncommitted, untracked and ignored extras.
+  wt="$(worktrees_of "$fx")-fixer"
+  mkdir -p "$(dirname "$wt")"
+  fgit -C "$fx" worktree add -q "$wt" target >/dev/null 2>&1 || { fail "case 2 fixture" "worktree add failed"; return; }
+  echo uncommitted > "$wt/locked/x.txt"
+  echo poison > "$wt/stray.txt"
+  mkdir -p "$wt/ignored"
+  # The primary tree is mid-edit on another branch: staged, unstaged and untracked changes.
+  echo editing > "$fx/locked/x.txt"
+  echo staged > "$fx/free/y.txt"; fgit -C "$fx" add free/y.txt
+  echo draft > "$fx/draft.txt"
+  before="$(fgit -C "$fx" symbolic-ref HEAD; fgit -C "$fx" status --porcelain; cat "$fx/locked/x.txt")"
 
-  assert_rc_nonzero "linked worktree refuses"           "$RC"  "$OUT"
-  assert_contains   "linked worktree names its reason"  "$OUT" "primary working tree"
-  assert_not_contains "linked worktree does not reach the gate" "$OUT" "STUB-GATE-FULL-RAN"
+  from="from a dirty primary tree"
+  for where in "$fx" "$wt"; do
+    run_gatefull "$where" base target
+    assert_rc_zero      "$from: the gate runs"                             "$RC"  "$OUT"
+    assert_contains     "the gate sees the committed content"              "$OUT" "with x=v2 "
+    assert_contains     "the gate gets the merge-base as its baseline"     "$OUT" "base=$(fgit -C "$fx" rev-parse base)"
+    assert_not_contains "no untracked file reaches the gate"               "$OUT" "stray.txt"
+    assert_not_contains "no ignored file reaches the gate"                 "$OUT" "ignored,"
+    assert_contains     "the verdict names the commit it is about"         "$OUT" "target at $(fgit -C "$fx" rev-parse target)"
+    from="from the fixer's worktree"
+  done
+  after="$(fgit -C "$fx" symbolic-ref HEAD; fgit -C "$fx" status --porcelain; cat "$fx/locked/x.txt")"
+  if [ "$before" = "$after" ]; then pass "the primary checkout is left as it was"; else fail "the primary checkout is left as it was" "before: $before
+after: $after"; fi
+  if [ "$(cat "$wt/locked/x.txt")" = uncommitted ]; then pass "the fixer's worktree is left as it was"; else fail "the fixer's worktree is left as it was" "$(cat "$wt/locked/x.txt")"; fi
 }
 
 # ================================================================================================
@@ -284,24 +317,42 @@ case_unrelated_baseline() {
 }
 
 # ================================================================================================
-# Case 4 — a restore that succeeded is not reported as a restore failure. A warning that fires on
-# the success path trains operators to ignore a genuinely serious message.
+# Case 4 — the worktree goes whatever the outcome: a failed gate, a gate that edits its own tree
+# (its verdict is void even when it exits 0), a stopped run.
 # ================================================================================================
-case_restore_not_falsely_alarmed() {
-  local fx; fx="$(new_fixture)" || { fail "case 4 fixture" "could not build fixture"; return; }
+case_gate_worktree_removed() {
+  local fx started pid
+  fx="$(new_fixture)" || { fail "case 4 fixture" "could not build fixture"; return; }
 
+  STUB_GATE_FULL_RC=7 run_gatefull "$fx" base target
+  assert_rc_is    "a failed gate's exit status passes through" 7 "$RC" "$OUT"
+  assert_contains "a failed gate is reported as failed"        "$OUT" "FULL GATE FAILED"
+  assert_no_gate_worktree "a failed gate's worktree is removed" "$fx"
+
+  STUB_EDITS_TREE=1 run_gatefull "$fx" base target
+  assert_rc_nonzero   "a gate that changed tracked files does not pass" "$RC"  "$OUT"
+  assert_contains     "and says which"                                  "$OUT" "locked/x.txt"
+  assert_not_contains "and prints no pass"                              "$OUT" "FULL GATE PASSED"
+  assert_no_gate_worktree "its worktree is removed too" "$fx"
+
+  # A run that was killed outright cleaned nothing up. The next one names what is left and touches it not.
+  pid="$(bash -c 'echo $$')"
+  fgit -C "$fx" worktree add -q --detach "$(worktrees_of "$fx")/gatefull-$pid" base >/dev/null 2>&1
   run_gatefull "$fx" base target
+  assert_rc_zero  "a leftover worktree does not stop the next gate" "$RC" "$OUT"
+  assert_contains "which says how to remove it" "$OUT" "scripts/worktree.sh remove gatefull-$pid --force"
+  if [ -d "$(worktrees_of "$fx")/gatefull-$pid" ]; then pass "and does not delete it"; else fail "and does not delete it" "$OUT"; fi
+  run_worktree "$fx" remove "gatefull-$pid" --force >/dev/null
 
-  assert_not_contains "successful restore emits no restore-failure warning" "$OUT" "FAILED TO RESTORE"
-
-  local head_after
-  head_after="$(fgit -C "$fx" symbolic-ref --quiet --short HEAD 2>/dev/null)"
-  if [ "$head_after" = "base" ]; then
-    pass "successful restore actually returned the tree to its starting ref"
-  else
-    fail "successful restore actually returned the tree to its starting ref" \
-         "HEAD is '$head_after', expected 'base'"
-  fi
+  started="$fx/ignored-started"
+  ( cd "$fx" && FIXLOOP_INTEGRATION_BRANCH=base WHIM_WORKTREES="$(worktrees_of "$fx")" WHIM_WORKTREE_COPY="$NM_COPY" STUB_SLEEP="$started" \
+    exec ./scripts/fixloop.sh gatefull target ) >/dev/null 2>&1 &
+  pid=$!
+  for _ in $(seq 1 300); do [ -e "$started" ] && break; sleep 0.1; done
+  kill -TERM "$pid" 2>/dev/null
+  wait "$pid"; RC=$?
+  assert_rc_is "a stopped gate exits 130" 130 "$RC" "started: $(ls "$started" 2>&1)"
+  assert_no_gate_worktree "a stopped gate's worktree is removed" "$fx"
 }
 
 # ================================================================================================
@@ -318,12 +369,31 @@ case_negative_control() {
   assert_contains   "negative control: the gate was REACHED"       "$OUT" "STUB-GATE-FULL-RAN"
   assert_contains   "negative control: reports the gate verdict"   "$OUT" "FULL GATE PASSED"
   assert_not_contains "negative control: no incomplete-checkout claim" "$OUT" "INCOMPLETE CHECKOUT"
-  assert_not_contains "negative control: no worktree claim"        "$OUT" "primary working tree"
+  assert_not_contains "negative control: no changed-tree claim"    "$OUT" "CHANGED ITS OWN TREE"
   assert_not_contains "negative control: no baseline claim"        "$OUT" "baseline could not be established"
+  assert_not_contains "negative control: no leftover claim"        "$OUT" "was left by a gate"
+  assert_no_gate_worktree "negative control: the worktree is removed" "$fx"
 
   # The success path must stay silent about internals — a partial success is never reported as
   # success, but a complete one adds no noise.
   assert_not_contains "negative control: no permission diagnostics" "$OUT" "Permission denied"
+}
+
+# A branch that has the parallel gate runs it; --serial, and a branch cut before it, run gate-full.sh.
+case_gatefull_picks_the_gate() {
+  local fx; fx="$(new_fixture)" || { fail "gate choice fixture" "could not build fixture"; return; }
+  fgit -C "$fx" switch -q target >/dev/null 2>&1
+  echo 'console.log("STUB-PARALLEL-RAN " + process.env.GATE_BASE);' > "$fx/scripts/gate-parallel.mjs"
+  fgit -C "$fx" add -A >/dev/null 2>&1; fgit -C "$fx" commit -qm "parallel gate" >/dev/null 2>&1
+  fgit -C "$fx" switch -q base >/dev/null 2>&1
+
+  run_gatefull "$fx" base target
+  assert_rc_zero      "the parallel gate's pass is a pass"      "$RC"  "$OUT"
+  assert_contains     "gatefull runs the branch's parallel gate, with its baseline" "$OUT" "STUB-PARALLEL-RAN $(fgit -C "$fx" rev-parse base)"
+  assert_not_contains "and not the serial one as well"          "$OUT" "STUB-GATE-FULL-RAN"
+  run_gatefull "$fx" base target --serial
+  assert_contains     "--serial runs gate-full.sh"              "$OUT" "STUB-GATE-FULL-RAN"
+  assert_not_contains "and not the parallel one"                "$OUT" "STUB-PARALLEL-RAN"
 }
 
 # ================================================================================================
@@ -343,7 +413,6 @@ case_negative_control() {
 new_cleanup_fixture() {
   local in_worktree="$1" fx target_sha target_tree squashed
   fx="$(mktemp -d "${TMPDIR:-/tmp}/whim-cleanup.XXXXXX")" || return 1
-  FIXTURES+=("$fx")
   # Resolve symlinks: on macOS $TMPDIR lives under /tmp -> /private/tmp, and `git worktree list`
   # reports the real path. The assertions compare full absolute paths, so both sides must agree.
   fx="$(cd "$fx" && pwd -P)" || return 1
@@ -464,11 +533,6 @@ case_cleanup_target_not_checked_out() {
 # The fixtures are `gh pr checks` output verbatim in shape: tab-separated NAME/STATE/ELAPSED/URL.
 # ================================================================================================
 
-assert_rc_is() {
-  local name="$1" want="$2" rc="$3" out="$4"
-  if [ "$rc" -eq "$want" ]; then pass "$name"; else fail "$name (expected exit $want, got $rc)" "$out"; fi
-}
-
 CHECKS_DIR=""
 
 # run_checkverdict <tool-rc> <output-text> [<required-check>...] -> OUT / RC (default: `build`)
@@ -478,7 +542,6 @@ run_checkverdict() {
   [ "$#" -gt 0 ] || set -- build
   if [ -z "$CHECKS_DIR" ]; then
     CHECKS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/whim-checkverdict.XXXXXX")" || return 1
-    FIXTURES+=("$CHECKS_DIR")
   fi
   f="$(mktemp "$CHECKS_DIR/out.XXXXXX")" || return 1
   printf '%s' "$text" > "$f"
@@ -580,7 +643,6 @@ case_poll_unknown_state_is_pending() {
 new_park_fixture() {
   local advanced="$1" fx
   fx="$(mktemp -d "${TMPDIR:-/tmp}/whim-park.XXXXXX")" || return 1
-  FIXTURES+=("$fx")
 
   fgit init -q -b main "$fx" >/dev/null 2>&1 || return 1
   mkdir -p "$fx/scripts"
@@ -629,7 +691,7 @@ case_park_accepts_staging_branch() {
   fi
   note="$(cat "$note")"
   assert_contains "the note records the reason" "$note" "closure poll reached no verdict"
-  assert_contains "the note resumes in the primary tree" "$note" "PRIMARY working tree"
+  assert_contains "the note resumes in the run's worktree" "$note" "scripts/worktree.sh create run --branch wip/run"
   assert_contains "the note names the integration-branch export" "$note" "FIXLOOP_INTEGRATION_BRANCH=wip/run"
 }
 
@@ -687,7 +749,7 @@ case_park_fix_branch_unchanged() {
   rc=$?
   assert_rc_is "parking a fix branch still succeeds" 0 "$rc" "$out"
   note="$(cat "$fx/.claude/fixloop/wip-thing.md" 2>/dev/null)"
-  assert_contains "a fix park still gets the worktree resume line" "$note" "git worktree add .claude/worktrees/thing"
+  assert_contains "a fix park still gets the worktree resume line" "$note" "scripts/worktree.sh create thing --branch wip/thing"
   assert_not_contains "a fix park gets no staging-closure section" "$note" "runbook step 12"
 }
 
@@ -708,9 +770,6 @@ case_park_fix_branch_unchanged() {
 # npm-shaped node_modules: the relative @whim link, a plain package and a .bin link.
 # ================================================================================================
 
-REAL_WORKTREE="$REPO/scripts/worktree.sh"
-REAL_GATE="$REPO/scripts/gate.sh"
-
 # resolve_from <dir> — the realpath @whim/contract resolves to, the way a suite in <dir> sees it.
 resolve_from() {
   local dir="$1"
@@ -721,7 +780,6 @@ resolve_from() {
 new_nm_fixture() {
   local fx
   fx="$(mktemp -d "${TMPDIR:-/tmp}/whim-worktree.XXXXXX")" || return 1
-  FIXTURES+=("$fx")
   fx="$(cd "$fx" && pwd -P)" || return 1   # macOS: /var -> /private/var; realpaths must agree
 
   fgit init -q -b base "$fx" >/dev/null 2>&1 || return 1
@@ -757,22 +815,77 @@ JSON
   return 0
 }
 
-# Where copy-on-write clones are impossible (Linux without reflinks), `create` must refuse loudly;
-# the resolution cases then run with the explicit full-copy opt-in, so they hold on every platform.
-cow_available() {
-  local probe
-  probe="$(mktemp -d "${TMPDIR:-/tmp}/whim-cow.XXXXXX")" || return 1
-  FIXTURES+=("$probe")
-  echo x > "$probe/a"
-  case "$(uname -s)" in
-    Darwin) cp -c "$probe/a" "$probe/b" 2>/dev/null || return 1 ;;
-    Linux)  cp --reflink=always "$probe/a" "$probe/b" 2>/dev/null || return 1 ;;
-    *)      return 1 ;;
-  esac
-  return 0
+# run_worktree <fixture> <args...> — the fixture's worktree.sh, output and status passed through.
+run_worktree() {
+  local fx="$1"
+  shift
+  (cd "$fx" && WHIM_WORKTREES="$(worktrees_of "$fx")" WHIM_WORKTREE_COPY="$NM_COPY" ./scripts/worktree.sh "$@" 2>&1)
 }
-NM_COPY=""
-cow_available || NM_COPY=full
+
+# The defect of #284: a package the checkout does not have, found in the primary tree's install.
+case_no_phantom_dependency() {
+  local fx out rc
+  fx="$(new_nm_fixture)" || { fail "phantom fixture" "could not build node_modules fixture"; return; }
+  fgit -C "$fx" worktree add -q --detach "$fx/.claude/worktrees/nested" base >/dev/null 2>&1 \
+    || { fail "phantom fixture" "worktree add failed"; return; }
+  out="$(run_worktree "$fx" provision "$fx/.claude/worktrees/nested")" || { fail "phantom fixture" "$out"; return; }
+  out="$(run_worktree "$fx" create clean base)"; rc=$?
+  assert_rc_zero "a worktree outside the checkout is created" "$rc" "$out"
+  # Installed in the primary tree only, after both worktrees got their clone.
+  mkdir "$fx/node_modules/phantom" && echo 'module.exports = 1;' > "$fx/node_modules/phantom/index.js"
+
+  if (cd "$fx/.claude/worktrees/nested" && node -e 'require("phantom")') >/dev/null 2>&1; then
+    pass "control: a nested worktree resolves a package only the primary tree has"
+  else
+    fail "control: a nested worktree resolves a package only the primary tree has" "the fixture no longer reproduces the defect"
+  fi
+  out="$(cd "$(worktrees_of "$fx")/clean" && node -e 'require("phantom")' 2>&1)"; rc=$?
+  assert_rc_nonzero "a created worktree does not resolve it" "$rc" "$out"
+  assert_contains   "because the module is not found"        "$out" "Cannot find module 'phantom'"
+
+  out="$(run_worktree "$fx" check "$fx/.claude/worktrees/nested")"; rc=$?
+  assert_rc_zero  "a nested worktree that already exists still passes check" "$rc" "$out"
+  assert_contains "which says it is nested"                                  "$out" "nested under $fx"
+
+  # A home that would bring the defect back is refused before anything is created.
+  out="$(cd "$fx" && WHIM_WORKTREES="$fx/.claude/worktrees" WHIM_WORKTREE_COPY="$NM_COPY" ./scripts/worktree.sh create back base 2>&1)"; rc=$?
+  assert_rc_nonzero "create refuses a home with a node_modules above it" "$rc" "$out"
+  assert_contains   "and names it"                                       "$out" "$fx/node_modules is above"
+  if [[ -e "$fx/.claude/worktrees/back" ]]; then fail "a refused create leaves nothing" "it exists"; else pass "a refused create leaves nothing"; fi
+}
+
+case_worktree_remove() {
+  local fx wt nested out rc
+  fx="$(new_nm_fixture)" || { fail "remove fixture" "could not build node_modules fixture"; return; }
+  wt="$(worktrees_of "$fx")/work"
+  out="$(run_worktree "$fx" create work --branch fix)" || { fail "remove fixture" "$out"; return; }
+  if [ "$(fgit -C "$wt" symbolic-ref --short HEAD)" = fix ]; then pass "create checks an existing branch out"; else fail "create checks an existing branch out" "$out"; fi
+  assert_contains "path finds a worktree by its id" "$(run_worktree "$fx" path work)" "$wt"
+
+  : > "$wt/.gitkeep"; echo notes > "$wt/notes.txt"
+  out="$(run_worktree "$fx" remove work)"; rc=$?
+  assert_rc_nonzero "remove refuses a worktree with uncommitted work" "$rc" "$out"
+  assert_contains   "and names it"                                    "$out" "notes.txt"
+  if [[ -e "$wt/notes.txt" ]]; then pass "a refused remove deletes nothing"; else fail "a refused remove deletes nothing" "notes.txt is gone"; fi
+  rm "$wt/notes.txt"
+  out="$(run_worktree "$fx" remove work)"; rc=$?
+  assert_rc_zero "remove takes a clean worktree, .gitkeep and node_modules included" "$rc" "$out"
+  if [[ -e "$wt" ]]; then fail "the directory is gone" "$(ls -A "$wt")"; else pass "the directory is gone"; fi
+
+  # An older worktree under .claude/worktrees is found by the same id.
+  nested="$fx/.claude/worktrees/older"
+  fgit -C "$fx" worktree add -q --detach "$nested" base >/dev/null 2>&1
+  out="$(run_worktree "$fx" remove older)"; rc=$?
+  assert_rc_zero "remove takes an older, nested worktree" "$rc" "$out"
+
+  # Only a registered worktree in one of the two homes can be named, so no path can be smuggled in.
+  mkdir -p "$(worktrees_of "$fx")/just-a-dir"
+  for id in just-a-dir ../work .. "" "$fx"; do
+    out="$(run_worktree "$fx" remove "$id" --force)"; rc=$?
+    assert_rc_nonzero "remove refuses '${id##*/}'" "$rc" "$out"
+  done
+  if [[ -d "$(worktrees_of "$fx")/just-a-dir" && -d "$fx/contract" ]]; then pass "refused ids delete nothing"; else fail "refused ids delete nothing" "a directory is gone"; fi
+}
 
 case_worktree_create_resolves_inside() {
   local fx wt out rc real
@@ -789,9 +902,10 @@ case_worktree_create_resolves_inside() {
       "resolved to '$real' — the fixture no longer reproduces the defect, so case 10 proves nothing"
   fi
 
-  out="$(cd "$fx" && WHIM_WORKTREE_COPY="$NM_COPY" ./scripts/worktree.sh create wt1 base 2>&1)"; rc=$?
-  wt="$fx/.claude/worktrees/wt1"
+  out="$(run_worktree "$fx" create wt1 base)"; rc=$?
+  wt="$(worktrees_of "$fx")/wt1"
   assert_rc_zero  "create provisions a worktree"                 "$rc"  "$out"
+  assert_contains "create puts it outside the primary checkout"  "$out" "worktree ready: $wt"
   assert_contains "create reports the BASE it pinned"            "$out" "BASE $(fgit -C "$fx" rev-parse base)"
   real="$(resolve_from "$wt")"
   if [[ "$real" = "$wt/contract/index.js" ]]; then
@@ -816,7 +930,7 @@ case_worktree_create_resolves_inside() {
   assert_rc_zero "check accepts a created worktree" "$rc" "$out"
 
   if [[ "$NM_COPY" = full ]]; then
-    out="$(cd "$fx" && ./scripts/worktree.sh create wt2 base 2>&1)"; rc=$?
+    out="$(cd "$fx" && WHIM_WORKTREES="$(worktrees_of "$fx")" ./scripts/worktree.sh create wt2 base 2>&1)"; rc=$?
     assert_rc_nonzero "without copy-on-write, create refuses instead of silently copying" "$rc" "$out"
     assert_contains   "the refusal names the explicit full-copy opt-in" "$out" "WHIM_WORKTREE_COPY=full"
   fi
@@ -903,7 +1017,7 @@ case_redcheck_ignores_primary_tree_checkout() {
   # test is not vacuous: with contract/index.js reverted it must fail, so the verdict is RED. A
   # red-check whose test resolves @whim/contract from the primary tree sees 42 and says GREEN.
   fgit -C "$fx" switch -q fix >/dev/null 2>&1 || { fail "case 14 fixture" "switch failed"; return; }
-  out="$(cd "$fx" && FIXLOOP_INTEGRATION_BRANCH=base WHIM_WORKTREE_COPY="$NM_COPY" \
+  out="$(cd "$fx" && FIXLOOP_INTEGRATION_BRANCH=base WHIM_WORKTREES="$(worktrees_of "$fx")" WHIM_WORKTREE_COPY="$NM_COPY" \
     ./scripts/fixloop.sh redcheck fix node test.js -- contract/index.js 2>&1)"; rc=$?
   assert_rc_is    "redcheck judges the branch, not the primary tree's checkout (RED)" 0 "$rc" "$out"
   assert_contains "redcheck reports RED"                        "$out" "RED"
@@ -940,10 +1054,11 @@ case_stale_large_file_present() {
 }
 
 case_incomplete_checkout
-case_linked_worktree
+case_gates_the_committed_tip
 case_unrelated_baseline
-case_restore_not_falsely_alarmed
+case_gate_worktree_removed
 case_negative_control
+case_gatefull_picks_the_gate
 case_cleanup_target_in_worktree
 case_cleanup_target_not_checked_out
 case_poll_absent_verdict_is_pending
@@ -956,6 +1071,8 @@ case_park_accepts_staging_branch
 case_park_staging_records_base_divergence
 case_park_still_refuses_unknown_branch_kind
 case_park_fix_branch_unchanged
+case_no_phantom_dependency
+case_worktree_remove
 case_worktree_create_resolves_inside
 case_symlinked_node_modules_refused
 case_check_rejects_unowned_node_modules

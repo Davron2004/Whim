@@ -46,13 +46,34 @@ markdown that an operator or orchestrator executes is subject to it exactly as s
 - **WHEN** a runbook step instructs a wait, a check, or a multi-step state change
 - **THEN** it SHALL state the positive condition that must hold before proceeding, rather than a condition whose absence is taken to imply success
 
+### Requirement: The full gate judges the committed tip in a worktree of its own
+
+`gatefull` SHALL run the full gate in a worktree created for that run at the branch's committed tip,
+outside every other checkout, and SHALL remove it afterwards whatever the outcome. It SHALL leave the
+primary checkout and the branch's own worktree unread and unchanged, and SHALL NOT require either to be
+clean. Runs SHALL be able to overlap.
+
+#### Scenario: Other checkouts are mid-edit
+
+- **WHEN** `gatefull` runs while the primary checkout is dirty or on another branch, or the branch's own worktree holds uncommitted, untracked or ignored files
+- **THEN** the gate sees only the committed tip, and both checkouts are afterwards as they were
+
+#### Scenario: The run ends early
+
+- **WHEN** the gate fails, refuses or is stopped by a signal
+- **THEN** its worktree is removed and the exit status is non-zero
+
+#### Scenario: A killed run left its worktree
+
+- **WHEN** an earlier run was killed before it could remove its worktree
+- **THEN** the next `gatefull` names it with the command that removes it, and does not delete it itself
+
 ### Requirement: A harness checkout is verified to have fully applied
 
-`gatefull` SHALL verify, after checking the target branch into the working tree, that the working
-tree's tracked content matches the target commit. If it does not, the command SHALL fail and the
-message SHALL name the paths that did not update and identify an incomplete checkout as the cause.
-It SHALL NOT allow a partially-applied tree to reach the gate, where the difference would be
-reported as a verification-config mismatch.
+`gatefull` SHALL verify that its worktree holds exactly the target commit, with no untracked file and no
+ignored one except `node_modules`, before the gate runs. If it does not, the command SHALL fail and the
+message SHALL name the paths and identify an incomplete checkout as the cause, so that the difference is
+never reported as a verification-config mismatch. A run that changes a tracked file SHALL NOT pass.
 
 #### Scenario: Checkout cannot write protected paths
 
@@ -61,20 +82,51 @@ reported as a verification-config mismatch.
 
 #### Scenario: Checkout applies completely
 
-- **WHEN** the working tree's tracked content matches the target commit after checkout
+- **WHEN** the worktree holds exactly the target commit
 - **THEN** `gatefull` SHALL proceed to run the full gate
+
+#### Scenario: The gate edits its own tree
+
+- **WHEN** a check changes a tracked file and every check exits 0
+- **THEN** `gatefull` SHALL fail and name the file
+
+### Requirement: A parallel gate passes only when the serial gate's checks all passed
+
+The parallel gate SHALL take its checks from the gate scripts' own `check` lines, with their tripwires
+run, and SHALL pass only when every one of them exited 0. A run that only lists the checks SHALL NOT exit
+0. When a suite is split, the gate SHALL establish from the shards' own reports that every suite call was
+run by exactly one of them, without a hard-coded count.
+
+#### Scenario: A suite call is lost in the split
+
+- **WHEN** every shard exits 0 and a suite call was kept by none of them, or by two
+- **THEN** the gate fails and names the call
+
+#### Scenario: A new check or suite
+
+- **WHEN** a `check` line is added to a gate script, or a suite to a split entry
+- **THEN** the parallel gate runs it with no other edit
+
+#### Scenario: Memory cap
+
+- **WHEN** the checks together exceed the memory cap
+- **THEN** the largest is killed with its children and the gate fails, naming the cap
+
+### Requirement: Harness worktrees resolve packages only from their own install
+
+`scripts/worktree.sh create` SHALL put a worktree where no parent directory holds a `node_modules`, and
+SHALL refuse to create one elsewhere. Existing worktrees inside the primary checkout SHALL keep working.
+
+#### Scenario: A package only the primary checkout has
+
+- **WHEN** code in a created worktree imports a package that is installed only in the primary checkout
+- **THEN** the import fails, as it would in a clean checkout
 
 ### Requirement: Verification runs assert their preconditions
 
-`gatefull` SHALL verify before running that it is executing in the primary working tree and that
-the target branch is related to the configured integration branch. A run whose baseline cannot be
-established correctly SHALL fail with that reason stated, rather than proceeding to produce a
-verdict against a wrong baseline.
-
-#### Scenario: Invoked from a linked worktree
-
-- **WHEN** `gatefull` is invoked from a linked worktree rather than the primary working tree
-- **THEN** it SHALL refuse with that reason, rather than failing later with an unrelated dependency-resolution error
+`gatefull` SHALL verify before running that the target branch is related to the configured integration
+branch. A run whose baseline cannot be established correctly SHALL fail with that reason stated, rather
+than proceeding to produce a verdict against a wrong baseline.
 
 #### Scenario: Target branch unrelated to the integration branch
 
@@ -97,16 +149,6 @@ SHALL NOT report a failure when the operation succeeded.
 - **WHEN** a command invoked by the harness writes diagnostics to standard error while failing
 - **THEN** those diagnostics SHALL reach the operator rather than being redirected to `/dev/null`
 
-#### Scenario: Working tree restored successfully
-
-- **WHEN** `gatefull` restores the working tree to its starting ref and the restore succeeds
-- **THEN** it SHALL NOT emit a restore-failure warning
-
-#### Scenario: Restore on an early-exit path
-
-- **WHEN** the command exits early, before the gate runs, and the exit handler restores the working tree
-- **THEN** that restore SHALL be verified and its diagnostics preserved on the same terms as the normal path, because an early exit is when the restore is most likely to be impeded
-
 ### Requirement: The precondition behaviour is locked by a non-vacuous suite
 
 A suite SHALL assert these behaviours and run in the fast gate. It SHALL assert on failure-message
@@ -123,11 +165,6 @@ run.
 
 - **WHEN** the suite runs against a complete, valid checkout
 - **THEN** every precondition assertion SHALL pass, demonstrating the suite is not vacuously failing
-
-#### Scenario: Fixture barrier cannot be established
-
-- **WHEN** the suite's fixture relies on a write barrier that a privileged user would bypass
-- **THEN** the suite SHALL verify the barrier actually took effect and SHALL fail loudly if it did not, rather than skipping or passing
 
 ### Requirement: The sandbox constraint on control-plane paths is documented as measured
 

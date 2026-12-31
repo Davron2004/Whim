@@ -10,6 +10,13 @@ INPUT=$(cat)
 CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 AGENT_ID=$(echo "$INPUT" | jq -r '.agent_id // empty')   # present ONLY for subagents (probe-confirmed)
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty')             # always present; the real working dir
+source "$(dirname "${BASH_SOURCE[0]}")/worktree-path.sh" || exit 2
+CWD=$(canonical_worktree_path "$CWD")
+# Every use of CMD below is matching, so the location in a leading `git -C <path>` or `cd <path>` can
+# take the canonical form too.
+if [[ "$CMD" =~ ^(git[[:space:]]+-C|cd)[[:space:]]+[\"\']?(/[^[:space:]\"\']+) ]]; then
+  CMD="${CMD/"${BASH_REMATCH[2]}"/$(canonical_worktree_path "${BASH_REMATCH[2]}")}"
+fi
 
 # Codex can execute a command with an explicit workdir while the shared hook payload's top-level
 # cwd remains pinned to the repo root. For Git only, accept an exact, unquoted, absolute

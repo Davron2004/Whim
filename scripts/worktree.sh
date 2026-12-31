@@ -4,9 +4,15 @@
 # (.claude/commands/opsx/apply.md, .claude/commands/fix-loop.md) and `fixloop.sh redcheck` call it;
 # `gate.sh` runs `check` before anything else.
 #
-#   scripts/worktree.sh create <id> [<base-ref>] [--branch <name>]
-#       `git worktree add` at <primary>/.claude/worktrees/<id> (detached at <base-ref>, default HEAD,
-#       or on a new branch <name>), then `provision` it. Prints the worktree path and its BASE SHA.
+#   scripts/worktree.sh create <id> [<base-ref>] [--branch <name>] [--no-build | --no-install]
+#       `git worktree add` at ~/.cache/whim-worktrees/<id> (detached at <base-ref>, default HEAD, or
+#       on a new branch <name>; an existing <name> with no <base-ref> is checked out), then
+#       `provision` it. Prints the worktree path and its BASE SHA. --no-build stops before
+#       `npm run build`; --no-install makes the bare checkout (nothing in it can run).
+#   scripts/worktree.sh path <id>
+#       Print where worktree <id> is, in the current home or in <primary>/.claude/worktrees.
+#   scripts/worktree.sh remove <id> [--force]
+#       `git worktree remove` it. Refuses while it holds uncommitted work (.gitkeep aside), unless --force.
 #   scripts/worktree.sh provision <checkout>
 #       Give an existing checkout (a linked worktree made some other way, a baseline or deploy
 #       checkout) its own node_modules: clone the primary tree's, `npm ci` if this checkout's
@@ -15,8 +21,14 @@
 #       Exit 0 iff <checkout>/node_modules is a real directory, every workspace package (@whim/*)
 #       links to <checkout>'s own copy, and no top-level entry is a symlink out of <checkout>.
 #
-# WHY. node_modules is gitignored, so a new worktree has none. Node, tsc and esbuild then walk up
-# to the primary tree's, where the relative workspace links (node_modules/@whim/contract ->
+# WHY OUTSIDE THE PRIMARY CHECKOUT. Resolution walks up the parent directories. Under
+# <primary>/.claude/worktrees/ a package missing from the worktree's own install resolved from the
+# primary tree's instead, so gates passed on dependencies a clean checkout does not have (#284).
+# `create` refuses a home with a node_modules anywhere above it. Older worktrees under
+# .claude/worktrees/ keep working; `check` notes that they are nested.
+#
+# WHY THEIR OWN node_modules. It is gitignored, so a new worktree has none. In a nested one Node, tsc
+# and esbuild then walk up to the primary tree's, where the relative workspace links (node_modules/@whim/contract ->
 # ../../contract) resolve to the PRIMARY tree's contract/ and server/: a chain's tests run the
 # primary tree's code instead of its own. Metro does not walk up at all ("Unable to resolve module
 # @babel/runtime/..."). Symlinking node_modules, whole or per entry, is no fix: realpath
@@ -27,8 +39,9 @@
 # for ~60k entries and costs no disk until something is written.
 #
 # Environment:
-#   WHIM_MAIN           checkout whose node_modules is cloned, and under which `create` puts
-#                       .claude/worktrees/ (default: the primary working tree of this repository)
+#   WHIM_MAIN           checkout whose node_modules is cloned (default: the primary working tree of
+#                       this repository)
+#   WHIM_WORKTREES      the directory worktrees are created in (default: ~/.cache/whim-worktrees)
 #   WHIM_WORKTREE_COPY  set to "full" to allow a plain full copy where no copy-on-write clone is
 #                       possible (Linux without reflinks, another volume). Slow and uses real disk.
 #
@@ -44,7 +57,9 @@ die() {
 }
 
 usage() {
-  echo "usage: scripts/worktree.sh create <id> [<base-ref>] [--branch <name>]" >&2
+  echo "usage: scripts/worktree.sh create <id> [<base-ref>] [--branch <name>] [--no-build | --no-install]" >&2
+  echo "       scripts/worktree.sh path <id>" >&2
+  echo "       scripts/worktree.sh remove <id> [--force]" >&2
   echo "       scripts/worktree.sh provision <checkout>" >&2
   echo "       scripts/worktree.sh check [<checkout>]" >&2
   exit 2
@@ -84,6 +99,59 @@ source_checkout() {
   fi
   primary_of "$checkout" || die "cannot find the primary working tree of $checkout; set WHIM_MAIN to the checkout whose node_modules to clone"
   return 0
+}
+
+# main_checkout — $WHIM_MAIN, else the primary tree of the repository this script is in.
+main_checkout() {
+  if [[ -n "${WHIM_MAIN:-}" ]]; then
+    physical "$WHIM_MAIN" || die "WHIM_MAIN=$WHIM_MAIN is not a directory"
+    return 0
+  fi
+  primary_of "$SELF_DIR" || die "cannot find the primary working tree; set WHIM_MAIN"
+  return 0
+}
+
+# worktrees_home — the directory `create` puts worktrees in, created on first use.
+worktrees_home() {
+  local home="${WHIM_WORKTREES:-$HOME/.cache/whim-worktrees}"
+  [[ "$home" == /* ]] || die "WHIM_WORKTREES=$home is not an absolute path"
+  mkdir -p "$home" || die "cannot create $home"
+  physical "$home"
+  return $?
+}
+
+# node_modules_above <dir> — the nearest node_modules in a parent directory of <dir>, or nothing.
+node_modules_above() {
+  local dir="$1"
+  while [[ "$dir" != / ]]; do
+    dir="$(dirname "$dir")"
+    if [[ -e "${dir%/}/node_modules" ]]; then echo "${dir%/}/node_modules"; return 0; fi
+  done
+  return 1
+}
+
+valid_id() {
+  local id="$1"
+  case "$id" in
+    ''|*/*|.*|-*|*[[:space:]]*) die "invalid worktree id '$id' (one path segment, no leading dot or dash)" ;;
+    *) ;;
+  esac
+  return 0
+}
+
+# locate <id> — the path of the registered worktree <id>, or nothing. Git's own list decides what is
+# a worktree; only the two directories worktrees are created in count.
+locate() {
+  local id="$1" main home line
+  main="$(main_checkout)" || exit 2
+  home="$(worktrees_home)" || exit 2
+  while IFS= read -r line; do
+    case "$line" in
+      "worktree $home/$id"|"worktree $main/.claude/worktrees/$id") echo "${line#worktree }"; return 0 ;;
+      *) ;;
+    esac
+  done < <(git -C "$main" worktree list --porcelain)
+  return 1
 }
 
 # nm_dirs <source> — the node_modules directories to provision, relative to the checkout root:
@@ -198,6 +266,13 @@ if (st && st.isSymbolicLink()) {
   }
   if (!problems.length) {
     console.log(`node_modules OK: ${root} has its own node_modules; ${linked} workspace link(s) resolve inside it`);
+    for (let dir = path.dirname(root); ; dir = path.dirname(dir)) {
+      if (fs.existsSync(path.join(dir, 'node_modules'))) {
+        console.log(`note: this checkout is nested under ${dir}, whose node_modules answers for any package missing here. Trust 'fixloop.sh gatefull' (it runs outside), not this tree.`);
+        break;
+      }
+      if (dir === path.dirname(dir)) break;
+    }
     process.exit(0);
   }
 }
@@ -219,7 +294,7 @@ cmd_check() {
 }
 
 cmd_provision() {
-  local target="${1:-}" top src d link_to started=$SECONDS
+  local target="${1:-}" build="${2:-}" top src d link_to started=$SECONDS
   [[ -n "$target" ]] || usage
   top="$(toplevel "$target")" || die "$target is not inside a git checkout"
   src="$(source_checkout "$top")" || exit 2
@@ -255,46 +330,77 @@ cmd_provision() {
   # Assert, don't assume (docs/harness.md §11).
   check_tree "$top" || die "provisioned node_modules failed its own check (above)"
 
-  (cd "$top" && npm run -s build) || die "node_modules is provisioned, but 'npm run build' failed in $top"
+  [[ "$build" == --no-build ]] || (cd "$top" && npm run -s build) || die "node_modules is provisioned, but 'npm run build' failed in $top"
   echo "provisioned: $top"
   return 0
 }
 
 cmd_create() {
-  local id="${1:-}" base=HEAD branch="" main wt sha
+  local id="${1:-}" base="" branch="" install=yes build="" main home wt sha above
   [[ -n "$id" ]] || usage
+  valid_id "$id"
   shift
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --branch) branch="${2:-}"; [[ -n "$branch" ]] || usage; shift 2 ;;
+      --no-build) build=--no-build; shift ;;
+      --no-install) install=no; shift ;;
       -*) usage ;;
       *) base="$1"; shift ;;
     esac
   done
-  case "$id" in
-    */*|.*|*[[:space:]]*) die "invalid worktree id '$id' (one path segment, no leading dot)" ;;
-    *) ;;
-  esac
 
-  if [[ -n "${WHIM_MAIN:-}" ]]; then
-    main="$(physical "$WHIM_MAIN")" || die "WHIM_MAIN=$WHIM_MAIN is not a directory"
-  else
-    main="$(primary_of "$SELF_DIR")" || die "cannot find the primary working tree; set WHIM_MAIN"
-  fi
-  wt="$main/.claude/worktrees/$id"
+  main="$(main_checkout)" || exit 2
+  home="$(worktrees_home)" || exit 2
+  wt="$home/$id"
   if [[ -e "$wt" || -L "$wt" ]]; then die "$wt already exists"; fi
-  sha="$(git -C "$main" rev-parse --verify --quiet "$base^{commit}")" || die "no such commit: $base"
+  if locate "$id" >/dev/null; then die "worktree '$id' already exists at $(locate "$id")"; fi
+  if above="$(node_modules_above "$wt")"; then
+    die "refusing: $above is above $wt, so a package missing from the worktree would resolve from there. Move it away or set WHIM_WORKTREES to a directory with no node_modules above it."
+  fi
 
-  mkdir -p "$main/.claude/worktrees" || die "cannot create $main/.claude/worktrees"
-  if [[ -n "$branch" ]]; then
-    git -C "$main" worktree add -b "$branch" "$wt" "$sha" || die "git worktree add failed"
+  if [[ -n "$branch" && -z "$base" ]] && git -C "$main" show-ref --verify --quiet "refs/heads/$branch"; then
+    sha="$(git -C "$main" rev-parse "refs/heads/$branch")"
+    git -C "$main" worktree add "$wt" "$branch" || die "git worktree add failed"
   else
-    git -C "$main" worktree add --detach "$wt" "$sha" || die "git worktree add failed"
+    sha="$(git -C "$main" rev-parse --verify --quiet "${base:-HEAD}^{commit}")" || die "no such commit: ${base:-HEAD}"
+    if [[ -n "$branch" ]]; then
+      git -C "$main" worktree add -b "$branch" "$wt" "$sha" || die "git worktree add failed"
+    else
+      git -C "$main" worktree add --detach "$wt" "$sha" || die "git worktree add failed"
+    fi
   fi
   # A failed provision leaves the worktree for inspection; the gate refuses it until provisioned.
-  ( cmd_provision "$wt" ) || die "worktree $wt was created but NOT provisioned (see above). Fix the cause, then: scripts/worktree.sh provision $wt"
+  if [[ "$install" == yes ]]; then
+    ( cmd_provision "$wt" "$build" ) || die "worktree $wt was created but NOT provisioned (see above). Fix the cause, then: scripts/worktree.sh provision $wt"
+  fi
   echo "worktree ready: $wt"
   echo "BASE $sha"
+  return 0
+}
+
+cmd_path() {
+  local id="${1:-}"
+  valid_id "$id"
+  locate "$id" || die "no worktree '$id'"
+  return 0
+}
+
+cmd_remove() {
+  local id="${1:-}" force="${2:-}" main wt work
+  valid_id "$id"
+  [[ -z "$force" || "$force" == --force ]] || usage
+  main="$(main_checkout)" || exit 2
+  wt="$(locate "$id")" || die "no worktree '$id'"
+  if [[ "$force" != --force ]]; then
+    work="$(git -C "$wt" status --porcelain)" || die "cannot read the state of $wt; look at it before using --force"
+    work="$(grep -vxF '?? .gitkeep' <<< "$work" || true)"
+    [[ -z "$work" ]] || die "refusing: $wt holds uncommitted work (--force discards it):
+$work"
+  fi
+  # git's own --force: an ignored build tree and the .gitkeep pin would otherwise stop it.
+  git -C "$main" worktree remove --force "$wt" || die "git worktree remove $wt failed"
+  echo "removed $wt"
   return 0
 }
 
@@ -302,7 +408,9 @@ sub="${1:-}"
 shift 2>/dev/null || true
 case "$sub" in
   create)    cmd_create "$@" ;;
-  provision) cmd_provision "$@" ;;
+  provision) cmd_provision "${1:-}" ;;
   check)     cmd_check "$@" ;;
+  path)      cmd_path "$@" ;;
+  remove)    cmd_remove "$@" ;;
   *)         usage ;;
 esac

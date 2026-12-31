@@ -17,7 +17,9 @@
 #   stale     <evidence-file>                       exit 0 evidence present at HEAD (finding live) | 7 missing
 #                                                    (likely ALREADY FIXED — do not dispatch). Format:
 #                                                    "## <repo-relative-path>" headers, then verbatim source lines.
-#   gatefull  <branch>                             run gate-full from the branch's committed tip in the PRIMARY working tree (passthrough exit)
+#   gatefull  <branch> [--serial]                  run the full gate on the branch's committed tip in a fresh
+#                                                    worktree, removed afterwards (passthrough exit). Checks run
+#                                                    side by side (scripts/gate-parallel.mjs); --serial runs gate-full.sh
 #   checkverdict <tool-rc> <output-file> <required-check>...
 #                                                  classify a `gh pr checks` result for closure's poll.
 #                                                    exit 0 SETTLED PASS (every check reported an explicit
@@ -57,6 +59,7 @@ CLASS2=(
   scripts/gate.sh scripts/gate-full.sh scripts/fixloop.sh scripts/git-cleanup-check.sh scripts/sync-codex.mjs
   scripts/worktree.sh   # executed by gate.sh (check) and by redcheck (create) — same reason as build/
   scripts/removal-ratchet.mjs   # executed by gate.sh (the removal ratchet)
+  scripts/lib/gate-check.sh scripts/gate-parallel.mjs scripts/lib/only-filter.mjs   # run the gate's checks; split its long suites
   .claude/hooks .claude/settings.json .claude/agents .claude/commands .claude/fixloop/grants
   .codex   # Codex mirror — its hooks are SYMLINKS to .claude/hooks, so an edit via this path IS a control-plane edit
   invariants
@@ -151,13 +154,12 @@ case "$cmd" in
     [ "${#testcmd[@]}" -gt 0 ] || die "no test command before --"
     [ "${#prod[@]}" -gt 0 ] || die "no prod files after --"
     base="$(base_of "$branch")" || die "$(no_baseline "$branch")"
-    wt="$ROOT/.claude/worktrees/redcheck-$$"
-    # shellcheck disable=SC2064
-    trap "git worktree remove --force '$wt' >/dev/null 2>&1; git worktree prune >/dev/null 2>&1" EXIT
+    trap '"$ROOT/scripts/worktree.sh" remove "redcheck-$$" --force >/dev/null' EXIT
     # Provisioned like every worktree (scripts/worktree.sh): with no node_modules of its own the
     # test would resolve @whim/* to the PRIMARY tree's contract/ and server/, so the verdict would
     # describe whatever the primary tree has checked out, not this branch with its fix reverted.
     "$ROOT/scripts/worktree.sh" create "redcheck-$$" "$branch" >&2 || die "could not create a provisioned red-check worktree (diagnostics above)"
+    wt="$("$ROOT/scripts/worktree.sh" path "redcheck-$$")" || die "the red-check worktree is missing"
     for f in "${prod[@]}"; do
       if git cat-file -e "$base:$f" 2>/dev/null; then
         ( cd "$wt" && git checkout "$base" -- "$f" ) || die "revert failed: $f"
@@ -176,102 +178,79 @@ case "$cmd" in
     ;;
 
   gatefull)
-    branch="${1:?usage: gatefull <branch>}"
+    branch="${1:?usage: gatefull <branch> [--serial]}"; mode="${2:-}"
+    case "$mode" in ''|--serial) ;; *) die "gatefull: unknown option '$mode'" ;; esac
 
-    # PRECONDITIONS. This command mutates the primary working tree and then pronounces a verdict on
-    # a branch, so both "am I in the right tree" and "do I have the right baseline" must be true
-    # BEFORE anything else happens. Each was previously assumed; each produced a confident wrong
-    # answer when the assumption did not hold (openspec: harden-gate-preconditions).
+    # What was reviewed is what gets tested: the branch's COMMITTED tip, in a worktree made for this
+    # run alone. The fixer's own worktree can hold untracked or ignored files (poisoned
+    # src/runtime/generated/*, build/ output) that the integrity diff cannot see but a gate would
+    # execute. No other checkout is read for code or written to, so it does not matter where this runs
+    # from, what the primary tree has checked out, or how many gates run at once. (Residual Threat-C:
+    # node_modules is cloned from the primary tree's.)
 
-    # 1. Primary working tree. gatefull checks the branch out into the tree it runs in, and the
-    #    point is that this tree is NOT an agent's worktree: untracked or ignored files there
-    #    (poisoned src/runtime/generated/*, build/ output) are invisible to the integrity diff but
-    #    would be executed by the gate. Run from a linked worktree, it would check the branch out
-    #    on top of exactly those files.
-    gitdir="$(cd "$(git rev-parse --git-dir 2>/dev/null)" 2>/dev/null && pwd -P)"
-    commondir="$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)"
-    [ -n "$gitdir" ] && [ -n "$commondir" ] || die "not inside a git repository"
-    [ "$gitdir" = "$commondir" ] || \
-      die "refusing: this is not the primary working tree (running in a linked worktree at $ROOT). 'gatefull' must run in the repo-root checkout: it checks the branch's committed tip out there, so untracked or ignored files in a worktree never reach the gate."
-
-    # 2. Baseline. GATE_BASE pins the gate's tamper tripwire, so a wrong or empty baseline yields a
-    #    verdict about the wrong change. base_of returns non-zero rather than dying (it runs in a
-    #    command substitution, where exit cannot reach us) — the status MUST be checked here.
+    # GATE_BASE pins the gate's tamper tripwire, so a wrong or empty baseline yields a verdict about
+    # the wrong change. base_of returns non-zero rather than dying (it runs in a command
+    # substitution, where exit cannot reach us), so the status MUST be checked here.
     base="$(base_of "$branch")" || die "$(no_baseline "$branch")"
     [ -n "$base" ] || die "$(no_baseline "$branch")"
+    tip="$(git rev-parse --verify --quiet "$branch^{commit}")" || die "no such branch '$branch'"
 
-    # Run the FULL gate from the branch's COMMITTED tip, checked out into the PRIMARY working tree
-    # (the repo-root checkout — "primary" is about the tree, not the branch named main; under the
-    # staging lane the checked-out branch is integration/<run-id>) — NOT a linked worktree. We
-    # check out the branch's committed OBJECTS here (detached, NOT the fixer's worktree directory),
-    # so untracked/gitignored poison in the fixer's worktree never reaches the gate — the §4.7
-    # "verified == tested" property holds. (Residual Threat-C: shared node_modules tampering — the
-    # OS sandbox's job, and this whole command runs unsandboxed anyway for Chromium + checkout.)
-    # SAFETY: refuse on a dirty primary tree; record the starting ref; ALWAYS restore it (trap).
-    if ! { git diff --quiet && git diff --cached --quiet; }; then
-      die "primary working tree is dirty — commit or stash before 'gatefull' (it checks the branch out here)"
-    fi
-    start_ref="$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)"
+    # A killed run (SIGKILL, a memory cap) cannot clean up. Name what it left; never delete it here.
+    git worktree list --porcelain | sed -n 's/^worktree \(.*\/gatefull-\([0-9]*\)\)$/\2 \1/p' | while read -r pid left; do
+      kill -0 "$pid" 2>/dev/null || echo "note: $left was left by a gate that was killed; remove it with: scripts/worktree.sh remove gatefull-$pid --force" >&2
+    done
 
-    # ONE verified restore, used by BOTH the normal path and the EXIT trap. The trap is armed for
-    # the whole arm and fires on every early `die` — including the INCOMPLETE CHECKOUT path added
-    # here, which is precisely when the restore is MOST likely to be impeded too (the same write
-    # barrier that broke the checkout can break the restore). A silent >/dev/null fallback there
-    # would reintroduce the exact defect this command now exists to prevent.
-    # Judged by tree content and HEAD, never by git's exit status: git was observed reporting
-    # failure over a tree that had in fact fully restored.
-    restore_primary_tree() {
-      local diffs now
-      git checkout --quiet --force "$start_ref" >&2
-      diffs="$(git diff --name-only "$start_ref" 2>/dev/null)"
-      now="$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)"
-      if [ -z "$diffs" ] && [ "$now" = "$start_ref" ]; then return 0; fi
-      echo "FAILED TO RESTORE the primary working tree to $start_ref — fix by hand before continuing" >&2
-      [ -n "$diffs" ] && { echo "paths still differing from $start_ref:" >&2; printf '%s\n' "$diffs" | sed 's/^/  /' >&2; }
-      [ "$now" != "$start_ref" ] && echo "HEAD is at '$now', expected '$start_ref'" >&2
-      return 1
+    id="gatefull-$$"
+    gate_pid=""
+    ! "$ROOT/scripts/worktree.sh" path "$id" >/dev/null 2>&1 || die "worktree $id already exists"
+    drop_worktree() {
+      "$ROOT/scripts/worktree.sh" path "$id" >/dev/null 2>&1 || return 0   # create failed before adding it
+      "$ROOT/scripts/worktree.sh" remove "$id" --force >&2 || echo "FAILED TO REMOVE the gate's worktree $id (see above)" >&2
     }
-    trap 'restore_primary_tree' EXIT
-    # --detach checks out the branch's COMMIT (allowed even while the branch ref is checked out in the
-    # fixer's worktree); gate.sh builds first (regenerates the gitignored generated/*); GATE_BASE pins
-    # the gate's own tamper tripwire to the recorded BASE.
-    # The checkout's stderr is NOT discarded. It is the one signal that diagnoses a partial
-    # checkout, and sending it to /dev/null is what made the original failure take hours to name.
-    # Its stdout goes to stderr so this command's stdout stays just the verdict line.
-    git checkout --quiet --detach "$branch" >&2 || die "checkout of $branch into the primary working tree failed (git diagnostics above)"
+    trap drop_worktree EXIT
+    trap 'if [ -n "$gate_pid" ]; then kill -TERM "$gate_pid" 2>/dev/null; wait "$gate_pid"; fi; exit 130' INT TERM
 
-    # POSTCONDITION — the checkout actually landed. `git checkout` reports success per-invocation,
-    # not per-file: when it cannot write a tracked path it prints "error: unable to unlink old
-    # '<path>'", updates everything it CAN, and STILL EXITS 0. The resulting tree is a mixture of
-    # two commits. Handed on, gate.sh diffs it against GATE_BASE and — correctly, for the tree it
-    # was given — reports a verification-config mismatch, i.e. accuses the change of tampering with
-    # the control plane. The operator then has to disprove a security finding to discover a failed
-    # checkout. Detect it here, where the context to name the real cause exists (design D1).
-    # Tracked content only: gitignored build output (src/runtime/generated/*) and untracked files
-    # are correctly excluded, since the question is what the CHECKOUT wrote.
-    stranded="$(git diff --name-only "$branch" 2>/dev/null)"
-    if [ -n "$stranded" ]; then
-      echo "INCOMPLETE CHECKOUT of $branch into the primary working tree — these tracked paths did NOT update:" >&2
-      printf '%s\n' "$stranded" | sed 's/^/  /' >&2
-      echo "The working tree is a mixture of commits, so it is NOT what the gate would be verifying." >&2
-      echo "This is NOT tamper. Usual cause: the checkout could not write those paths — under the OS" >&2
-      echo "sandbox, writes below .claude/** are denied architecturally (see git's own errors above)." >&2
-      echo "Re-run with the sandbox disabled, or in the devcontainer." >&2
-      die "refusing to gate a partially-applied tree"
+    # --no-build: the gate builds, after its tamper tripwire has looked at build/.
+    "$ROOT/scripts/worktree.sh" create "$id" "$tip" --no-build >&2 || die "could not create the gate's worktree (diagnostics above)"
+    wt="$("$ROOT/scripts/worktree.sh" path "$id")" || die "the gate's worktree is missing"
+
+    # POSTCONDITION: the checkout landed, whole and alone. `git worktree add` and `git checkout`
+    # report success per invocation, not per file: a path they cannot write is warned about and
+    # skipped, and the exit status is still 0. The gate would then report the difference as tampering.
+    # Ignored files count too: only node_modules may be there. not_the_tip prints every difference.
+    not_the_tip() {
+      [ "$(git -C "$wt" rev-parse HEAD)" = "$tip" ] || echo "HEAD is not $tip"
+      git -C "$wt" status --porcelain "$@" || echo "git status failed"
+    }
+    stray="$(not_the_tip --ignored | grep -vE '^!! ([^/]+/)?node_modules/$')"
+    if [ -n "$stray" ]; then
+      echo "INCOMPLETE CHECKOUT of $branch: $wt is not exactly the committed tip:" >&2
+      printf '%s\n' "$stray" | sed 's/^/  /' >&2
+      echo "This is NOT tamper. Usual causes: the checkout could not write those paths (under the OS" >&2
+      echo "sandbox, writes below .claude/** are denied; re-run with it disabled), or a git hook wrote them." >&2
+      die "refusing to gate a tree that is not the commit under review"
     fi
 
-    GATE_BASE="$base" ./scripts/gate-full.sh >&2
-    rc=$?
+    # A branch cut before the parallel gate existed gates with its own serial script.
+    gate=(node scripts/gate-parallel.mjs)
+    if [ "$mode" = --serial ] || [ ! -f "$wt/scripts/gate-parallel.mjs" ]; then gate=(./scripts/gate-full.sh); fi
+    ( cd "$wt" && exec env GATE_BASE="$base" "${gate[@]}" ) >&2 &
+    gate_pid=$!
+    wait "$gate_pid"; rc=$?
+    gate_pid=""
 
-    # The restore is verified (content + HEAD), and its diagnostics reach the operator. On failure
-    # restore_primary_tree has already said what is wrong, so exit rather than re-report.
-    restore_primary_tree || exit 2
-    trap - EXIT
+    # The verdict is about the tip only if the run did not change tracked files under itself.
+    changed="$(not_the_tip --untracked-files=no)"
+    if [ -n "$changed" ]; then
+      echo "THE GATE CHANGED ITS OWN TREE, so its verdict is not about $branch:" >&2
+      printf '%s\n' "$changed" | sed 's/^/  /' >&2
+      [ "$rc" -ne 0 ] || rc=1
+    fi
 
     if [ "$rc" -eq 0 ]; then
-      echo "FULL GATE PASSED — primary-tree checkout of $branch (base $base); restored to $start_ref"
+      echo "FULL GATE PASSED: $branch at $tip (base $base)"
     else
-      echo "FULL GATE FAILED (exit $rc) — primary-tree checkout of $branch (base $base); restored to $start_ref"
+      echo "FULL GATE FAILED (exit $rc): $branch at $tip (base $base)"
     fi
     exit "$rc"
     ;;
@@ -431,9 +410,7 @@ case "$cmd" in
       echo "- reason: $reason"
       case "$branch" in
         integration/*)
-          # A staging run resumes in the PRIMARY tree — its remaining work is closure, which runs
-          # there. Handing it a worktree resume line would be wrong advice.
-          echo "- resume: git switch wip/$id   # a staging run resumes in the PRIMARY working tree, not a worktree"
+          echo "- resume: in the run's own worktree if it still exists (git worktree list), else: scripts/worktree.sh create $id --branch wip/$id"
           echo
           echo "## Resuming a parked staging run"
           echo
@@ -444,7 +421,7 @@ case "$cmd" in
           echo "  or the toolkit will resolve baselines against the wrong branch."
           ;;
         *)
-          echo "- resume: git worktree add .claude/worktrees/$id wip/$id"
+          echo "- resume: scripts/worktree.sh create $id --branch wip/$id   # unless its worktree still exists (git worktree list)"
           ;;
       esac
     } > "$note"
@@ -461,13 +438,13 @@ case "$cmd" in
       *) exit "$rc" ;;   # 3 tamper / 4 scope / 2 error — no merge command
     esac
     echo
-    echo "INTEGRITY OK — ready to merge (human-gated, run explicitly):"
-    echo "  git switch $INTEGRATION_BRANCH && git merge --no-ff $branch -m \"fix: ${branch#fix/}\""
+    echo "INTEGRITY OK — ready to merge (human-gated, run explicitly, in the worktree that has $INTEGRATION_BRANCH checked out):"
+    echo "  git merge --no-ff $branch -m \"fix: ${branch#fix/}\""
     echo "after merge, REGATE the merged tip BEFORE the next merge (catches two individually-green"
     echo "fixes that break each other — a semantic conflict surfaces at the merge that caused it):"
     echo "  ./scripts/gate.sh   # on FAIL: git revert --no-edit -m 1 HEAD, then park the branch"
     echo "then clean up:"
-    echo "  git worktree remove --force .claude/worktrees/${branch#fix/}  # if a named worktree exists"
+    echo "  scripts/worktree.sh remove ${branch#fix/}   # refuses while it holds uncommitted work"
     echo "  git branch -d $branch   # UNSANDBOXED (docs/harness.md §11) — sandboxed it strands a dead .git/config section"
     echo "  rm -f .claude/fixloop/owners/${branch#fix/}  # release the agent<->worktree binding (also required before re-dispatching a parked worktree to a NEW agent)"
     exit 0

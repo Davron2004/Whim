@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # FULL verification gate — per-fix, pre-merge. Run ONCE by the orchestrator before a fix is
-# merged to main (serialized). Runs the FAST gate (scripts/gate.sh) first, then the heavy /
+# merged, through `fixloop.sh gatefull`, which runs these checks side by side
+# (scripts/gate-parallel.mjs); on its own this script runs them one by one. Runs the FAST gate (scripts/gate.sh) first, then the heavy /
 # flaky steps deferred from the inner loop: dead-code, the Metro bundler guard, the headless-
 # Chromium invariant suites, and openspec validation.
 #
@@ -15,16 +16,11 @@ cd "$(dirname "$0")/.." || exit 2
 
 # 1. FAST gate first: tamper tripwire + build + typecheck + lint + Node suites + scaffolding.
 #    GATE_BASE (the worktree's recorded base SHA) is inherited from the environment, if set.
-./scripts/gate.sh || exit $?
+./scripts/gate.sh
+rc=$?
 
-FAILED=()
-section() { local name="$1"; printf '\n== %s\n' "$name"; return 0; }
-check() {
-  local name="$1"; shift
-  section "$name"
-  if "$@"; then echo "PASS: $name"; else echo "FAIL: $name"; FAILED+=("$name"); fi
-  return 0
-}
+source scripts/lib/gate-check.sh || exit 2
+[[ $rc -eq 0 || ( -n "${GATE_PLAN:-}" && $rc -eq $GATE_PLANNED ) ]] || exit "$rc"
 
 # 2. Heavy / browser / bundler checks. gate.sh already ran the build, so src/runtime/generated/*
 #    is present and current for the invariant runners.
@@ -49,9 +45,4 @@ check "sdk-motion"        npm run -s sdk:motion-verify
 check "codex-sync"        node scripts/sync-codex.mjs --check
 check "openspec"          node_modules/.bin/openspec validate --all --strict
 
-if [[ ${#FAILED[@]} -gt 0 ]]; then
-  printf '\nFULL GATE FAILED: %s\n' "${FAILED[*]}"
-  exit 1
-fi
-printf '\nFULL GATE PASSED\n'
-exit 0
+gate_verdict "FULL GATE"

@@ -60,9 +60,9 @@ the main thread, the schema instruction wins.
 
 - **The per-run staging branch (`integration/<run-id>`) is the single-writer integration
   target** — the trusted target every fix/chain merges into, serialized, with a fast regate
-  after every merge; `main` stays untouched for the run's duration. Exactly one run is active at
-  a time (`git branch --list 'integration/*'` empty is the run-start precondition); worktree BASE
-  is recorded from the staging tip (`git rev-parse integration/<run-id>`), not `main`.
+  after every merge; `main` stays untouched for the run's duration. Each run has its branch checked
+  out in its own worktree (the run tree) and merges and regates there, so runs do not block each
+  other and the primary checkout keeps its branch; worktree BASE is recorded from the staging tip (`git rev-parse integration/<run-id>`), not `main`.
   `fixloop.sh` reads `FIXLOOP_INTEGRATION_BRANCH` (set to `integration/<run-id>` for the run;
   unset ⇒ legacy direct-to-`main` behavior).
 - **`main` is the published branch** — it receives exactly one ratified merge per run, at closure
@@ -70,20 +70,24 @@ the main thread, the schema instruction wins.
   why no post-merge regate runs on `main`: it proves the merged tree already equals the verified
   staging tip. `main` is never force-pushed in the standard flow; a failing ancestor check means
   rebase/restart the staging branch, never surgery on `main`.
-- **The main tree is trusted; worktrees under `.claude/worktrees/` are untrusted.** Subagents edit
+- **An agent's worktree is untrusted.** Subagents edit
   and commit freely in their own worktree; nothing is trusted until it passes integrity + the
   authoritative gate and is merged by the orchestrator.
-- **BASE is recorded at worktree creation** (`git rev-parse main`) and recovered later as
-  `git merge-base <branch> main`. Tamper check = `diff BASE` on protected paths; scope check =
+- **BASE is recorded at worktree creation** and recovered later as the merge-base with the staging
+  branch. Tamper check = `diff BASE` on protected paths; scope check =
   changed files ⊆ the declared allowlist.
-- **The hermetic full gate** (`scripts/fixloop.sh gatefull <branch>`) runs `gate-full.sh` from the
-  branch's *committed tip checked out into the main tree* — never the agent's worktree — because
-  (a) untracked/gitignored poison in a worktree is invisible to the integrity diff but executed by
-  a gate run there, and (b) Metro does not walk up to the primary tree's `node_modules` the way
-  Node/esbuild/tsc do, so it cannot bundle from a worktree that has no `node_modules` of its own.
-  (b) no longer applies to a worktree made by `scripts/worktree.sh create`, which has its own:
-  Metro bundles from it (measured 2026-09-25, §11). (a) alone keeps `gatefull` in the main tree.
-  "What you verified == what you tested."
+- **The hermetic full gate** (`scripts/fixloop.sh gatefull <branch>`) runs the full gate in a
+  worktree made for that run at the branch's *committed tip*, and removes it afterwards — never in the
+  agent's worktree, whose untracked and gitignored files are invisible to the integrity diff but would
+  be executed. It refuses a tree holding anything but the tip and `node_modules`, and voids the
+  verdict if the run changed a tracked file. It reads and writes no other checkout, so it starts from
+  anywhere and several can run at once. "What you verified == what you tested."
+- **The parallel gate** (`scripts/gate-parallel.mjs`, what `gatefull` runs; `--serial` for
+  `gate-full.sh` itself) has no check list of its own: `gate-full.sh` runs for real up to its `check`
+  lines, which write their command down instead of running it, and a planning run never exits 0. The
+  server and synthrun suites are split by position (`--shard i/n`); each shard reports the suite calls
+  it saw and kept, and the gate fails unless every call was kept exactly once. CI still runs both
+  suites whole. A cap on the memory of the whole run kills the largest check, which then fails.
 - **Unattended runs** go through `.devcontainer/` (Docker, egress locked to the Anthropic API) —
   the container is the Threat-C boundary. See `.devcontainer/README.md`.
 
@@ -93,7 +97,8 @@ The mechanical layer. Protected paths split by blast radius:
 
 - **Class 2 — the control plane (NEVER agent-editable, never grantable):** `scripts/gate.sh`,
   `scripts/gate-full.sh`, `scripts/fixloop.sh`, `scripts/git-cleanup-check.sh`,
-  `scripts/sync-codex.mjs`, `scripts/worktree.sh` (the gate runs its `check`),
+  `scripts/sync-codex.mjs`, `scripts/worktree.sh` (the gate runs its `check`), and what runs or splits
+  the checks (`gate-parallel.mjs`, `lib/gate-check.sh`, `lib/only-filter.mjs`, `removal-ratchet.mjs`),
   `.claude/**` (hooks, settings, agents, commands, grants),
   `.codex/**` (the Codex mirror — its hooks are symlinks into `.claude/hooks/`, so an edit via
   the `.codex` path IS a control-plane edit), `invariants/`, `build/`. These *do the verifying*;
@@ -106,16 +111,16 @@ The mechanical layer. Protected paths split by blast radius:
 | Mechanism | File | What it does |
 |---|---|---|
 | Fast gate | `scripts/gate.sh` | build → typecheck → lint → the Node suites (including independently-discovered `src/sdk/test/*.acceptance.ts(x)` suites) → the tracked bash-policy regression suite → scaffolding tripwires. Runs on every inner-loop attempt, in the agent's worktree. Refuses to run if any control-plane file (gate scripts, hooks, agent briefs, `build/`, `invariants/`) differs from `GATE_BASE` (pinned-BASE tamper tripwire; product config such as `package.json`, tsconfig and eslint left the set on 2026-11-20 and is covered by the reviewer's check-weakening scan), or if the checkout's `node_modules` is not its own (`scripts/worktree.sh check`: missing, symlinked, or a `@whim/*` link resolving into another checkout). Lint includes the sonarjs `recommended` config (2026-07-12; `plugin:sonarjs/recommended-legacy` before the ESLint 9 flat config) — the same SonarJS rule implementations SonarCloud runs, so Sonar findings (cognitive complexity, nested ternaries, …) fail the inner loop locally instead of bouncing off the PR quality gate post-hoc. NOTE: the eslint plugin does NOT honor `// NOSONAR` comments — don't suppress, fix (or add a scoped `eslint.config.mjs` override with a reason, a Class-1 human-ratified edit). |
-| Full gate | `scripts/gate-full.sh` | `gate.sh` + knip + `guard:metro` + the three Chromium invariant suites + `openspec validate` + the codex-mirror freshness check. Once per fix/change, pre-merge, main tree. knip and openspec are the lockfile's (`node_modules/.bin`), as in CI. The Chromium suites generate their scenario pages from `src/runtime/generated/runtime-artifacts.json`, emitted by `npm run build` — so invariants always assert against *this* build, never a stale snapshot. |
+| Full gate | `scripts/gate-full.sh` | `gate.sh` + knip + `guard:metro` + the three Chromium invariant suites + `openspec validate` + the codex-mirror freshness check. Once per fix/change, pre-merge, through `gatefull`. knip and openspec are the lockfile's (`node_modules/.bin`), as in CI. The Chromium suites generate their scenario pages from `src/runtime/generated/runtime-artifacts.json`, emitted by `npm run build` — so invariants always assert against *this* build, never a stale snapshot. |
 | CI | `.github/workflows/invariants.yml` | Two blocking jobs, run in full on a ready pull request (each push, and when it is marked ready) and on a push to `main`; a draft PR runs nothing (decision #90): `quality-gate` (typecheck, lint, `node_modules/.bin/knip`, `node_modules/.bin/openspec validate --all --strict` — the lockfile's binaries, never npx — scaffolding tripwires) and `isolation-suite` (every Node suite + `guard:metro` + `build` + all three Chromium invariant runners) — together effectively `gate-full.sh` on a fresh checkout. |
 | SonarCloud (external) | GitHub PR quality gate | Automatic analysis on every push to the staging branch's draft PR into `main` — server-side, no repo config (`sonar-project.properties` deliberately absent), not runnable locally or in the deny-egress container. Iteration happens on that draft PR: findings are ingested programmatically by `scripts/sonar-pr-issues.mjs` (Web API, auth-visibility-guarded) into the fix-loop findings format, driving a nested `/fix-loop` on the staging branch, re-pushed until green — orchestrator-executed on the attended host (§11) — before the final ratified merge, never after. The local sonarjs lint (row 1) is the in-loop mirror of its rule set; SonarCloud stays the authoritative external check at PR time. It honors `// NOSONAR`; the local lint does not — keep code clean under the stricter of the two. Every finding fixed this way is appended to `openspec/critic/sonar-ledger.md` (one line per finding per fix round) — the promotion loop is external finding → ledger line → critic recurrence candidate (≥3 distinct fix-round run-ids for the same rule/location pattern) → human-ratified `eslint.config.mjs` promotion, after which the fast gate's lint catches the recurrence in the inner loop. |
 | Deterministic toolkit | `scripts/fixloop.sh` | `integrity` (0 clean / 6 sanctioned Class-1 / 3 tamper / 4 scope), `redcheck` (0 RED / 5 vacuous-GREEN), `stale` (0 live / 7 already-fixed), `gatefull`, `park`, `finish`, `status`. Orchestrator-only: its internal git bypasses the hooks. |
-| Worktree provisioning | `scripts/worktree.sh` | `create <id> [<base>] [--branch b]` (worktree under `.claude/worktrees/` + its own `node_modules` + build), `provision <checkout>` (the same for a checkout made another way), `check [<checkout>]` (the gate's `node_modules` tripwire). The one place worktrees are made; `fixloop.sh redcheck` calls it. Orchestrator-only, like `fixloop.sh`: `create` runs git unhooked. §11 has the why. |
+| Worktree provisioning | `scripts/worktree.sh` | `create <id> [<base>] [--branch b]` (worktree in `~/.cache/whim-worktrees/` + its own `node_modules` + build), `provision <checkout>` (the same for a checkout made another way), `check [<checkout>]` (the gate's `node_modules` tripwire), `path <id>`, `remove <id>` (refuses uncommitted work). The one place worktrees are made and removed. Orchestrator-only, like `fixloop.sh`: `create` runs git unhooked. §11 has the why. |
 | Removal ratchet | `scripts/removal-ratchet.mjs` (gate.sh step `removal ratchet`) | Fails when verification code lost a check since `GATE_BASE` (else the merge-base with `main`): a deleted file, or a file whose count of assertion calls or of test declarations dropped. Additions pass untouched. A removal passes only if a commit in `BASE..HEAD` that touches the file carries a `Check-removal: <reason>` trailer. §4.3. |
 | Bash policy | `.claude/hooks/bash-policy.sh` | Deterministic allow/deny on the command vocabulary: tier-1 git denies for everyone (config/reflog/clone/remote/ref-rewrites naming `main` anywhere, incl. substrings — fail-closed); **any push naming `main` denied for everyone** (incl. refspec smuggling `integration/x:main`); a **main-thread** push of a non-`main` ref (incl. `--force-with-lease origin integration/<run-id>`) **auto-allows** — the server-side GitHub ruleset on `main` is the human gate, not a per-push `ask` (decision #49); subagents are denied every push form; main-thread `git fetch origin` and `git pull --ff-only origin main` relaxed (closure's teardown) — **bare simple commands only**, see §4.1; `gh` vocabulary — read-only for all callers, `pr create --draft`/`pr ready` main-thread only, `pr merge` denied for all; compound commands are **unrolled by `unroll-command.mjs` and judged by their worst segment** (deny > ask > none > allow), never blanket-prompted, with anything not soundly unrollable (`$()`, backticks, eval-family, …) falling closed to a prompt; scoped git for subagents inside their *own* worktree (owners binding); protected-path shell-writes (incl. `>`/`>>` redirects) denied. |
 | Edit/Write policy | `.claude/hooks/protect-harness.sh` | Class 2 blocked for subagents everywhere (incl. inside worktrees); Class 1 blocked unless granted; memory store blocked (report `MEMORY:` field instead); main-thread edits to protected files → `ask` (the human ratifies). |
 | Stop gate | `.claude/hooks/gate-on-subagent-stop.sh` | An `implementer` with a dirty main tree, or a `git-cleaner`, cannot finish until its gate passes (attempt-capped). Worktree agents self-gate instead — this hook is the legacy/backstop path. |
-| Sandbox + permissions | `.claude/settings.json` | Deny-by-default egress, credential-path denies (`GITHUB_TOKEN`/`GH_TOKEN`/`SONAR_TOKEN`/… stripped from sandboxed commands), `worktree.baseRef: head`, the auto-allow vocabulary. The `permissions.deny` push pattern stays `Bash(git push origin main:*)` (belt-and-braces prefix matcher; the bash-policy hook above is the authoritative layer and runs first). `sandbox.excludedCommands` **declares** the bare-host set (the Chromium suites + `gate-full.sh` + `fixloop.sh`, **plus the closure remote commands — `git push`/`git fetch`/`git pull`, `gh`, and `node scripts/sonar-pr-issues.mjs` / `node scripts/ruleset-probe.mjs`**) — but it was **measured inert on 2026-07-26: no entry took effect**, for filesystem or for network, regardless of invocation form. Those commands therefore run **sandboxed** unless the caller sets an explicit per-command override or uses the devcontainer. See §11 and `openspec/changes/archive/2026-07-27-harden-gate-preconditions/research.md`; do not read this row as "these commands have egress". **The `gh` mechanism is now known** (2026-07-27, `harden-closure-lane` §F5/D7): sandboxed `gh` fails with `tls: failed to verify certificate: x509: OSStatus -26276` — `errSecInternalComponent`, a macOS **Keychain** error — because `gh` verifies TLS through the system trust store via the Security framework, which the sandbox denies. Unsandboxed, the identical command exits 0. `git`'s `osxkeychain` credential helper fails the same way (`failed to store: 100001`). So the blocked `gh` is a **trust-store access failure presenting as an egress block**, not an egress block — it is filesystem/IPC-dependent, like the `.claude/**` write denial, which is why `excludedCommands` was never the lever and why adding more entries there cannot fix it. Measured identically for the main thread and for a subagent, so it is not an agent-identity effect. `SONAR_TOKEN` reaches only the sonar script (envVars-deny inside the sandbox + the declared exclusion outside it); the bash-policy hook still gates *which* of these commands may run. |
+| Sandbox + permissions | `.claude/settings.json` | Deny-by-default egress, credential-path denies (`GITHUB_TOKEN`/`GH_TOKEN`/`SONAR_TOKEN`/… stripped from sandboxed commands), `worktree.baseRef: head`, the auto-allow vocabulary. The `permissions.deny` push pattern stays `Bash(git push origin main:*)` (belt-and-braces prefix matcher; the bash-policy hook above is the authoritative layer and runs first). `sandbox.excludedCommands` **declares** the bare-host set (the Chromium suites + `gate-full.sh` + `fixloop.sh`, **plus the closure remote commands — `git push`/`git fetch`/`git pull`, `gh`, and `node scripts/sonar-pr-issues.mjs` / `node scripts/ruleset-probe.mjs`**) — but it was **measured inert on 2026-07-26: no entry took effect**, for filesystem or for network, regardless of invocation form. Those commands therefore run **sandboxed** unless the caller sets an explicit per-command override or uses the devcontainer. See §11 and `openspec/changes/archive/2026-07-27-harden-gate-preconditions/research.md`; do not read this row as "these commands have egress". Sandboxed `gh` and `git`'s keychain helper fail at the macOS trust store, not at the network (§11), so no entry here can fix them. `SONAR_TOKEN` reaches only the sonar script (envVars-deny inside the sandbox + the declared exclusion outside it); the bash-policy hook still gates *which* of these commands may run. |
 
 The gate's own `CONFIG_SET` and `fixloop.sh`'s `CLASS2` are **deliberately the same set** (Class-1
 product config left both on 2026-11-20; the unwired hooks' pattern lists still name it) — when you
@@ -205,8 +210,8 @@ reads/writes + explicit `after:`; Class-2-touching chains marked HUMAN-BOOTSTRAP
 never diaries.
 
 Execution: the `/opsx:apply` dispatch loop (runbook: `.claude/commands/opsx/apply.md`) first cuts
-the run's staging branch (`integration/<change-id>`, from `main`'s recorded tip) and sets
-`FIXLOOP_INTEGRATION_BRANCH`, refusing if another staging branch is already active, then:
+the run's staging branch (`integration/<change-id>`, from `main`'s recorded tip) in the run tree and
+sets `FIXLOOP_INTEGRATION_BRANCH`, then:
 
 1. Per eligible chain (deps merged): record BASE = the staging branch tip
    (`git rev-parse integration/<change-id>`), pre-create an orchestrator-owned worktree +
@@ -216,7 +221,7 @@ the run's staging branch (`integration/<change-id>`, from `main`'s recorded tip)
 3. Per report: adjudicate deviations (A log / B adjudicate / C halt), `fixloop.sh integrity`,
    then a **serialized** `--no-ff` merge into the staging branch + fast regate (fail → revert +
    park); `main` stays untouched.
-4. After the last chain: `gate-full.sh` on the merged staging tip, reviewer over the whole diff
+4. After the last chain: `gatefull` on the merged staging tip, reviewer over the whole diff
    range, closing summary in progress.md, human-gated memory proposals. Closure onto `main`
    (ruleset probe → draft-PR Sonar iteration → staging-branch `/git-cleanup` → orchestrator
    force-push → ancestor check → ready flip → CI green → single human merge click) is orchestrator-executed
@@ -366,7 +371,7 @@ schema `apply.instruction` is the durable routing anchor if any generated skill 
   Measured identically for the main thread and for a subagent, so it is not an agent-identity effect.
 - Subagents can have their hook cwd re-pinned to the repo root on every Bash call (`cd` does not
   persist, and Codex's execution workdir may not reach the shared hook payload) — location-keyed
-  policy accepts only an exact `git -C <absolute .claude/worktrees/<id>> <command>` form, normalizes
+  policy accepts only an exact `git -C <absolute worktree path> <command>` form, normalizes
   it before all Git security checks, and then applies the ordinary agent↔worktree ownership binding.
   In Codex, mutating linked-worktree Git also needs a narrow per-command sandbox escalation because
   the index lives under the main tree's read-only `.git/worktrees/`; never request a persistent prefix.
@@ -438,26 +443,21 @@ schema `apply.instruction` is the durable routing anchor if any generated skill 
   a real test failure; the MachPort error is only a sandbox-startup failure.
 - An `isolation: worktree` tree is auto-removed at turn end "if unchanged" — hence the untracked
   `.gitkeep` pin. Orchestrator-pre-created worktrees don't have this problem (preferred).
-- **Every worktree gets its own `node_modules`: create it with `scripts/worktree.sh create`**
-  (runbooks: `opsx/apply.md` step 5, `fix-loop.md` step 2; `fixloop.sh redcheck` uses it too).
-  `node_modules` is gitignored, so a plain `git worktree add` has none. Node/esbuild/tsc then walk
-  up to the primary tree's, where `node_modules/@whim/contract -> ../../contract` resolves to the
-  PRIMARY tree's `contract/`: the chain's tests run the primary tree's code, and a red-check judges
-  whatever the primary tree has checked out instead of the branch. Metro does not walk up at all.
-  A symlinked `node_modules`, whole or per entry, is no fix: `@whim/*` still resolves to the
-  primary tree, codegen/Gradle/CMake write into the primary tree's `node_modules`, and Metro's
-  crawler does not follow the link. Measured 2026-09-25, Metro dev server serving
-  `/index.bundle?platform=android&dev=true` from a worktree at `.claude/worktrees/<id>` depth: with
-  a clone, HTTP 200 and all 927 absolute source-map paths inside the worktree; with a symlinked
-  `node_modules` or none, HTTP 500 `Unable to resolve module
-  @babel/runtime/helpers/interopRequireDefault`. From a clone, `guard:metro`, `react-native bundle`
-  and Gradle's `createBundleOfflineJsAndAssets` also pass, and codegen/Gradle/CMake wrote only into
-  the clone. The clone is APFS copy-on-write (one `clonefile(2)`, about a second, no disk until
-  written). On Linux the script requires reflinks and refuses without them rather than copying
-  gigabytes (`WHIM_WORKTREE_COPY=full` opts into a full copy); that path, like iOS/Pods and a full
-  native assemble from a clone, has not been exercised yet. `gate.sh` refuses a checkout whose
-  `node_modules` is not its own. `create` also runs `npm run build`, which every fresh worktree
-  needs before `typecheck`.
+- **Every worktree lives outside the primary checkout and has its own `node_modules`: make it with
+  `scripts/worktree.sh create`**, which puts it in `~/.cache/whim-worktrees/<id>` (`WHIM_WORKTREES`
+  overrides) and refuses a place with a `node_modules` anywhere above it. Node, esbuild and tsc walk up
+  the parent directories: in `.claude/worktrees/` a package missing from the worktree resolved from
+  the primary tree's install, and gates passed on dependencies no clean checkout had (#284). Without
+  its own `node_modules` even `@whim/contract` is the primary tree's. Older worktrees under
+  `.claude/worktrees/` still work; `check` says they are nested, and `gatefull` is the verdict to trust.
+  A symlinked `node_modules`, whole or per entry, is no fix: `@whim/*` resolves to the primary tree,
+  codegen/Gradle/CMake write there, and Metro does not follow the link (measured 2026-09-25: HTTP 500,
+  `Unable to resolve module @babel/runtime/helpers/interopRequireDefault`; from a clone, `guard:metro`,
+  `react-native bundle` and Gradle's bundle task pass). The clone is APFS copy-on-write (one
+  `clonefile(2)`, about a second, no disk until written), so the worktrees' home must be on the primary
+  checkout's volume. Linux needs reflinks, or `WHIM_WORKTREE_COPY=full` for a full copy; that path,
+  iOS/Pods and a full native assemble from a clone have not been exercised. A gate that was killed
+  leaves its `gatefull-<pid>` worktree behind; the next `gatefull` names it, nothing deletes it for you.
 - Test hooks by piping sample JSON from a file — trigger words in an inline test command trip the
   live hook before the hook under test runs.
 - The attended root task CAN request an exact protected-file patch through the reviewed Codex

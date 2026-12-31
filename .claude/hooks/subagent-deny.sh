@@ -10,7 +10,7 @@
 #     `prefix:*` rules only), is a read-only builtin (`pwd`, `true`, `echo` without `$`), or is in
 #     bash-policy.sh's allow tier (kept in sync with permissions.allow). A plain && || ; | chain
 #     (no quotes, `$`, backslash, redirect, `&`, newline) is allowed when every segment is an allowed
-#     simple command or `cd <dir>` resolving inside the repo; later segments see the new cwd.
+#     simple command or `cd <dir>` resolving inside the repo or one of its worktrees; later segments see the new cwd.
 #     bash-policy's deny tier, ask tier and silent fall-through all count as "would prompt": no
 #     other wired hook denies for Claude, so each of them would reach the prompt.
 # Everything else exits 0 with no output (including an empty command and any jq/bash-policy
@@ -30,6 +30,7 @@ esac
 
 HOOKDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HOOKDIR/../.." && pwd -P)"
+source "$HOOKDIR/worktree-path.sh" || exit 0
 CMD=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty')
 [[ -n "$CMD" ]] || exit 0
 CWD=$(printf '%s' "$INPUT" | jq -r '.cwd // empty')
@@ -78,7 +79,8 @@ case "$CMD" in
           seg="${words[*]:-}"
           if [[ "${#words[@]}" == 2 && "${words[0]}" == "cd" ]]; then
             dest=$(cd -- "${seg_cwd:-/nonexistent}" 2>/dev/null && cd -- "${words[1]}" 2>/dev/null && pwd -P) || dest=""
-            if [[ -n "$dest" && ( "$dest" == "$ROOT" || "$dest" == "$ROOT"/* ) ]]; then seg_cwd="$dest"; continue; fi
+            home=$(canonical_worktree_path "$dest")   # one of this repository's worktrees counts as inside it
+            if [[ -n "$dest" && ( "$home" == "$ROOT" || "$home" == "$ROOT"/* ) ]]; then seg_cwd="$dest"; continue; fi
             all_allowed=0; break
           fi
           [[ -n "$seg" ]] && { rule_allows "$seg" || builtin_allows "$seg" || policy_allows "$seg" "$seg_cwd"; } || { all_allowed=0; break; }

@@ -2,10 +2,15 @@
 set -euo pipefail
 
 ROOT=$(mktemp -d "${TMPDIR:-/tmp}/whim-bash-policy.XXXXXX")
-trap 'rm -rf "$ROOT"' EXIT
+trap 'rm -rf "$ROOT" "$ROOT-worktrees"' EXIT
 HOOK="$(cd "$(dirname "$0")/.." && pwd)/bash-policy.sh"
 WT="$ROOT/.claude/worktrees/nav-chain"
 mkdir -p "$WT"
+# Where scripts/worktree.sh creates worktrees: outside the repo, tied to it by the .git file.
+export WHIM_WORKTREES="$ROOT-worktrees"
+OUT_WT="$WHIM_WORKTREES/out-chain"
+mkdir -p "$OUT_WT/src"
+printf 'gitdir: %s/.git/worktrees/out-chain\n' "$ROOT" > "$OUT_WT/.git"
 
 PASS=0
 
@@ -50,6 +55,32 @@ expect_decision "tier-1 push stays denied" deny agent-a "git -C $WT push" "$ROOT
 expect_decision "tier-1 config stays denied" deny agent-a "git -C $WT config user.name attacker" "$ROOT"
 expect_decision "compound command is not auto-allowed" none agent-a "git -C $WT add file.ts && true" "$ROOT"
 expect_decision "read-only git -C remains allowed" allow agent-b "git -C $WT status --short" "$ROOT"
+
+# A worktree outside the repo is under the same policy, with its owner marker in the repo.
+expect_decision "outside worktree: git -C binds owner" allow agent-a "git -C $OUT_WT add file.ts" "$ROOT"
+[[ "$(cat "$ROOT/.claude/fixloop/owners/out-chain")" == "agent-a" ]] || { printf 'FAIL: the outside worktree is bound in the repo\n' >&2; exit 1; }
+PASS=$((PASS + 1)); printf 'PASS: %s\n' 'the outside worktree is bound in the repo'
+expect_decision "outside worktree: owner may commit from inside it" allow agent-a "git commit -m test" "$OUT_WT/src"
+expect_decision "outside worktree: second agent is denied" deny agent-b "git commit -m test" "$OUT_WT"
+expect_decision "outside worktree: second agent may not cd in" deny agent-b "cd $OUT_WT" "$ROOT"
+expect_decision "outside worktree: owner may cd in" allow agent-a "cd $OUT_WT" "$ROOT"
+expect_decision "outside worktree: push stays denied" deny agent-a "git -C $OUT_WT push" "$ROOT"
+expect_decision "outside worktree: traversal is denied" deny agent-a "git -C $OUT_WT/../../victim add file.ts" "$ROOT"
+expect_decision "a directory there that is no worktree is denied" deny agent-a "git -C $WHIM_WORKTREES/unregistered add file.ts" "$ROOT"
+
+# protect-harness.sh reads the same locations: an ordinary file is free, a control-plane copy is not.
+protect_status() {
+  local file="$1" rc=0
+  jq -cn --arg file "$file" '{agent_id:"agent-a",tool_input:{file_path:$file}}' | bash "$(dirname "$HOOK")/protect-harness.sh" 2>/dev/null || rc=$?
+  printf '%s' "$rc"
+}
+for case in "0 $OUT_WT/src/a.ts" "2 $OUT_WT/scripts/gate.sh" "2 $OUT_WT/invariants/x.mjs" "2 $OUT_WT/package.json"; do
+  [[ "$(protect_status "${case#* }")" == "${case%% *}" ]] || { printf 'FAIL: outside worktree edit policy for %s\n' "${case#* }" >&2; exit 1; }
+  PASS=$((PASS + 1)); printf 'PASS: outside worktree edit policy for %s\n' "${case##*/}"
+done
+mkdir -p "$ROOT/.claude/fixloop/grants"; echo package.json > "$ROOT/.claude/fixloop/grants/out-chain"
+[[ "$(protect_status "$OUT_WT/package.json")" == 0 ]] || { printf 'FAIL: a grant in the repo covers the outside worktree\n' >&2; exit 1; }
+PASS=$((PASS + 1)); printf 'PASS: a grant in the repo covers the outside worktree\n'
 
 # Remote-write policy (openspec: staging-integration-lane) — server-side `main` protection re-anchor.
 expect_decision "main-thread push of main stays denied" deny "" "git push origin main" "$ROOT"
@@ -137,7 +168,7 @@ REAL_HOOKS="$(cd "$(dirname "$0")/.." && pwd)"
 REAL_SETTINGS="$REAL_HOOKS/../settings.json"
 DROOT="$ROOT/deny-repo"
 mkdir -p "$DROOT/.claude/hooks" "$DROOT/.claude/worktrees/wt-d"
-cp "$REAL_HOOKS/subagent-deny.sh" "$REAL_HOOKS/bash-policy.sh" "$REAL_HOOKS/unroll-command.mjs" "$DROOT/.claude/hooks/"
+cp "$REAL_HOOKS/subagent-deny.sh" "$REAL_HOOKS/bash-policy.sh" "$REAL_HOOKS/unroll-command.mjs" "$REAL_HOOKS/worktree-path.sh" "$DROOT/.claude/hooks/"
 # The scratch repo's settings: the real permissions.allow plus rules bash-policy's allow tier lacks.
 jq '.permissions.allow += ["Bash(node tools/probe.mjs:*)", "Bash(node tools/exact.mjs)", "Bash(find * -name x)"]' "$REAL_SETTINGS" > "$DROOT/.claude/settings.json"
 printf '%s\n' '{"permissions":{"allow":["Bash(jq --version)"]}}' > "$DROOT/.claude/settings.local.json"
@@ -227,6 +258,10 @@ expect_pass_through "cd to the repo root then read-only git passes" agent-d defa
 expect_pass_through "chain of policy command and builtin passes" agent-d default "git status && echo done"
 expect_pass_through "relative cd then a permissions.allow rule passes" agent-d default "cd .claude/worktrees/wt-d; node tools/probe.mjs --fast | wc -l"
 expect_pass_through "worktree git after cd is judged in the new cwd" agent-d default "cd $DWT && git add file.ts"
+DOUT="$WHIM_WORKTREES/deny-chain"
+mkdir -p "$DOUT"
+printf 'gitdir: %s/.git/worktrees/deny-chain\n' "$(cd "$DROOT" && pwd -P)" > "$DOUT/.git"
+expect_pass_through "cd into this repo's worktree outside it then git passes" agent-d default "cd $DOUT && git add file.ts"
 expect_subagent_deny "chain with a hard-deny segment is denied" default "git status; rm -rf /tmp/x" "blocked by harness policy"
 expect_subagent_deny "cd outside the repo is denied" default "cd /etc && git status" "$NOVOCAB"
 expect_subagent_deny "cd to the repo's parent is denied" default "cd .. && git status" "$NOVOCAB"
@@ -248,7 +283,7 @@ out=$(jq -cn --arg c "$UNKNOWN_CMD" '{agent_id:"agent-d",permission_mode:"defaul
 ok "jq missing from PATH passes through"
 FROOT="$ROOT/failing-policy-repo"
 mkdir -p "$FROOT/.claude/hooks"
-cp "$DENY_HOOK" "$DROOT/.claude/settings.json" "$FROOT/.claude/hooks/"
+cp "$DENY_HOOK" "$REAL_HOOKS/worktree-path.sh" "$DROOT/.claude/settings.json" "$FROOT/.claude/hooks/"
 mv "$FROOT/.claude/hooks/settings.json" "$FROOT/.claude/settings.json"
 printf '%s\n' '#!/usr/bin/env bash' 'exit 3' > "$FROOT/.claude/hooks/bash-policy.sh"
 out=$(jq -cn --arg c "$UNKNOWN_CMD" --arg d "$FROOT" '{cwd:$d,agent_id:"agent-d",permission_mode:"default",tool_input:{command:$c}}' \

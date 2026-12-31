@@ -53,7 +53,6 @@ fi
 id="${target_branch//\//-}"
 BRANCH="cleanup/${id}-squashed"
 BACKUP="backup/pre-cleanup-${id}"
-WORKTREE=".claude/worktrees/${id}-squashed"
 
 cur_target=$(git -C "$ROOT" rev-parse "refs/heads/$target_branch" 2>/dev/null) \
   || fail "cannot resolve refs/heads/$target_branch — grant names a branch that does not exist" 3
@@ -98,7 +97,7 @@ if [[ "$target_branch" = "main" ]]; then
 fi
 echo "teardown (run the branch deletions UNSANDBOXED — docs/harness.md §11; sandboxed they strand a dead .git/config section):"
 echo "  rm .claude/fixloop/grants/git-cleanup .claude/fixloop/owners/${id}-squashed"
-echo "  git worktree remove $WORKTREE"
+echo "  scripts/worktree.sh remove ${id}-squashed"
 echo "  git branch -D $BRANCH"
 echo "  git branch -D $BACKUP   # only after you're confident in the new history"
 exit 0
