@@ -580,6 +580,69 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
     });
   });
 
+  for (const on of [1, 3] as const) {
+    await h.test(`older version: closing the sheet while the app’s versions are being read (it is on version ${on} of 3) opens nothing once they are, sends nothing and keeps the words`, async () => {
+      await scenario(async ({ tree, sent }) => {
+        await threeVersions(tree, TIPS, on);
+        const read = StoreAccess.prototype.timeline;
+        let release = () => {};
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        StoreAccess.prototype.timeline = async function (...args) { await held; return read.apply(this, args); };
+        try {
+          await longPress(tree, NAMES[TIPS]);
+          await chooseRow(tree, COPY.actionChangeIt);
+          await describeWords(tree, WORDS);
+          h.eq([showing(tree, DescribePage), asked(tree), showing(tree, PlanPage)], [true, false, false], 'setup: Continue waits for the versions');
+          await press(button(tree, COPY.sheetClose));
+        } finally {
+          StoreAccess.prototype.timeline = read;
+        }
+        await TestRenderer.act(async () => release());
+        await settle();
+        h.eq([makingSheetOpen(tree), asked(tree), showing(tree, PlanPage), aiRequests(sent)], [false, false, false, []], 'Home stays as the person left it, and the words went nowhere');
+        await longPress(tree, NAMES[TIPS]);
+        await chooseRow(tree, COPY.actionChangeIt);
+        h.eq(tree.root.findByType(DescribePage).props.text, WORDS, 'they are there to come back to');
+      });
+    });
+  }
+
+  await h.test('older version: a plan kept from before a change of the app landed is only its words after it, so it cannot be made from a version that is no longer the newest', async () => {
+    await scenario(async ({ tree, kv }, streams) => {
+      await threeVersions(tree, TIPS, 3);
+      await longPress(tree, NAMES[TIPS]);
+      await chooseRow(tree, COPY.actionChangeIt);
+      await describeWords(tree, 'Round the total');
+      await makeIt(tree, streams);
+      streams[0].push({ type: 'failure', reason: 'It did not run.', diagnostics: [] });
+      streams[0].end();
+      await waitFor(() => showing(tree, FailurePage), 'the Failure page');
+      await press(button(tree, COPY.sheetClose));
+      // The tile now offers Try again; another change is still asked for from History or inside the app.
+      await TestRenderer.act(async () => home(tree).props.onPromptAgain(phoneOf(tree).index.get(TIPS)));
+      await describeWords(tree, WORDS);
+      await waitFor(() => planLoaded(tree), 'another change’s plan');
+      await press(button(tree, COPY.sheetClose));
+
+      await longPress(tree, NAMES[TIPS]);
+      await chooseRow(tree, COPY.actionTryAgain);
+      await waitFor(() => streams.length === 2, 'the first change being made again');
+      await press(button(tree, COPY.sheetClose));
+      await land(kv, streams[1]);
+      const { access, index } = phoneOf(tree);
+      h.eq((await access.timeline(index.get(TIPS)!)).length, 4, 'setup: it landed as version 4');
+      await dismissToast(tree);
+
+      await longPress(tree, NAMES[TIPS]);
+      await chooseRow(tree, COPY.actionChangeIt);
+      h.eq([showing(tree, PlanPage), tree.root.findAllByType(DescribePage).map((page) => page.props.text)], [false, [WORDS]], 'the plan written for version 3 is gone, its words kept');
+      await press(button(tree, COPY.flowContinue));
+      await makeIt(tree, streams);
+      await land(kv, streams[2]);
+      h.eq([(await access.timeline(index.get(TIPS)!)).length, index.list().filter((app) => app.name === NAMES[TIPS]).length], [5, 1], 'and the change they ask for is the app’s version 5, not a copy nobody asked for');
+    });
+  });
+
   await h.test('older version: a copy whose app was deleted while it was made says so on its tile’s page, with the words to describe it again and no Try again', async () => {
     await scenario(async ({ tree }, streams) => {
       await threeVersions(tree, TIPS, 1);
