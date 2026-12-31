@@ -424,6 +424,7 @@ const cellStyles = makeStyles((t) => ({
   touchGrid: { justifyContent: 'flex-start' as const },
   touchList: { justifyContent: 'center' as const },
   lifted: { boxShadow: t.shadows.floating },
+  busy: { opacity: BUSY_OPACITY },
 }));
 
 /** M17: how far a tile has risen with the grid's first appearance (`AppTileProps.entrance`). */
@@ -608,9 +609,10 @@ export function AppTile({
         onAccessibilityAction={(event) => {
           if (event.nativeEvent.actionName === 'longpress') openMenu();
         }}
-        style={[inList ? s.touchList : s.touchGrid, { minHeight: frame.minHeight }]}
+        // The busy dim is on this layer: the press style writes the opacity of the one inside it.
+        style={[inList ? s.touchList : s.touchGrid, { minHeight: frame.minHeight }, busy ? s.busy : null]}
       >
-        <Animated.View style={[press.style, busy ? { opacity: BUSY_OPACITY } : null]}>
+        <Animated.View style={press.style}>
           {inList ? (
             <View style={s.row}>
               {plate}
