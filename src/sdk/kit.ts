@@ -69,6 +69,17 @@ export function inSheetContext(): React.Context<boolean> {
   return sheetContext;
 }
 
+// ── Inside a Grid ─────────────────────────────────────────────────────────────
+// Whether a `Button` here takes a whole line of its Grid at large text (`stacks`): a pair in two columns
+// stacks, while in three or more the buttons are a keypad, whose places are its meaning. `Grid`
+// provides it. Created on first use, like the sheet context above.
+let buttonLineContext: React.Context<boolean> | undefined;
+
+export function gridStacksButtonsContext(): React.Context<boolean> {
+  buttonLineContext ??= React.createContext(true);
+  return buttonLineContext;
+}
+
 /** The role a group or field paints here: `sheet-group` inside a `Modal`, else `surface`. */
 export function useGroupSurface(): PaintRole {
   return React.useContext(inSheetContext()) ? 'sheet-group' : 'surface';

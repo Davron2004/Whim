@@ -598,7 +598,7 @@ per second with a burst of 3; extra calls are dropped, not queued. SDK controls 
   danger is a capsule shape, never a fill.
 - **Dynamic Type** to 200%, shell and apps (apps via `fontScale`; the runtime page drops
   `maximum-scale=1` so pinch zoom works; inputs are 17 px so iOS doesn't zoom on focus). From **135%**:
-  Home 3 columns, the 128 ember drops to 64, paired buttons stack, ring labels move under the ring, a
+  Home 3 columns, the 128 ember drops to 64, paired buttons stack (a keypad keeps its columns), ring labels move under the ring, a
   segmented control takes a line per option, SDK rows wrap and stack. From **200%**: Home becomes a list of 40 tiles with full names.
 - **Icons beside text** grow with it, to **150%**, where a row keeps its width for the words, and never go
   under their §3.1 size: a row's icon and trailing mark, a button's, chip's, notice's or menu row's icon,
@@ -681,7 +681,7 @@ No export is removed; every installed bundle keeps working.
 | `Screen` | Props `title?`, `action?: { icon; label; onPress }`, `padding = 'lg'`. `bg`, 17 px system font. With `title`: a header row (back control when the app's stack is deeper than one, calling `nav.back()`; `action` as a trailing icon button) and `title1` under it. Bottom padding adds `chromeInsetBottom`; anything an app renders outside a `Screen` gets the same room from the runtime root. Push/pop M24. No edge swipe inside apps (#67); Android back pops via the nav-depth seam and closes at depth 0 |
 | `Stack`, `Row`, `Grid`, `Spacer`, `Divider` | Gaps default `md` (12); `Row` `align="center"`, `justify="start"`, wraps; `Divider` a `separator` hairline |
 | `Text` | `size`: `caption` 13/18, `body` 17/24 (default), `subtitle` 20/25 600, `title` 28/34 700, `display` 40/44 700 (tabular by default); `color` per the narrowed set, each its readable text form; `weight` `regular`/`medium`/`semibold`/`bold`; `align` `start`/`center`/`end` |
-| `Button` | `label`, `onPress`, `variant: 'primary' \| 'secondary' \| 'ghost' \| 'danger' = 'primary'`, `icon?`, `disabled?`. Capsule 52, label 17 600. `primary` tint fill + on-tint; `secondary` `fill` + `text`; `ghost` no fill, tint text; `danger` `danger-text` on `danger-soft` (never a fill). Disabled `fill` + `text-3`. From 135% a button takes a whole line of its `Row` or `Grid`, so a pair stacks. Native `<button>` |
+| `Button` | `label`, `onPress`, `variant: 'primary' \| 'secondary' \| 'ghost' \| 'danger' = 'primary'`, `icon?`, `disabled?`. Capsule 52, label 17 600. `primary` tint fill + on-tint; `secondary` `fill` + `text`; `ghost` no fill, tint text; `danger` `danger-text` on `danger-soft` (never a fill). Disabled `fill` + `text-3`. From 135% a button takes a whole line of its `Row` or two-column `Grid`, so a pair stacks; a `Grid` of three or more columns (a keypad) keeps them at every size. Native `<button>` |
 | `TextInput`, `NumberInput` | Field anatomy of §7.1 at 17 px; focus ring in the tint; ink caret; `NumberInput` `inputmode="decimal"`, tabular |
 | `Stepper` (new) | `label?`, `value`, `onChange`, `min = 0`, `max?`, `step = 1`. Label left; a `fill` capsule group with `minus`, tabular `subtitle` value, `plus`, buttons 44 × 36 visual in 44/48 boxes. Hold repeats after 400 ms at 8/s; bounds disable. Digit roll M15. Role `spinbutton`, buttons "Decrease"/"Increase" |
 | `DateInput` (new) | `label?`, `value: number \| null` (epoch ms), `onChange`, `mode: 'date' \| 'time' \| 'datetime' = 'date'`. Locale-formatted field with `calendar`/`clock`; opens the native picker; `date` mode stores local midnight |
