@@ -38,7 +38,7 @@ export interface RenderProseOptions {
   apps?: readonly ProseApp[];
   /** The stored verbatim prompt for this change, for the `yours` class. */
   storedPrompt?: string | null;
-  /** Producer-supplied `chg`/`hedge` marks (the run summary's). Never inferred on device. */
+  /** Producer-supplied `chg`/`hedge`/`state` marks. Never inferred on device. */
   marks?: readonly Mark[];
   /** `true` when a status indicator already sits beside this prose — `state` is then suppressed,
    *  because the same status said twice reads as two statuses. */
@@ -116,7 +116,7 @@ function applySentenceCaps(text: string, spans: readonly Span[], colors: ProseCo
     const sentence = sentenceIndexOf(starts, span.start);
 
     if (COLOURED_CLASSES.has(span.cls)) {
-      const colour = resolveColor(text, span, colors) ?? '';
+      const colour = resolveColor(span, colors) ?? '';
       const taken = colourOf.get(sentence);
       if (taken !== undefined && taken !== colour) continue;
       colourOf.set(sentence, colour);
@@ -136,14 +136,14 @@ function applySentenceCaps(text: string, spans: readonly Span[], colors: ProseCo
 
 // ── colour ────────────────────────────────────────────────────────────────────
 
-function resolveColor(text: string, span: Span, colors: ProseColors): string | undefined {
+function resolveColor(span: Span, colors: ProseColors): string | undefined {
   switch (span.cls) {
     case 'app':
       return span.color;
     case 'yours':
       return colors.text;
     case 'state':
-      return text.slice(span.start, span.end).toLowerCase() === 'failed' ? colors['danger-text'] : colors['positive-text'];
+      return span.outcome === 'failed' ? colors['danger-text'] : colors['positive-text'];
     case 'hedge':
       return colors['text-2'];
     default:
@@ -160,14 +160,13 @@ function validMarks(marks: readonly Mark[] | undefined, length: number): Span[] 
   return marks
     .filter(
       (mark) =>
-        (mark.cls === 'chg' || mark.cls === 'hedge') &&
         Number.isInteger(mark.start) &&
         Number.isInteger(mark.end) &&
         mark.start >= 0 &&
         mark.end > mark.start &&
         mark.end <= length,
     )
-    .map((mark) => ({ cls: mark.cls, start: mark.start, end: mark.end }));
+    .map((mark) => ({ ...mark }));
 }
 
 // ── the renderer ──────────────────────────────────────────────────────────────
@@ -177,7 +176,7 @@ function toSegments(text: string, spans: readonly Span[], colors: ProseColors): 
   let at = 0;
   for (const span of spans) {
     if (span.start > at) segments.push({ text: text.slice(at, span.start), cls: null });
-    const color = resolveColor(text, span, colors);
+    const color = resolveColor(span, colors);
     segments.push({ text: text.slice(span.start, span.end), cls: span.cls, ...(color ? { color } : {}) });
     at = span.end;
   }

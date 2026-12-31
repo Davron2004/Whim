@@ -645,12 +645,17 @@ The shell SHALL play haptics only for the moments of `system.md` §5 (selection 
 
 ### Requirement: Shell prose renders through one Whim Syntax renderer with simplified channels
 
-All machine-written prose on the shell SHALL render through one shared renderer with six classes on one channel each: `app` (the app's tint text colour), `chg` (weight 600), `yours` (italic in quotes, `text`), `measure` (tabular figures), `state` (only "ready" in `positive-text` and "failed" in `danger-text`) and `hedge` (`text-2`). The device SHALL lex `app`, `measure`, `yours` and `state` deterministically; `chg` and `hedge` SHALL come only from the producer's marks. The renderer SHALL enforce at most four system marks per sentence (`yours` exempt), one colour per sentence, no marks on labels, buttons, headings or a field being typed, and every string SHALL read unambiguously rendered flat.
+All machine-written prose on the shell SHALL render through one shared renderer with six classes on one channel each: `app` (the app's tint text colour), `chg` (weight 600), `yours` (italic in quotes, `text`), `measure` (tabular figures), `state` (an outcome: ready in `positive-text`, failed in `danger-text`) and `hedge` (`text-2`). The device SHALL lex `app`, `measure` and `yours` deterministically; `chg`, `hedge` and `state` SHALL come only from the producer's marks, a `state` mark naming its outcome, and the device SHALL NOT colour a word because it matches an outcome word. The renderer SHALL enforce at most four system marks per sentence (`yours` exempt), one colour per sentence, no marks on labels, buttons, headings or a field being typed, and every string SHALL read unambiguously rendered flat.
 
 #### Scenario: The cap is enforced at render time
 
 - **WHEN** a producer marks five spans in one sentence
 - **THEN** the renderer shows at most four marks
+
+#### Scenario: An outcome word in ordinary prose stays plain
+
+- **WHEN** a plan row says "Shows when each plant is ready to water", or a summary says "nothing failed", with no `state` mark
+- **THEN** no word of it takes a status colour
 
 #### Scenario: No retired faces
 

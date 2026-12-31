@@ -7,7 +7,7 @@
  * `chg`     weight 600, no colour
  * `yours`   italic, in `text` (the quotes are the prose's own)
  * `measure` tabular figures, no colour
- * `state`   "ready" in `positive-text`, "failed" in `danger-text`
+ * `state`   the outcome a producer marked: ready in `positive-text`, failed in `danger-text`
  * `hedge`   `text-2`
  */
 

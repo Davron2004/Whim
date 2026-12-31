@@ -223,8 +223,9 @@ Sizes in pt/dp; tracking in em.
 **Whim Syntax, simplified.** Whim's prose is marked by the role a span plays, not grammar. Four
 system marks per sentence at most (`yours` exempt); one channel per span; one colour per sentence; marks
 only in Whim's prose, never in labels, buttons, headings or a field being typed; every string must read
-unambiguously rendered flat. `app`, `measure`, `yours` and `state` are applied by the client lexer;
-`chg` and `hedge` come tagged from the summariser, capped by the renderer.
+unambiguously rendered flat. `app`, `measure` and `yours` are applied by the client lexer; `chg`,
+`hedge` and `state` come only as marks from whoever wrote the prose, capped by the renderer. The phone
+never colours an outcome word by itself: "nothing failed" and "when a plant is ready" report none.
 
 | Class | Channel |
 |---|---|
@@ -232,7 +233,7 @@ unambiguously rendered flat. `app`, `measure`, `yours` and `state` are applied b
 | `yours` | Italic, in quotes, `text` |
 | `measure` | Tabular figures |
 | `chg` | Weight 600 |
-| `state` | Only "ready" (`positive-text`) and "failed" (`danger-text`) |
+| `state` | The outcome its mark names: ready (`positive-text`) or failed (`danger-text`) |
 | `hedge` | `text-2` |
 
 ### 2.8 Space and layout
