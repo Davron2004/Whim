@@ -232,6 +232,7 @@ a { color: inherit; }
 .w-row + .w-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: 0.5px; background: var(--w-sep); }
 .w-list.icons .w-row + .w-row::before { left: 52px; }
 .w-row .r-icon { color: var(--w-text2); flex: none; width: 20px; }
+.w-row:has(.r-sub) .r-icon { align-self: flex-start; margin-top: 1px; }
 .w-row .r-main { flex: 1; min-width: 0; }
 .w-row .r-title { font-size: 17px; line-height: 22px; }
 .w-row .r-sub { font-size: 13px; line-height: 18px; color: var(--w-text2); margin-top: 2px; }
@@ -291,7 +292,6 @@ a { color: inherit; }
 .w-bottom-safe-android { height: 24px; flex: none; }
 .w-menu { position: absolute; z-index: 22; width: 248px; background: var(--w-raised); border-radius: 20px; box-shadow: var(--w-shadow-raised), var(--w-highlight); overflow: hidden; }
 .w-menu .m-row { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; font-size: 17px; }
-.w-menu .m-row svg { color: var(--w-text2); }
 .w-menu .m-row.danger { color: var(--w-danger-text); }
 .w-menu .m-row.danger svg { color: var(--w-danger-text); }
 .w-menu .m-sep { height: 8px; background: var(--w-fill); opacity: .6; }
@@ -312,8 +312,8 @@ a { color: inherit; }
 .w-cell .nm { margin-top: 6px; width: 100%; padding: 0 4px; font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.012em; color: var(--w-text); text-align: center; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; text-wrap: balance; }
 .w-cell .st { width: 100%; padding: 0 4px; font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.012em; text-align: center; text-wrap: balance; }
 .w-composer { position: absolute; left: var(--w-gutter); right: var(--w-gutter); z-index: 10; height: 52px; border-radius: 26px; background: var(--w-raised); box-shadow: var(--w-shadow-float), var(--w-highlight); display: flex; align-items: center; gap: 10px; padding: 0 18px 0 14px; color: var(--w-text2); font-size: 17px; }
-.w-orb { position: absolute; right: 16px; z-index: 10; width: 44px; height: 44px; border-radius: 22px; background: var(--w-raised); box-shadow: var(--w-shadow-float), var(--w-highlight); display: flex; align-items: center; justify-content: center; }
-.w-orb .dot { position: absolute; top: 3px; right: 3px; width: 8px; height: 8px; border-radius: 4px; background: var(--w-ember); box-shadow: 0 0 0 2px var(--w-raised); }
+.w-orb { position: absolute; right: 16px; z-index: 10; width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--w-border); background: var(--w-raised); box-shadow: var(--w-shadow-float), var(--w-highlight); display: flex; align-items: center; justify-content: center; }
+.w-orb .dot { position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 4px; background: var(--w-ember); box-shadow: 0 0 0 2px var(--w-raised); }
 .w-orb.leading { right: auto; left: 16px; }
 .w-orb-zone { position: absolute; left: 0; right: 0; z-index: 9; pointer-events: none; }
 
@@ -406,6 +406,8 @@ a { color: inherit; }
 .phone[data-platform="android"] .s-switch.on { border-color: var(--a-fill); background: var(--a-fill); }
 .phone[data-platform="android"] .s-switch.on::after { width: 24px; height: 24px; top: 2px; left: 22px; background: var(--a-on); }
 .s-switch.on { background: var(--a-fill); }
+.w-check { width: 24px; height: 24px; border-radius: 10px; border: 2px solid var(--w-text2); flex: none; }
+.w-row.w-accept { background: var(--w-sheet-group); border-radius: 20px; margin-bottom: 8px; }
 .s-check { width: 24px; height: 24px; border-radius: 7px; border: 2px solid var(--w-border); flex: none; display: flex; align-items: center; justify-content: center; }
 .s-check.on { background: var(--a-fill); border-color: var(--a-fill); color: var(--a-on); }
 .s-slider { position: relative; height: 28px; }
@@ -448,7 +450,6 @@ a { color: inherit; }
 .w-q.done .q-edit { color: var(--w-text2); flex: none; }
 .w-hero-quote { font-size: 20px; line-height: 25px; font-weight: 500; font-style: italic; letter-spacing: -0.004em; color: var(--w-text); text-wrap: pretty; }
 .w-menu .m-head { padding: 14px 16px 12px; display: flex; align-items: center; gap: 10px; border-bottom: 0.5px solid var(--w-sep); }
-.w-menu .m-head .t-headline { min-width: 0; }
 .w-skel-tile { border-radius: 30%; background: var(--w-fill-strong); opacity: .6; }
 /* Text-size previews: the shell's type grows with the phone's setting. */
 .ts .t-large { font-size: calc(34px * var(--ts)); line-height: calc(40px * var(--ts)); }
@@ -479,12 +480,12 @@ a { color: inherit; }
 .w-search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px; border-radius: 12px; background: var(--w-fill); color: var(--w-text2); font-size: 17px; }
 .w-search .caret { display: inline-block; width: 2px; height: 20px; background: var(--w-text); vertical-align: -4px; margin-left: 1px; border-radius: 1px; }
 .w-search .clr { width: 18px; height: 18px; border-radius: 9px; background: var(--w-text2); color: var(--w-bg); display: flex; align-items: center; justify-content: center; flex: none; }
-.w-swatches { display: flex; justify-content: space-between; gap: 6px; }
-.w-swatch { width: 28px; height: 28px; border-radius: 14px; background: var(--t-plate); box-shadow: inset 0 0 0 1.5px var(--t-rim); flex: none; }
-.w-swatch.sel { box-shadow: inset 0 0 0 1.5px var(--t-rim), 0 0 0 2px var(--w-sheet), 0 0 0 4px var(--w-ink); }
-.w-glyphs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-top: 12px; }
-.w-glyph { height: 48px; border-radius: 12px; display: flex; align-items: center; justify-content: center; color: var(--w-text); }
-.w-glyph.sel { box-shadow: inset 0 0 0 2px var(--w-ink); background: var(--w-sheet-group); }
+.w-swatches { display: flex; flex-wrap: wrap; gap: 4px; }
+.w-swatch { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; flex: none; }
+.w-swatch > span { width: 32px; height: 32px; border-radius: 16px; background: var(--t-plate); color: var(--w-on-plate); display: flex; align-items: center; justify-content: center; }
+.w-glyphs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 12px; }
+.w-glyph { width: 48px; height: 48px; border-radius: 14px; display: flex; align-items: center; justify-content: center; color: var(--w-text); }
+.w-glyph.sel { background: var(--t-plate); color: var(--w-on-plate); }
 /* Increase Contrast: tiles and grouped surfaces gain a border outline. */
 .phone.hc[data-platform] [class*="tint-"] { --t-rim: var(--w-border); }
 .phone.hc .w-list, .phone.hc .w-composer { box-shadow: inset 0 0 0 1px var(--w-border), var(--w-shadow-float); }
@@ -1201,6 +1202,9 @@ ${notice ? `<div class="w-pad" style="margin-top:18px">${notice}</div>` : ''}<di
 }
 
 // ── Screens ─────────────────────────────────────────────────────────────────
+// The first-run sheet's first row, as the app shows it (`firstRunSentText` in copy.ts).
+const FIRST_RUN_SENT = 'What you ask for, your answers and the plan you approve. An ID Whim makes for this phone. Error details and app safety checks. They go to AnyCognition, which makes Whim. Companies that host Whim for us handle them too. The AI companies get what you ask for, your answers and the plan. Apple or Google may check that the request is from the real Whim app. Authorities get information when the law requires it. All of it is used to make your apps and run Whim.';
+
 const SCREENS = [
   // Home
   { id: 'home', group: 'Your apps', title: 'Your apps', note: 'Four columns of glyph tiles in cool tints; names wrap to two lines instead of truncating. Seeded examples keep their “Example” label. Nothing is being made, so the composer has no glow.',
@@ -1223,26 +1227,26 @@ const SCREENS = [
       const lifted = `<div style="position:absolute;z-index:22;left:${r.left}px;top:${r.top}px;transform:scale(1.06);transform-origin:center;filter:drop-shadow(0 10px 18px rgba(0,0,0,.22))">${tile(APPS.water, { size: g.tile, label: false })}</div>`;
       const mLeft = Math.min(Math.max(r.cx - 124, 16), g.W - 16 - 248), mTop = r.top + g.tile + 6 + 32 + 12;
       const m = (ic, label, cls = '') => `<div class="m-row ${cls}">${icon(ic, 20, 2)}${label}</div>`;
-      const menu = `<div class="w-menu" style="left:${mLeft}px;top:${mTop}px"><div class="m-head">${tile(APPS.water, { size: 24, label: false })}<div><div class="t-headline">Water Counter</div><div class="t-footnote t-sec">Version 2 · yesterday</div></div></div>${m('play', 'Open')}${m('square-pen', 'Change it')}${m('palette', 'Customize tile')}${m('history', 'History')}${m('copy', 'Make a copy')}${m('share', 'Share link')}<div class="m-sep"></div>${m('trash-2', 'Delete', 'danger')}</div>`;
+      const menu = `<div class="w-menu" style="left:${mLeft}px;top:${mTop}px"><div class="m-head t-footnote t-semibold t-sec">Water Counter</div>${m('external-link', 'Open')}${m('pencil', 'Change it')}${m('clock', 'History')}${m('copy', 'Make a copy')}${m('palette', 'Customize tile')}${m('share', 'Share link')}<div class="m-sep"></div>${m('trash-2', 'Delete', 'danger')}</div>`;
       return frame(c, homeUnder(c), { overlay: `<div class="w-scrim"></div>${lifted}${menu}` });
     } },
-  { id: 'customize-tile', group: 'Your apps', title: 'Customize tile', note: 'From the tile menu: the only remedy for a bad pick, so it ships in v1. A live preview at 96, the ten tints (the chosen one ringed in ink), and the closed glyph set with search. Changes apply on Done.',
+  { id: 'customize-tile', group: 'Your apps', title: 'Customize tile', note: 'From the tile menu: the only remedy for a bad pick, so it ships in v1. The tile at 96, the ten tints (the chosen one carries a check) and the closed glyph set with search. Each pick is kept at once, so there is no Done.',
     render: (c) => customizeSheet(c) },
   { id: 'deleted', group: 'Your apps', title: 'Deleted, with Undo', note: 'Delete is a soft delete: the tile goes at once and a toast offers Undo for 10 s before the app is purged. No confirm sheet. The toast waits while a screen reader is running.',
     render: (c) => frame(c, homeBody(c, readyCells(c, HOME_SET.filter((k) => k !== 'water'))), { overlay: `<div class="w-toast" style="bottom:${G(c).safe + 76}px"><span>Water Counter deleted</span><button class="ta">Undo</button></div>` }) },
   { id: 'home-empty', group: 'Your apps', title: 'No apps yet', note: 'The only time the ember sits on the home screen: when there is nothing else to look at. It is still, because nothing is being made.',
     render: (c) => frame(c, `<div class="w-screen">${topSpace(c)}${header(c, { back: false, right: iconBtn('settings', 'Settings', { size: 24 }) })}<div class="w-titleblock"><div class="t-large">Your apps</div></div>
-<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 32px 120px;text-align:center">${emberMark({ size: 96, activity: .3 })}<div class="t-title2" style="margin-top:18px">Make your first app</div><div class="t-body t-sec" style="margin-top:8px">Say what you need in plain words. A timer, a tracker, a game for tonight.</div>
-<div class="w-chips" style="justify-content:center;margin-top:22px">${chip('A timer for my pour-over', { idea: true })}${chip('How often I water the plants', { idea: true })}${chip('Dice for game night', { idea: true })}</div></div>
+<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 32px 120px;text-align:center">${emberMark({ size: 128, activity: .3 })}<div class="t-title1" style="margin-top:18px">Make your first app</div><div class="t-callout t-sec" style="margin-top:8px">A timer, a tracker, a dice roller. Say it in plain words.</div>
+<div class="w-chips" style="justify-content:center;margin-top:22px">${chip('A timer for my pour-over', { idea: true })}${chip('A plant watering tracker', { idea: true })}${chip('A dice roller for game night', { idea: true })}</div></div>
 ${composerBar(c)}</div>`) },
 
   // Making
-  { id: 'consent', group: 'Making an app', title: 'First run', note: 'Two separate acts: tick the terms, then agree to the data use with a button that names it. The box starts unticked, so the button waits. Language is a row in the body; the Terms link sits in the links group, outside the checkbox.',
-    render: (c) => frame(c, homeUnder(c), { overlay: flowSheet(c, `<div class="w-pad"><div class="t-title1">Before you start</div><div class="t-body t-sec" style="margin-top:10px">To make an app, Whim sends what you ask for to our server, and AI companies that work for us write the code.</div></div>
-<div class="w-group" style="margin-top:18px">${list([row({ icon: 'languages', title: 'Language', trail: 'English', chev: true })], { icons: true })}</div>
-<div class="w-group" style="margin-top:18px">${list([row({ icon: 'upload', title: 'What’s sent', sub: 'Your description, answers and plan. When you change an app, its code and data layout, never your data.' }), row({ icon: 'shield-check', title: 'What stays on your phone', sub: 'Everything you save in your apps.' }), row({ icon: 'eye', title: 'What we never do', sub: 'Ads, selling your data, tracking you.' })], { icons: true })}</div>
-<div class="w-sec-f" style="padding-top:12px">Read the <a href="#" style="color:var(--w-text);font-weight:600">Terms of use</a> and the <a href="#" style="color:var(--w-text);font-weight:600">Privacy policy</a>.</div><div style="height:16px"></div>`,
-      { head: sheetHead(c), actions: `<div class="w-row" style="padding:4px 2px 12px;min-height:44px"><span class="s-check"></span><div class="r-main"><div class="r-title">I accept the Terms of use</div></div></div>` + btn('Agree to send descriptions', 'disabled') + btn('Not now', 'plain') }) }) },
+  { id: 'consent', group: 'Making an app', title: 'First run', note: 'Two separate acts: tick the terms, then agree to the data use with a button that names it. The box starts unticked, so the button waits. Language is a row under the lead, and its value is the one-tap switch. The Terms link sits beside the checkbox row, outside it, and “Full details” opens the whole disclosure in place.',
+    render: (c) => frame(c, homeUnder(c), { overlay: flowSheet(c, `<div class="w-pad"><div class="t-title2">Before Whim makes apps for you</div><div class="t-body t-sec" style="margin-top:16px">To make or change an app, Whim sends what you ask for to our server, and AI companies that work for us write the code.</div></div>
+<div class="w-group" style="margin-top:24px">${list([row({ title: 'Language', trail: 'Continuer en français' })])}</div>
+<div class="w-group" style="margin-top:24px">${list([row({ icon: 'arrow-up', title: 'What’s sent, and who gets it', sub: FIRST_RUN_SENT }), row({ icon: 'smartphone', title: 'What stays on your phone', sub: 'What you save in your apps. Nobody at Whim can read it, and Whim doesn’t send it anywhere.' }), row({ icon: 'lock', title: 'What we never do', sub: 'Show ads, sell your data, or track you across other apps and websites.' })], { icons: true })}</div>
+<div class="w-group" style="margin-top:24px">${list([row({ title: 'Privacy policy', ext: true }), row({ title: 'Full details', chev: true })])}</div>`,
+      { head: sheetHead(c), actions: `<div class="w-row w-accept"><span class="w-check"></span><div class="r-main"><div class="r-title">I accept the Terms of use</div></div><span class="r-chev" aria-label="Terms of use">${icon('external-link', 20, 2)}</span></div>` + btn('Agree to send descriptions', 'disabled') + btn('Not now', 'plain') }) }) },
   { id: 'describe', group: 'Making an app', title: 'Describe', note: 'The composer grows into this sheet. The caret is ink: the field belongs to the person. Whim’s “I” lives in the helper prose only, which fits on one line.',
     render: (c) => {
       const kb = KBD_HEIGHT_SUGG[c.p];
@@ -1251,11 +1255,11 @@ ${composerBar(c)}</div>`) },
   { id: 'describe-change', group: 'Making an app', title: 'Describe a change', note: 'Change mode names the app with its own tile, so editing never reads like making something new.',
     render: (c) => frame(c, homeUnder(c), { overlay: flowSheet(c, `<div class="w-pad"><div style="display:flex;align-items:center;gap:8px">${tile(APPS.water, { size: 24, label: false })}<span class="t-footnote t-semibold t-sec">Changing Water Counter</span></div><div class="t-title1" style="margin-top:8px">What should change?</div><div style="margin-top:16px">${field('Add a weekly chart of how much I drank', { area: true })}</div><div class="w-helper">Plain words are enough. I’ll ask if anything’s unclear.</div></div>`,
       { head: sheetHead(c), actions: btn('Continue', 'ember') }) }) },
-  { id: 'plan-thinking', group: 'Making an app', title: 'Plan, arriving', note: 'Questions land first (about 1.8 s) so answering starts while the plan is still being written. Short answers are chips; real-length answers are full-width rows.',
-    render: (c) => frame(c, homeUnder(c), { overlay: flowSheet(c, `<div class="w-pad"><div class="t-title1">Here’s the plan</div>${said('A timer for my pour-over recipe')}<div style="margin-top:14px">${statusLine('Writing the plan…', '0:02', { mark: true })}</div></div>
+  { id: 'plan-thinking', group: 'Making an app', title: 'Plan, arriving', note: 'Questions land first (about 1.8 s) so answering starts while the plan is still being written, and Make it says so. Short answers are chips; real-length answers are full-width rows.',
+    render: (c) => frame(c, homeUnder(c), { overlay: flowSheet(c, `<div class="w-pad"><div class="t-title1">Here’s the plan</div>${said('A timer for my pour-over recipe')}</div>
 <div class="w-sec-h">A few choices</div><div class="w-group">${list([question('Which brewer do you use?', BREWERS), questionRows('When a step ends', STEP_END, { sel: 3 })])}</div>
 <div class="w-sec-h">What I’ll make</div><div class="w-group"><div class="w-list" style="padding:16px">${['86%', '64%'].map((w, i) => `<div class="w-skel" style="height:12px;width:28%;margin-top:${i ? 22 : 0}px"></div><div class="w-skel" style="height:16px;width:${w};margin-top:8px"></div>`).join('')}</div></div>`,
-      { head: sheetHead(c, { back: true }) }) }) },
+      { head: sheetHead(c, { back: true }), actions: btn('Writing the plan…', 'ember') }) }) },
   { id: 'plan', group: 'Making an app', title: 'Plan, answering', note: 'Answers run to 40 characters, so they are radio rows. An answered question folds to one line (“Brewer · V60”, tap to reopen) to keep the plan in view. “Decide for me” is picked by default.',
     render: (c) => frame(c, homeUnder(c), { overlay: flowSheet(c, `<div class="w-pad"><div class="t-title1">Here’s the plan</div>${said('A timer for my pour-over recipe')}</div>
 <div class="w-sec-h">A few choices</div><div class="w-group">${list([answered('Brewer', 'V60'), questionRows('When a step ends', STEP_END, { sel: 0 })])}</div>
@@ -1459,13 +1463,13 @@ function historyBody(c, { expanded = -1, currentIndex = 0 } = {}) {
 
 function customizeSheet(c) {
   const app = { ...APPS.water, tint: 'ocean' };
-  const sw = TOKENS.tints.map(([n]) => `<span class="w-swatch tint-${n}${n === app.tint ? ' sel' : ''}" aria-label="${n}"></span>`).join('');
-  const glyphs = GLYPHS_FOR_SHEET.map((n) => `<span class="w-glyph${n === app.icon ? ' sel' : ''}">${icon(n, 24, 2)}</span>`).join('');
-  return frame(c, homeUnder(c), { overlay: flowSheet(c, `<div class="w-pad"><div class="t-title2">Customize tile</div></div>
-<div style="display:flex;flex-direction:column;align-items:center;margin-top:18px">${tile(app, { size: 96, label: false })}<div class="t-headline" style="margin-top:10px">Water Counter</div></div>
-<div class="w-sec-h">Tint</div><div class="w-pad"><div class="w-swatches">${sw}</div></div>
-<div class="w-sec-h">Glyph</div><div class="w-pad"><div class="w-search" style="background:var(--w-sheet-group)">${icon('search', 18, 2.2)}<span class="ph" style="color:var(--w-text2)">Search 147 glyphs</span></div><div class="w-glyphs">${glyphs}</div></div>`,
-  { head: sheetHead(c), actions: btn('Done', 'ink') }) });
+  const sw = TOKENS.tints.map(([n]) => `<span class="w-swatch tint-${n}${n === app.tint ? ' sel' : ''}" aria-label="${n}"><span>${n === app.tint ? icon('check', 20, 2) : ''}</span></span>`).join('');
+  const glyphs = GLYPHS_FOR_SHEET.map((n) => `<span class="w-glyph${n === app.icon ? ` sel tint-${app.tint}` : ''}">${icon(n, 24, 2)}</span>`).join('');
+  const head = `<div class="w-sheet-head"><div class="t-title2">Customize tile</div>${closeBtn()}</div>`;
+  return frame(c, homeUnder(c), { overlay: flowSheet(c, `<div style="display:flex;justify-content:center;margin-top:8px">${tile(app, { size: 96, label: false })}</div>
+<div class="w-sec-h">Colour</div><div class="w-pad"><div class="w-swatches">${sw}</div></div>
+<div class="w-sec-h">Glyph</div><div class="w-pad"><div class="w-search" style="background:var(--w-sheet-group)"><span class="ph" style="color:var(--w-text2)">Search glyphs</span></div><div class="w-glyphs">${glyphs}</div></div>`,
+  { head }) });
 }
 const GLYPHS_FOR_SHEET = ['glass-water', 'droplet', 'coffee', 'cup-soda', 'waves', 'umbrella', 'cloud-rain', 'snowflake', 'thermometer', 'heart-pulse', 'activity', 'pill', 'timer', 'alarm-clock', 'hourglass', 'calendar', 'calendar-check', 'bell', 'target', 'trophy', 'star', 'flag', 'leaf', 'sprout'];
 

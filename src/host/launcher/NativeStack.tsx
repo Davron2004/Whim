@@ -3,7 +3,8 @@
  * D6; spec launcher-screen-exits "Pushed shell screens sit on the native stack"). Home is the root;
  * Settings, Advanced, AI features, History and Report are pushed over it. The platform draws every
  * transition: iOS gives the edge and content-area swipe and the header back (with its long-press
- * menu), Android its header back and predictive back. Whim draws none of it.
+ * menu), Android its header back and a plain pop on system back, with no preview of the screen under
+ * it: the classic `ScreenStack` doesn't follow the back gesture's progress. Whim draws none of it.
  *
  * `LauncherRoot`'s machine stays the one source of truth: the entries are rendered from its state,
  * and every native pop writes back to it through the popped entry's `onLeave`, the same handler the
