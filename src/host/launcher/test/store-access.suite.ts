@@ -464,6 +464,14 @@ export async function runStoreAccessTests(h: Harness): Promise<void> {
     h.eq((await access.history(orig)).map(s => s.prompt), ['p2', 'p1'], 'update snapshots onto the same lineage (history grows)');
   });
 
+  await h.test('names: an app an older build installed without a name takes the one a change delivers', async () => {
+    const { index, access } = harnessAccess();
+    const app = await access.install({ id: 'wc', name: 'WC', record: REC('wc'), bundleSource: 'V1', prompt: 'p1' });
+    index.put({ ...app, name: ' ' });
+    await access.update(app, { record: { ...REC('wc'), name: 'Water Counter' }, bundleSource: 'V2', prompt: 'make it blue' });
+    h.eq(index.get('wc')?.name, 'Water Counter', 'the delivered name, never one made from the change’s words');
+  });
+
   // §35 install/update write schema.json exactly when the record declares a schema (the file the
   // history annotation diffs, `history-logic.ts#annotationBetween`)
   const EMPTY_SCHEMA = { schemaVersion: 1 as const, collections: {} };

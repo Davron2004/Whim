@@ -10,12 +10,19 @@ TBD - created by archiving change launcher-shell. Update Purpose after archive.
 The host SHALL maintain a persistent record for every installed mini-app — identity, display
 name, the host-held manifest and schema artifact (#41 D4: never the bundle's
 self-description), a reference to its versioned bundle, and an example flag — and the set of
-installed apps MUST survive a full process kill and relaunch.
+installed apps MUST survive a full process kill and relaunch. An app delivered with a blank name
+SHALL be recorded under a name made from the person's description, else "Your app", so every
+surface that shows or announces an app has a name for it.
 
 #### Scenario: Installed apps survive a restart
 
 - **WHEN** the user has installed apps, force-stops the host, and relaunches it
 - **THEN** the launcher lists the same apps with the same names, labels, and working launch
+
+#### Scenario: An app delivered without a name gets one
+
+- **WHEN** a new app described as "a tea timer" is delivered with a blank name
+- **THEN** its tile, its screen-reader label and its menu title read "Tea timer"
 
 #### Scenario: The realm is bound to the record, not the bundle's claims
 

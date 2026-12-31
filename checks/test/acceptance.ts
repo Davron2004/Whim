@@ -551,6 +551,18 @@ async function testManifestExtraction(): Promise<void> {
     assert(r.manifest?.initial === 'Home', `expected manifest.initial "Home", got ${String(r.manifest?.initial)}`);
   });
 
+  await test('manifest: a blank name draws one blank_name warning at its line, and the manifest is still extracted', () => {
+    const named = appSource("[]");
+    const blank = named.replace(/name: '[^']*'/, "name: '  '");
+    assert(blank !== named, 'sanity: the blank source differs from the named one');
+    const r = runStaticChecks(blank);
+    const d = assertHasKind(r, 'blank_name');
+    assert(d.severity === 'warning' && d.symbol === 'name', `a warning naming the field, got ${d.severity} on ${String(d.symbol)}`);
+    assert(blank.split('\n')[d.line - 1].includes("name: '  '"), `at the name's own line, got ${d.line}`);
+    assert(r.diagnostics.every((x) => x.severity !== 'error') && r.manifest?.name === '  ', 'no error, and the manifest is there');
+    assert(runStaticChecks(named).diagnostics.every((x) => x.kind !== 'blank_name'), 'a named app draws none');
+  });
+
   await test('manifest: a deprecated tileColor is ignored: the same manifest and diagnostics as without it', () => {
     const plain = appSource("[]");
     const declaring = plain.replace('capabilities: [],', "capabilities: [], tileColor: '#0369a1',");

@@ -113,7 +113,14 @@ SHALL produce no manifest diagnostic in the pure checker library. A duplicated
 value is not statically analyzable (spread, call result, imported identifier indirection)
 SHALL produce an error diagnostic. The extracted manifest SHALL be included in the report
 whenever extraction succeeds — including on otherwise-failing reports — as the
-harness-side source of the app record.
+harness-side source of the app record. A `name` that is a literal but blank SHALL draw a
+warning diagnostic naming the field, and the manifest SHALL still be extracted.
+
+#### Scenario: A blank name draws a warning
+
+- **WHEN** the source declares `name: '  '`
+- **THEN** the report carries a blank-name warning with a hint asking for a short name, no error, and
+  the extracted manifest
 
 #### Scenario: Computed capabilities rejected
 

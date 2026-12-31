@@ -26,6 +26,7 @@ import type { VersionStore, Snapshot, SnapshotContent, Declaration, Pin, FileCha
 import type { AppManifest, AppRecord } from '../bridge/contract';
 import type { SchemaArtifact } from '../storage-engine/contract';
 import { AppIndex, InstalledApp } from './app-index';
+import { appNameFrom } from './app-name';
 import { parsePromptEnvelope } from './prompt-envelope';
 import { assignedTile, copyTile, declaredTile, resolveTileRequest, type TileRequest } from './tile-identity';
 import { DataCopyError, type CopyStorage } from '../storage-engine/copy-contract';
@@ -189,6 +190,11 @@ function versionRecord(current: AppRecord, declared: VersionDeclaration | null):
     manifest: declared.manifest,
     ...(declared.schemaArtifact != null ? { schemaArtifact: declared.schemaArtifact } : {}),
   };
+}
+
+/** `record`, called `name` when it carries no name of its own. */
+function named(record: AppRecord, name: string): AppRecord {
+  return record.name.trim() === '' ? { ...record, name } : record;
 }
 
 /** `value` as JSON with every object's keys sorted, so two records that say the same compare equal. */
@@ -355,7 +361,8 @@ export class StoreAccess {
    * history from day one), then write the index entry. Store first, index second (D1: the store
    * is the source of truth). Used by first-run seeding (D7) and the generation flow. An id an app
    * already uses is refused with `AppIdTakenError` before anything is written: a second install would
-   * add its code to that app's history and replace its record.
+   * add its code to that app's history and replace its record. A blank name is replaced by one made
+   * from the prompt (`appNameFrom`), so no installed app is without one.
    */
   async install(spec: InstallSpec): Promise<InstalledApp> {
     return this.serial(spec.id, async () => {
@@ -364,15 +371,16 @@ export class StoreAccess {
       this.repoLineage.set(spec.id, 'main');
       // Assigned against the index as it is NOW, with no await before the write below, so two
       // installs landing together cannot both take the same free tint.
-      const others = this.index.list().filter((app) => app.id !== spec.id);
-      const request = spec.tile ?? { kind: 'assign', declared: declaredTile(spec.record.manifest, spec.id, spec.name) };
+      const others = this.index.list();
+      const name = appNameFrom([spec.name, spec.record.name], parsePromptEnvelope(spec.prompt).text);
+      const request = spec.tile ?? { kind: 'assign', declared: declaredTile(spec.record.manifest, spec.id, name) };
       const tile = resolveTileRequest(request, others);
       const entry: InstalledApp = {
         id: spec.id,
-        name: spec.name,
+        name,
         example: spec.example,
         createdAt: this.now(),
-        record: spec.record,
+        record: named(spec.record, name),
         lineageId: 'main',
         tint: tile.tint,
         icon: tile.icon,
@@ -403,12 +411,14 @@ export class StoreAccess {
       await this.store.snapshot(repo, versionFiles(spec), spec.prompt);
       // `name` is deliberately NOT refreshed from `spec.record.name` here (they can differ —
       // `mapWireRecord` sets `record.name = wire.name`): a rebuild leaves the name the app has on
-      // the grid as it was. Pinned: store-access.suite.ts §34.
+      // the grid as it was. Pinned: store-access.suite.ts §34. Only an app an older build installed
+      // without a name takes one here.
       // Read again after the snapshot, so a tile chosen while it ran is kept. `remove` shares this
       // `serial` section, so the record cannot have gone in between.
       const current = this.indexed(app);
       const { tint, icon } = assignedTile(current);
-      const updated: InstalledApp = { ...current, record: spec.record, tint, icon };
+      const name = appNameFrom([current.name, spec.record.name]);
+      const updated: InstalledApp = { ...current, name, record: named(spec.record, name), tint, icon };
       this.index.put(updated);
       return updated;
     });

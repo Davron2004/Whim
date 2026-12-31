@@ -91,6 +91,7 @@ export type Severity = 'error' | 'warning';
  *      - `manifest_not_static` — missing/duplicated `defineApp` default export, or a
  *                                manifest field that isn't a literal (req "app manifest is
  *                                extracted statically, literal-only")
+ *      - `blank_name`          — WARNING: `name` is a literal with no visible characters
  *      - `unresolved_screen`   — `initial` or a nav-call target names no declared screen
  *                                (req "Screen graph resolves statically")
  *      - `raw_timer`           — raw `setTimeout`/`setInterval`/`requestAnimationFrame`
@@ -120,6 +121,7 @@ export const DIAGNOSTIC_KINDS = [
   'prototype_pollution',
   'implicit_eval',
   'manifest_not_static',
+  'blank_name',
   'unresolved_screen',
   'raw_timer',
   // — verbatim-reused: capability directions (P4) —
