@@ -154,7 +154,8 @@ the runner SHALL NOT evaluate, compile, import, or otherwise execute any code su
 
 Tier-B assertions SHALL be evaluated only against the `RunObservation` — the normalized view of the
 synthetic-run report covering diagnostics, declared and reached screens, the syscall and cue invocation trace,
-and the containment verdict. Each assertion result SHALL record pass or fail together with the concrete
+the screen the app declares as its first, and the containment verdict. A `screen-reachable` target of `@entry` SHALL mean that first
+screen, whatever its name, and the loader SHALL reject any other target starting with `@`. Each assertion result SHALL record pass or fail together with the concrete
 observed value, never a bare boolean.
 
 #### Scenario: Unreachable declared screen fails its assertion
@@ -162,6 +163,11 @@ observed value, never a bare boolean.
 - **WHEN** a `screen-reachable` assertion names a screen the run observation lists as declared but never
   reached
 - **THEN** the assertion fails and the result names that screen and lists the screens actually reached
+
+#### Scenario: The first screen has the app's own name
+
+- **WHEN** a `screen-reachable` assertion targets `@entry` and the app opens on its declared first screen, `Today`
+- **THEN** the assertion passes, and the result names `Today`
 
 #### Scenario: Syscall assertion reads the recorded trace
 

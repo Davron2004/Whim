@@ -16,6 +16,7 @@
  * module evaluates is required and gates the case verdict; `evals/tiers/case.ts`'s
  * `computeCaseVerdict` already implements that as `.every(...)` over `tierB.assertions`.
  */
+import { ENTRY_SCREEN_TARGET } from './contract';
 import type { EvalAssertion, RunObservation, TierBAssertionResult } from './contract';
 
 /** Evaluates one `EvalAssertion` against one `RunObservation`. Pure function of its two inputs —
@@ -57,14 +58,18 @@ function missingTarget(assertion: EvalAssertion, context: unknown): TierBAsserti
 }
 
 /** Spec "Unreachable declared screen fails its assertion": the result names the target screen and
- *  lists the screens actually reached. */
+ *  lists the screens actually reached. `@entry` stands for the app's own first screen, which generated
+ *  apps name as they like (#59); an app that declares none has not reached it. */
 function evaluateScreenReachable(assertion: EvalAssertion, observation: RunObservation): TierBAssertionResult {
   if (assertion.target === undefined) {
     return missingTarget(assertion, { reachedScreens: observation.reachedScreens });
   }
   const expected = assertion.expected ?? true;
-  const reached = observation.reachedScreens.includes(assertion.target);
-  const observed = { target: assertion.target, reachedScreens: observation.reachedScreens };
+  const { entryScreen, reachedScreens } = observation;
+  const isEntry = assertion.target === ENTRY_SCREEN_TARGET;
+  const screen = isEntry ? entryScreen : assertion.target;
+  const reached = screen !== undefined && reachedScreens.includes(screen);
+  const observed = { target: assertion.target, ...(isEntry ? { entryScreen: entryScreen ?? null } : {}), reachedScreens };
   return reached === expected ? pass(assertion, observed) : fail(assertion, observed);
 }
 

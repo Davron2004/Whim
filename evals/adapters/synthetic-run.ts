@@ -11,6 +11,7 @@
  * itself (`fix/redaction-tier-results`, restoring the "ONLY module" invariant this docstring
  * asserts).
  */
+import { runStaticChecks } from '../../checks';
 import { SynthRunSession, createRunCandidate } from '../../synthrun';
 import type { RunReport } from '../../synthrun/contract';
 import type { ContainmentVerdict, Diagnostic, RunObservation } from '../contract';
@@ -24,13 +25,18 @@ export { SynthRunSession, createRunCandidate };
  * than collapsing it — `null` becomes `authenticated: false`, which is exactly the untrusted
  * vantage Tier A already refuses to pass (`tier-a.ts`'s `containmentTrusted = authenticated &&
  * contained`).
+ *
+ * The report doesn't say which screen the app declares as its first, so that is read from `source`, the
+ * candidate the report is about, by the checker that reads every manifest.
  */
-export function observationFromRunReport(caseId: string, report: RunReport): RunObservation {
+export function observationFromRunReport(caseId: string, report: RunReport, source: string): RunObservation {
+  const entryScreen = runStaticChecks(source).manifest?.initial;
   return {
     caseId,
     diagnostics: report.diagnostics.map(toDiagnostic),
     declaredScreens: report.screens.declared,
     reachedScreens: report.screens.visited,
+    ...(entryScreen === undefined ? {} : { entryScreen }),
     syscallsInvoked: entriesOfKind(report, 'syscall'),
     cuesInvoked: entriesOfKind(report, 'cue'),
     containment: toContainmentVerdict(report.contained),

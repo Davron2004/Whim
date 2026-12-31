@@ -127,7 +127,7 @@ export async function runEvalSet(opts) {
       const runCandidate = createRunCandidate(session);
       for (const { evalCase, source } of toEvaluate) {
         const runReport = await runCandidate(source, { appId: evalCase.caseId });
-        const observation = observationFromRunReport(evalCase.caseId, runReport);
+        const observation = observationFromRunReport(evalCase.caseId, runReport, source);
         const tierA = evaluateTierA(source, observation);
         const failed = tierAFailed(tierA);
         const tierB = evaluateTierB({ assertions: evalCase.assertions ?? [], observation, tierAFailed: failed });

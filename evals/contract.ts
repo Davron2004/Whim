@@ -34,6 +34,10 @@ export const ASSERTION_KINDS = [
 
 export type AssertionKind = (typeof ASSERTION_KINDS)[number];
 
+/** The `screen-reachable` target that means the app's own first screen, whatever it is called. A target
+ *  starting with `@` is reserved, so the loader refuses any other. */
+export const ENTRY_SCREEN_TARGET = '@entry';
+
 /**
  * A Tier-B spec: inert data, never code (D5). `english` is mandatory and carried verbatim into
  * failure output. `target` names the screen/syscall/cue/diagnostic kind the assertion checks,
@@ -84,6 +88,8 @@ export interface RunObservation {
   readonly diagnostics: readonly Diagnostic[];
   readonly declaredScreens: readonly string[];
   readonly reachedScreens: readonly string[];
+  /** The screen the app declares as its `initial`; absent when the source states none statically. */
+  readonly entryScreen?: string;
   readonly syscallsInvoked: readonly string[];
   readonly cuesInvoked: readonly string[];
   readonly containment: ContainmentVerdict;

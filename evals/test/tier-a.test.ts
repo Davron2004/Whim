@@ -91,12 +91,13 @@ section('synthetic-run adapter: normalizes a recorded report fixture (design D6)
 {
   const reportPath = join(repoRoot, 'evals', 'test', 'fixtures', 'synthetic-run-report.json');
   const report = JSON.parse(readFileSync(reportPath, 'utf8'));
-  const observation = observationFromRunReport('adapter-fixture', report);
+  const observation = observationFromRunReport('adapter-fixture', report, readFileSync(join(repoRoot, 'fixtures', 'water-counter.app.tsx'), 'utf8'));
   eq('the recorded RunReport fixture normalizes into the pinned RunObservation shape', observation, {
     caseId: 'adapter-fixture',
     diagnostics: [],
     declaredScreens: ['Home'],
     reachedScreens: ['Home'],
+    entryScreen: 'Home',
     syscallsInvoked: ['storage.kv.get', 'storage.kv.set', 'storage.kv.set'],
     cuesInvoked: [],
     containment: { authenticated: true, contained: true },
@@ -113,7 +114,7 @@ section(
 {
   const reportPath = join(repoRoot, 'evals', 'test', 'fixtures', 'synthetic-run-report-breach.json');
   const report = JSON.parse(readFileSync(reportPath, 'utf8'));
-  const observation = observationFromRunReport('contained-false', report);
+  const observation = observationFromRunReport('contained-false', report, '');
   eq(
     'RunReport.contained === false maps to an authenticated, NOT-contained verdict',
     observation.containment,
@@ -124,7 +125,7 @@ section(
 {
   const reportPath = join(repoRoot, 'evals', 'test', 'fixtures', 'synthetic-run-report-unobserved.json');
   const report = JSON.parse(readFileSync(reportPath, 'utf8'));
-  const observation = observationFromRunReport('contained-null', report);
+  const observation = observationFromRunReport('contained-null', report, '');
   check(
     'RunReport.contained === null maps to an un-authenticated verdict',
     observation.containment.authenticated === false,

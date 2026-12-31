@@ -29,6 +29,9 @@ WHIM_EVAL_SET=<path> node evals/cli.mjs run --source-dir <dir>
 supplied is the correct behavior, not a rough edge — it is what keeps a holdout set from ever
 being loaded by accident.
 
+A `screen-reachable` assertion names a screen, or `@entry` for the app's first screen whatever it is called. Use `@entry` unless the
+prompt itself names the screen: generated apps call it `Today`, `Dashboard` or `Main` as often as `Home`.
+
 ### Sourcing candidates
 
 `run` needs exactly one of:
