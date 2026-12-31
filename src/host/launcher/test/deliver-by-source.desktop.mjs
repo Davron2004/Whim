@@ -241,6 +241,28 @@ ${LEDGER_ERROR}
 function Home(): never { throw new LedgerError('Alice owes 40'); }
 export default defineApp({ name: 'Breaks at once', initial: 'Home', screens: { Home }, capabilities: [] });
 `);
+// A real TypeError at each place an app's own code can throw uncaught after it has painted.
+const THROWS_TYPE_ERRORS = await bundleSource(`import { defineApp, Screen, Button, interval, useState } from 'vc-sdk';
+const total = (trip: any) => trip.alice.total;
+function Home() {
+  const [ticking, setTicking] = useState(false);
+  interval(() => { setTicking(false); total({}); }, 10, { running: ticking });
+  return <Screen>
+    <Button label="Handler" onPress={() => { total({}); }} />
+    <Button label="Interval" onPress={() => setTicking(true)} />
+    <Button label="Timeout" onPress={() => { setTimeout(() => total({}), 0); }} />
+    <Button label="Frame" onPress={() => { requestAnimationFrame(() => total({})); }} />
+    <Button label="Not an error" onPress={() => { throw 'Alice owes 40'; }} />
+  </Screen>;
+}
+export default defineApp({ name: 'Throws', initial: 'Home', screens: { Home }, capabilities: [] });
+`);
+const THROWS_WHILE_LOADING = await bundleSource(`import { defineApp, Screen } from 'vc-sdk';
+const trips: any = {};
+const total = trips.alice.total;
+function Home() { return <Screen>{total}</Screen>; }
+export default defineApp({ name: 'Throws at once', initial: 'Home', screens: { Home }, capabilities: [] });
+`);
 const INPUT_AT_THE_BOTTOM = await bundleSource(`import { defineApp, Screen, Stack, Text, TextInput, useState } from 'vc-sdk';
 function Home() {
   const [note, setNote] = useState('');
@@ -258,8 +280,9 @@ const realmPage = await writePage('realm', buildOuterHtml({
 /** Deliver `source` (with `theme`) into a fresh realm and wait for its first paint. `relayed()`
  *  is every frame the outer page handed RN, as RN would parse it; `realm()` is the sandbox frame.
  *  `window.__realmPaints` (outer page) keeps every raw `paint` message a realm posted to it. */
-async function openRealm(browser, source, theme, viewport = { width: 400, height: 2000 }) {
+async function openRealm(browser, source, theme, viewport = { width: 400, height: 2000 }, prepare = async () => {}) {
   const page = await browser.newPage({ viewport });
+  await prepare(page);
   await page.addInitScript(() => {
     if (window.top !== window) return; // the outer page only: the realm keeps the loader's own stub
     const frames = [];
@@ -293,6 +316,16 @@ async function errorFramesSettled(relayed) {
   };
 }
 
+/** What WebKit does to every uncaught error of an opaque-origin document, in any engine: the realm's
+ *  `error` event says "Script error." and carries no error object. */
+async function muteErrorsAsWebKit(page) {
+  await page.addInitScript(() => {
+    if (window.top === window) return;
+    Object.defineProperty(ErrorEvent.prototype, 'error', { get: () => null, configurable: true });
+    Object.defineProperty(ErrorEvent.prototype, 'message', { get: () => 'Script error.', configurable: true });
+  });
+}
+
 /** The Screen's resolved padding, and whether the inset reached anything a mini-app can read. */
 function screenAndReachableInset() {
   const screen = document.getElementById('whim-root')?.firstElementChild;
@@ -306,6 +339,31 @@ function screenAndReachableInset() {
 }
 
 const rgb = (hex) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+
+/** An uncaught error names its class whether the engine hands over the error object (Chromium) or
+ *  withholds it (WebKit, so every iPhone), and its message leaves the realm in neither case. */
+async function errorClassChecks(browser, checks, detail) {
+  for (const [engine, prepare] of [['', undefined], [', error object withheld', muteErrorsAsWebKit]]) {
+    const runtime = (name) => ({ kind: 'error', trusted: true, payload: { where: 'runtime', name } });
+    for (const [button, name] of [
+      ['Handler', 'TypeError'], ['Interval', 'TypeError'], ['Timeout', 'TypeError'], ['Frame', 'TypeError'], ['Not an error', 'NonError'],
+    ]) {
+      const { page, relayed, realm } = await openRealm(browser, THROWS_TYPE_ERRORS, undefined, undefined, prepare);
+      await realm().getByText(button).click();
+      const { errors, leaked } = await errorFramesSettled(relayed);
+      const check = `uncaught error class: ${button}${engine}`;
+      checks[check] = isDeepStrictEqual(errors, [runtime(name)]) && !leaked;
+      detail[check] = `errors=${JSON.stringify(errors)} message-leaked=${leaked}`;
+      await page.close();
+    }
+    const { page, relayed } = await openRealm(browser, THROWS_WHILE_LOADING, undefined, undefined, prepare);
+    const { errors } = await errorFramesSettled(relayed);
+    const check = `uncaught error class: while loading${engine}`;
+    checks[check] = isDeepStrictEqual(errors.map((f) => [f.trusted, f.payload.where, f.payload.name]), [[true, 'runtime', 'TypeError'], [true, 'bundle', 'TypeError']]);
+    detail[check] = `errors=${JSON.stringify(errors)}`;
+    await page.close();
+  }
+}
 
 async function realmChecks(browser) {
   const checks = {};
@@ -326,6 +384,8 @@ async function realmChecks(browser) {
     detail['render error before paint'] = `errors=${JSON.stringify(errors)} message-leaked=${leaked}`;
     await page.close();
   }
+
+  await errorClassChecks(browser, checks, detail);
 
   // tip-splitter's Screen pads with the lg token (20px). The loader sanitizes what the host sent,
   // and installs the rest of the theme as the global the SDK reads its colours from.
