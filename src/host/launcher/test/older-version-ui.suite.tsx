@@ -90,6 +90,7 @@ const describeWords = async (tree: Tree, words: string) => {
 };
 
 /** Every place a change starts, up to the moment its words are sent. */
+const WHIM_SHEET = 'the Whim sheet inside the running app';
 const ENTRIES: readonly { from: string; inApp?: true; words?: string; ask: (tree: Tree) => Promise<void> }[] = [
   {
     from: 'the tile menu’s Change it',
@@ -113,7 +114,7 @@ const ENTRIES: readonly { from: string; inApp?: true; words?: string; ask: (tree
     },
   },
   {
-    from: 'the Whim sheet inside the running app',
+    from: WHIM_SHEET,
     inApp: true,
     ask: async (tree) => {
       await openTipSplitter(tree);
@@ -247,8 +248,17 @@ export async function runOlderVersionUiTests(h: Harness): Promise<void> {
         if (inApp) {
           h.eq([runningApp(tree).props.installedApp.id, toastOf(tree)], [TIPS, { message: copyReadyTitle(NAMES[TIPS]), action: COPY.actionOpen }], 'the app still runs, and a toast says the copy is ready');
           h.eq(orbState(tree), COPY.orbStateFinished, 'with the orb’s dot: another app finished, not a newer version of this one');
-          await pressToastAction(tree);
+          if (from === WHIM_SHEET) {
+            // The toast is missed: the sheet still says what the dot is for.
+            await dismissToast(tree);
+            await openSheet(tree);
+            h.ok(!textOf(sheetModal(tree)).includes(COPY.whimSheetNewVersion), 'no newer version of the app that runs is claimed');
+            await press(button(tree, `${copyReadyTitle(NAMES[TIPS])}, ${COPY.actionOpen}`));
+          } else {
+            await pressToastAction(tree);
+          }
           await waitFor(() => runningApp(tree).props.installedApp.id === copy.id, 'the copy to open');
+          h.eq(orbState(tree), '', 'and it opens with no dot: nothing finished over it');
         } else {
           const ready = tree.root.findByType(ReadyPage);
           h.eq([ready.props.app.id, textOf(ready).includes(COPY.readyOnHome)], [copy.id, true], 'Ready shows the copy: it is new on the home screen');

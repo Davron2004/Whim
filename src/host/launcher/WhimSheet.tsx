@@ -6,7 +6,9 @@
  * - the app's 40 pt tile, its name and "Version N · changed <when>" for the version that is running;
  * - "New version ready · Reload" on top while a newer version than the running one is current, and
  *   "See why" while a change of the app has failed and none is being made: the orb's `danger` dot as a
- *   row that stays after the failed-change toast has gone, opening the same Failure page;
+ *   row that stays after the failed-change toast has gone, opening the same Failure page. Another app
+ *   that finished over this one (a changed copy of it) has its row there too: "Your copy of Pour Timer
+ *   is ready · Open", the orb's `ember` dot as a row. The dot is never without a row that explains it;
  * - the "What should change?" send area, with its 32 pt `ember` arrow inside its trailing edge, or,
  *   while a change of the app is being made, "Changing…" and Stop the change in its place;
  * - History, Report a problem and Back to your apps.
@@ -62,6 +64,11 @@ export interface WhimSheetProps {
   /** That change goes onto a copy of the app, which is what is being made. */
   copying?: boolean;
   onStopChange: () => void;
+  /** Another app finished while this launch ran, a changed copy of this one among them: the words that
+   *  say so. The row stays as long as the orb's `ember` dot it explains. */
+  finished?: string;
+  /** Opens that app. */
+  onOpenFinished: () => void;
   /** A change of this app failed while this launch ran: the See why row shows, unless a newer change
    *  is being made (`changing`), the same state that gives the orb its `danger` dot. */
   failedChange: boolean;
@@ -168,6 +175,8 @@ export function WhimSheet({
   changing,
   copying = false,
   onStopChange,
+  finished,
+  onOpenFinished,
   failedChange,
   onSeeWhy,
   text,
@@ -198,7 +207,7 @@ export function WhimSheet({
           </Text>
         </View>
       </View>
-      {newVersion || seeWhy ? (
+      {newVersion || seeWhy || finished !== undefined ? (
         <GroupedSection on="sheet">
           {newVersion ? (
             <GroupedRow title={COPY.whimSheetNewVersion} trailing={{ kind: 'value', text: COPY.actionReload }} onPress={onReload} />
@@ -206,6 +215,9 @@ export function WhimSheet({
           {seeWhy ? (
             <GroupedRow dot="danger" title={COPY.changeFailedToast} trailing={{ kind: 'value', text: COPY.toastSeeWhy }} onPress={onSeeWhy} />
           ) : null}
+          {finished === undefined ? null : (
+            <GroupedRow title={finished} trailing={{ kind: 'value', text: COPY.actionOpen }} onPress={onOpenFinished} />
+          )}
         </GroupedSection>
       ) : null}
       {changing ? (

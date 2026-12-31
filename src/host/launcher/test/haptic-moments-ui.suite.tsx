@@ -37,7 +37,7 @@ const failure = (announce?: FailureAnnouncement, onRetry?: () => void) => (
   <FailurePage kind="couldnt-run" reason="It didn't work" diagnostics={[]} rephraseHelps={false} changing={false} onChange={() => {}} onRetry={onRetry} announce={announce} />
 );
 const whimSheet = (onSend: () => void) => (
-  <WhimSheet app={APP} version={null} newVersion={false} changing={false} onStopChange={() => {}} failedChange={false} onSeeWhy={() => {}} text="Make it blue" onChangeText={() => {}} onSend={onSend} onReload={() => {}} onHistory={() => {}} onReport={() => {}} onExit={() => {}} />
+  <WhimSheet app={APP} version={null} newVersion={false} changing={false} onStopChange={() => {}} onOpenFinished={() => {}} failedChange={false} onSeeWhy={() => {}} text="Make it blue" onChangeText={() => {}} onSend={onSend} onReload={() => {}} onHistory={() => {}} onReport={() => {}} onExit={() => {}} />
 );
 const changePlan = (onMake: () => void) => {
   const screen = withPlan(withQuestions(planStep(describeStep(APP, 'Make it blue')), []), { rewrittenPrompt: 'Make it blue', plan: [{ label: 'Colour', text: 'Blue' }] });
