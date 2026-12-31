@@ -11,36 +11,27 @@
 import { build } from 'esbuild';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
-import fs from 'node:fs';
-import { declaredRuntimePackages } from './build.mjs';
+import { serverBundleTarget } from './build.mjs';
 import { nodeTarget } from '../scripts/lib/node-major.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const entry = path.join(here, 'src', 'waitlist', 'cli.ts');
-const outfile = path.join(here, `.waitlist-cli.${process.pid}.tmp.mjs`);
+const bundle = serverBundleTarget('waitlist-cli', here);
 
 // The server's declared runtime packages stay external, as in the production bundle
 // (`server/build.mjs`): pino and @google-cloud/firestore are CJS that cannot bundle into ESM.
 await build({
   entryPoints: [entry],
-  outfile,
+  ...bundle,
   bundle: true,
   platform: 'node',
   format: 'esm',
   target: nodeTarget(),
-  external: ['node:*', ...declaredRuntimePackages(here)],
   logLevel: 'warning',
 });
 
-const cleanup = () => { fs.rmSync(outfile, { force: true }); };
-process.on('exit', cleanup);
-
-try {
-  const { waitlistMain } = await import(pathToFileURL(outfile));
-  const result = await waitlistMain(process.argv.slice(2), process.env);
-  process.stdout.write(result.stdout);
-  process.stderr.write(result.stderr);
-  process.exitCode = result.exitCode;
-} finally {
-  cleanup();
-}
+const { waitlistMain } = await import(pathToFileURL(bundle.outfile));
+const result = await waitlistMain(process.argv.slice(2), process.env);
+process.stdout.write(result.stdout);
+process.stderr.write(result.stderr);
+process.exitCode = result.exitCode;

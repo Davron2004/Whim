@@ -14,27 +14,26 @@ import { build } from 'esbuild';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
-import { devBundleExternals } from './build.mjs';
+import { serverBundleTarget } from './build.mjs';
 import { nodeTarget } from '../scripts/lib/node-major.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const entry = path.join(here, 'src', 'loadtest', 'drive.ts');
-const outfile = path.join(here, `.loadtest-driver.${process.pid}.tmp.mjs`);
+const bundle = serverBundleTarget('loadtest-driver', here);
 
 await build({
   entryPoints: [entry],
-  outfile,
+  ...bundle,
   bundle: true,
   platform: 'node',
   format: 'esm',
   target: nodeTarget(),
-  external: devBundleExternals(here),
   logLevel: 'warning',
 });
 
 let exitCode = 1;
 try {
-  const drive = await import(pathToFileURL(outfile));
+  const drive = await import(pathToFileURL(bundle.outfile));
   const args = drive.parseArgs(process.argv.slice(2));
   console.error(`==> driving ${args.devices} device(s) against ${args.target} (cap ${args.cap}, line ${args.queueMax})`);
   const outcomes = await drive.runDevices(args.target, args.devices);
@@ -57,7 +56,5 @@ try {
 } catch (err) {
   console.error(`loadtest.mjs: ${err instanceof Error ? err.message : String(err)}`);
   exitCode = 1;
-} finally {
-  fs.rmSync(outfile, { force: true });
 }
 process.exit(exitCode);

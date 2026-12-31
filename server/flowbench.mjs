@@ -1,28 +1,26 @@
 import { build } from 'esbuild';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
-import fs from 'node:fs';
-import { devBundleExternals } from './build.mjs';
+import { serverBundleTarget } from './build.mjs';
 import { nodeTarget } from '../scripts/lib/node-major.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const entry = path.join(here, 'src', 'flowbench', 'drive.ts');
-const outfile = path.join(here, `.flowbench-driver.${process.pid}.tmp.mjs`);
+const bundle = serverBundleTarget('flowbench-driver', here);
 
 await build({
   entryPoints: [entry],
-  outfile,
+  ...bundle,
   bundle: true,
   platform: 'node',
   format: 'esm',
   target: nodeTarget(),
-  external: devBundleExternals(here),
   logLevel: 'warning',
 });
 
 let exitCode = 2;
 try {
-  const drive = await import(pathToFileURL(outfile));
+  const drive = await import(pathToFileURL(bundle.outfile));
   const args = drive.parseArgs(process.argv.slice(2));
   const report = await drive.runFlowBenchmark(args);
   if (args.jsonPath) drive.writeJsonReport(report, args.jsonPath);
@@ -31,7 +29,5 @@ try {
 } catch (error) {
   console.error(`flowbench.mjs: ${error instanceof Error ? error.message : String(error)}`);
   exitCode = 2;
-} finally {
-  fs.rmSync(outfile, { force: true });
 }
 process.exit(exitCode);

@@ -13,14 +13,13 @@ import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
-import fs from 'node:fs';
-import { devBundleExternals } from './build.mjs';
+import { serverBundleTarget } from './build.mjs';
 import { nodeTarget } from '../scripts/lib/node-major.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..');
 const entry = path.join(here, 'src', 'site', 'build.ts');
-const outfile = path.join(here, `.site-build.${process.pid}.tmp.mjs`);
+const bundle = serverBundleTarget('site-build', here);
 
 const USAGE = 'usage: node server/site.mjs build --out <dir>\n';
 
@@ -43,43 +42,38 @@ if (command !== 'build' || !outDir) {
 } else {
   await build({
     entryPoints: [entry],
-    outfile,
+    ...bundle,
     bundle: true,
     platform: 'node',
     format: 'esm',
     target: nodeTarget(),
-    external: devBundleExternals(here),
     logLevel: 'warning',
   });
 
-  try {
-    const { buildSite } = await import(pathToFileURL(outfile));
+  const { buildSite } = await import(pathToFileURL(bundle.outfile));
 
-    const runAssociationFiles = (stageDir) => {
-      const result = spawnSync(
-        process.execPath,
-        [path.join(repoRoot, 'scripts', 'release', 'run.mjs'), 'association-files', '--out', stageDir],
-        { cwd: repoRoot, stdio: 'inherit' },
-      );
-      return Promise.resolve({ exitCode: result.status === null ? 1 : result.status });
-    };
+  const runAssociationFiles = (stageDir) => {
+    const result = spawnSync(
+      process.execPath,
+      [path.join(repoRoot, 'scripts', 'release', 'run.mjs'), 'association-files', '--out', stageDir],
+      { cwd: repoRoot, stdio: 'inherit' },
+    );
+    return Promise.resolve({ exitCode: result.status === null ? 1 : result.status });
+  };
 
-    const result = await buildSite({
-      repoRoot,
-      env: process.env,
-      outDir: path.resolve(outDir),
-      runAssociationFiles,
-    });
+  const result = await buildSite({
+    repoRoot,
+    env: process.env,
+    outDir: path.resolve(outDir),
+    runAssociationFiles,
+  });
 
-    if (!result.ok) {
-      process.stderr.write(`site build failed: ${result.reason}\n`);
-      process.exitCode = 1;
-    } else if (result.associationState === 'present') {
-      console.log('association files: present');
-    } else {
-      console.log(`association files: absent (${result.missingPath}); app link verification stays PENDING`);
-    }
-  } finally {
-    fs.rmSync(outfile, { force: true });
+  if (!result.ok) {
+    process.stderr.write(`site build failed: ${result.reason}\n`);
+    process.exitCode = 1;
+  } else if (result.associationState === 'present') {
+    console.log('association files: present');
+  } else {
+    console.log(`association files: absent (${result.missingPath}); app link verification stays PENDING`);
   }
 }

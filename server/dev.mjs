@@ -19,29 +19,25 @@
 import { build } from 'esbuild';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
-import fs from 'node:fs';
-import { devBundleExternals } from './build.mjs';
+import { serverBundleTarget } from './build.mjs';
 import { nodeTarget } from '../scripts/lib/node-major.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const entry = path.join(here, 'src', 'main.ts');
-const outfile = path.join(here, `.dev-server.${process.pid}.tmp.mjs`);
+const bundle = serverBundleTarget('dev-server', here);
 
 await build({
   entryPoints: [entry],
-  outfile,
+  ...bundle,
   bundle: true,
   platform: 'node',
   format: 'esm',
   target: nodeTarget(),
-  external: devBundleExternals(here),
   logLevel: 'info',
 });
 
-// Import the bundle (starts the server). Cleanup on exit.
-const cleanup = () => { fs.rmSync(outfile, { force: true }); };
-process.on('exit', cleanup);
-process.on('SIGINT', () => { cleanup(); process.exit(0); });
-process.on('SIGTERM', () => { cleanup(); process.exit(0); });
+// Import the bundle (starts the server). A signal exits through `process.exit`, which removes it.
+process.on('SIGINT', () => { process.exit(0); });
+process.on('SIGTERM', () => { process.exit(0); });
 
-await import(pathToFileURL(outfile));
+await import(pathToFileURL(bundle.outfile));
