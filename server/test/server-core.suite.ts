@@ -643,8 +643,8 @@ async function testStubRewritePreservesFailMarker(): Promise<void> {
 /**
  * beta-1 fix-3 — under the stub, `/v1/rewrite` answers a prompt with no pipeline marker with a
  * canned plan and no model call, so the device's plan step (editing its fourth and later rows
- * included) runs without a key. Each clarify answer is named in a row, and reaches the rewritten
- * prompt a build is asked for. The answers are made from the stub clarify's own questions. RED
+ * included) runs without a key. Each clarify answer reaches the rewritten prompt a build is asked for,
+ * and no question becomes a plan row, as the real prompt requires (#171). The answers are made from the stub clarify's own questions. RED
  * before fix-3: a plain prompt went to the model, or to a 502 `rewrite_not_configured` without one.
  */
 async function testStubRewriteCannedPlan(): Promise<void> {
@@ -689,14 +689,12 @@ async function testStubRewriteCannedPlan(): Promise<void> {
   ];
   const answered = await rewrite(withoutModel, { prompt: 'a packing list', clarifications });
   const rows = answered?.plan ?? [];
-  const rowNaming = (question: string) => rows.find((row) => `${row.label} ${row.text}`.includes(question));
-  check('a delegated question is named in a row', rowNaming(delegated.question) !== undefined, JSON.stringify(rows));
-  const severalRow = rowNaming(several.question);
-  check('a question with several picks is named in a row carrying every pick', several.options.slice(0, 2).every((pick) => severalRow?.text.includes(pick)), JSON.stringify(severalRow));
-  const typedRow = rowNaming(typed.question);
-  check('a typed answer is named in a row with its pick and the user’s own words', typedRow !== undefined && typedRow.text.includes(typedPick) && typedRow.text.includes(ownWords), JSON.stringify(typedRow));
-  check('the answers reach the rewritten prompt a build is asked for', [...several.options.slice(0, 2), ownWords].every((part) => answered?.rewrittenPrompt.includes(part)), answered?.rewrittenPrompt);
-  check('the canned rows are all still there', rows.length >= 5 + clarifications.length, JSON.stringify(rows));
+  const naming = (clarification: Clarification): unknown[] => rows.filter((row) => `${row.label} ${row.text}`.includes(clarification.question));
+  eq('no row restates a delegated question, which is on the page beside the plan (#171)', naming(clarifications[0]!), []);
+  eq('nor one that was answered', clarifications.slice(1).flatMap(naming), []);
+  eq('the rows are the canned ones, whatever was asked', rows, (await rewrite(withoutModel, { prompt: 'a packing list' }))?.plan);
+  check('the answers reach the rewritten prompt a build is asked for', [...several.options.slice(0, 2), typedPick, ownWords].every((part) => answered?.rewrittenPrompt.includes(part)), answered?.rewrittenPrompt);
+  check('  ... where a delegated question stays open', answered?.rewrittenPrompt.includes(delegated.question) === false, answered?.rewrittenPrompt);
 }
 
 /** Every `data:` payload of an SSE response, read to its end and parsed as plain JSON — unlike
