@@ -269,6 +269,8 @@ async function testTruncationIsNotAPass(): Promise<void> {
   const outcome2 = await createRunStage(stubRunCandidate(truncatedWithDiag)).run({ source: 's', manifest: A_MANIFEST, build: { bundle: 'b' } });
   if (outcome2.contained) {
     eq('no duplicate run_truncated diagnostic is synthesized', outcome2.diagnostics.filter((d) => d.kind === 'run_truncated').length, 1);
+    const hint = outcome2.diagnostics[0]?.hint ?? '';
+    check('the model is told what to look for in the app, not the harness\'s own hint', hint !== 'h' && hint.includes('never settles'), hint);
   }
 
   // red-check: a clean, non-truncated report never gets a spurious run_truncated diagnostic.

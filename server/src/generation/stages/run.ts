@@ -52,6 +52,10 @@ function requireManifest(manifest: CheckedManifest | undefined): CheckedManifest
   return manifest;
 }
 
+/** What the repair turn is told about a run its time budget ended. */
+const OVERRUN_HINT =
+  'something in the app never settles: look for a loop that does not end, or state or storage written again on every render or on a short interval';
+
 /**
  * Adapts a bound `RunCandidate` (design D8) into the machine's `RunStage`. `signal`, when
  * provided, is forwarded verbatim to the harness's own `RunOptions.signal` — the harness disposes
@@ -104,7 +108,8 @@ export function createRunStage(runCandidate: RunCandidate): RunStage {
         return { contained: null, repairable: false, diagnostics: [], verdict: unobservedVerdict(report), phase: report.unobservedPhase ?? 'none', rerun };
       }
 
-      const diagnostics: Diagnostic[] = report.diagnostics.map(toWireDiagnostic);
+      // The harness's own `run_truncated` hint is for whoever runs the harness; this one is for the model.
+      const diagnostics: Diagnostic[] = report.diagnostics.map(toWireDiagnostic).map((d) => (d.kind === 'run_truncated' ? { ...d, hint: OVERRUN_HINT } : d));
 
       // Truncation is never a silent pass (spec "Truncation is not a pass"). The harness appends a
       // `run_truncated` diagnostic whenever its total budget fires; a report that says `truncated`
@@ -116,7 +121,7 @@ export function createRunStage(runCandidate: RunCandidate): RunStage {
           kind: 'run_truncated',
           severity: 'error',
           message: 'the run was stopped by its time budget before it had finished',
-          hint: 'look for work that keeps the app busy and never settles',
+          hint: OVERRUN_HINT,
         });
       }
 

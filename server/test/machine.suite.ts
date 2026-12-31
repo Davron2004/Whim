@@ -1106,21 +1106,20 @@ async function testRerunThatDeliversIsLogged(): Promise<void> {
 
 const OVERRAN: Diagnostic = { kind: 'run_truncated', severity: 'error', message: 'total wall-clock budget (45000ms) exceeded', hint: 'h' };
 
-/** One candidate whose run ends with `diagnostics`, with repairs left and a working repair scripted. */
-async function runEndingWith(diagnostics: Diagnostic[], sweepCap?: { actions: number; blocked: number }) {
+/** Candidates whose runs end with `endings`, one each, and after them one whose run is clean. */
+async function runEndingWith(endings: Diagnostic[][], sweepCap?: { actions: number; blocked: number }, bounds?: { repairAttempts: number }) {
+  const runs = [...endings, []];
   const model = new ScriptedModelClient(ROSTER, [
     planTurn([VALID_PLAN_JSON]),
     engineerTurn(['export default {}; // v1']),
-    repairTurn(['export default {}; // v2']),
+    ...endings.map((_, i) => repairTurn([`export default {}; // v${i + 2}`])),
   ]);
   const deps = baseDeps({
     model,
-    check: scriptedCheck([{ diagnostics: [], manifest: MANIFEST }, { diagnostics: [], manifest: MANIFEST }]),
-    build: scriptedBuild([{ ok: true, result: BUILD_RESULT }, { ok: true, result: BUILD_RESULT }]),
-    run: scriptedRun([
-      { contained: true, diagnostics, record: WIRE_RECORD, ...(sweepCap ? { sweepCap } : {}) },
-      { contained: true, diagnostics: [], record: WIRE_RECORD },
-    ]),
+    ...(bounds ? { bounds } : {}),
+    check: scriptedCheck(runs.map(() => ({ diagnostics: [], manifest: MANIFEST }))),
+    build: scriptedBuild(runs.map(() => ({ ok: true, result: BUILD_RESULT }))),
+    run: scriptedRun(runs.map((diagnostics) => ({ contained: true, diagnostics, record: WIRE_RECORD, ...(sweepCap ? { sweepCap } : {}) }))),
   });
   const trace: RunTrace = { generationIds: [], requestId: 'req-overrun' };
   const capture = captureLogs();
@@ -1130,27 +1129,35 @@ async function runEndingWith(diagnostics: Diagnostic[], sweepCap?: { actions: nu
   } finally {
     capture.stop();
   }
-  return { events, trace, capture, repairs: stageEvents(events, 'repair').length };
+  return { events, trace, capture, model, repairs: stageEvents(events, 'repair').length };
 }
 
-async function testAnOverrunFailsOnceAndACappedSweepDelivers(): Promise<void> {
-  section('machine — a run its time budget ended fails once with no repair; a capped sweep is delivered (#176)');
+async function testAnOverrunGetsOneRepairAndACappedSweepDelivers(): Promise<void> {
+  section('machine — a run its time budget ended gets one repair, then fails; a capped sweep is delivered (#176)');
 
-  const overrun = await runEndingWith([OVERRAN]);
+  const fixed = await runEndingWith([[OVERRAN]]);
+  eq('overrun, fixed: one repair, and the repaired app is delivered', [fixed.repairs / 2, fixed.events.at(-1)?.type], [1, 'result']);
+  const prompt = fixed.model.requests[2]?.request.messages.map((m) => m.content).join('\n') ?? '';
+  check('overrun, fixed: the repair prompt carries the overrun and its hint', prompt.includes('run_truncated') && prompt.includes(OVERRAN.hint));
+
+  const overrun = await runEndingWith([[OVERRAN], [OVERRAN]]);
   assertCompletedEnvelope('overrun', overrun.events);
   const terminal = overrun.events.at(-1);
   check('overrun: the terminal is a failure', terminal?.type === 'failure');
   if (terminal?.type === 'failure') {
     eq('overrun: the reason says it took too long', terminal.reason, EXPIRED_REASON);
-    eq('overrun: one candidate was tried', terminal.attempts, 1);
+    eq('overrun: two candidates were tried', terminal.attempts, 2);
   }
-  eq('overrun: no repair stage begins', overrun.repairs, 0);
+  eq('overrun: one repair, though two more are left', overrun.repairs / 2, 1);
   eq('overrun: the ledger code names the overrun', overrun.trace.failureCode, 'run_overran');
 
-  const withThrow = await runEndingWith([OVERRAN, NEVER_MOUNTED_THROW]);
-  check('overrun beside a real error: that error is repaired', withThrow.repairs > 0 && withThrow.events.at(-1)?.type === 'result');
+  const withThrow = await runEndingWith([[OVERRAN, NEVER_MOUNTED_THROW], [OVERRAN]]);
+  eq('overrun beside a real error: that repair is not the overrun\'s one', [withThrow.repairs / 2, withThrow.events.at(-1)?.type], [2, 'result']);
 
-  const capped = await runEndingWith([], { actions: 45, blocked: 35 });
+  const noneLeft = await runEndingWith([[RUN_ERROR_DIAG], [OVERRAN]], undefined, { repairAttempts: 1 });
+  eq('overrun with no repair left: still says it took too long', [noneLeft.repairs / 2, noneLeft.trace.failureCode], [1, 'run_overran']);
+
+  const capped = await runEndingWith([[]], { actions: 45, blocked: 35 });
   eq('capped sweep: delivered', capped.events.at(-1)?.type, 'result');
   eq('capped sweep: no repair stage begins', capped.repairs, 0);
   eq(
@@ -2382,13 +2389,6 @@ async function testProviderDropBeforeFirstTokenIsResent(): Promise<void> {
   eq('drop before first token: one retry line, naming the turn and no restart', retried.map((r) => [r.role, r.errorClass, r.restart]), [['generate', 'OpenRouterNetworkError', false]]);
 }
 
-async function testProviderDropMidTurnRestarts(): Promise<void> {
-  section('machine — a turn whose provider drops after its tokens emits one restart, is resent and can deliver (beta-1 D10)');
-
-  const model = new ScriptedModelClient(ROSTER, [
-    planTurn([VALID_PLAN_JSON]),
-    { role: 'engineer', deltas: ['export ', 'default {'], error: new OpenRouterNetworkError('OpenRouter: stream error (502)', undefined, 502), id: 'gen-dropped' },
-    { role: 'engineer', deltas: ['export default {};'], usage: ONE_TOKEN_USAGE, id: 'gen-resent' },
 async function testAnAnswerGivenUpOnIsTraced(): Promise<void> {
   section('machine — an answer the client gave up on inside a call is on the trace, left for reconciliation');
 
@@ -2403,6 +2403,13 @@ async function testAnAnswerGivenUpOnIsTraced(): Promise<void> {
   eq('answer given up on: only its tokens are left to reconcile', trace.uncreditedGenerationIds, ['gen-silent']);
 }
 
+async function testProviderDropMidTurnRestarts(): Promise<void> {
+  section('machine — a turn whose provider drops after its tokens emits one restart, is resent and can deliver (beta-1 D10)');
+
+  const model = new ScriptedModelClient(ROSTER, [
+    planTurn([VALID_PLAN_JSON]),
+    { role: 'engineer', deltas: ['export ', 'default {'], error: new OpenRouterNetworkError('OpenRouter: stream error (502)', undefined, 502), id: 'gen-dropped' },
+    { role: 'engineer', deltas: ['export default {};'], usage: ONE_TOKEN_USAGE, id: 'gen-resent' },
   ]);
   const checked: string[] = [];
   const trace: RunTrace = { generationIds: [] };
@@ -2710,7 +2717,7 @@ export async function runMachineTests(): Promise<void> {
   await testNeverMountedCandidateIsRepaired();
   await testRerunThatDeliversIsLogged();
   await testNeverMountedWithNoRepairLeftIsRepairExhausted();
-  await testAnOverrunFailsOnceAndACappedSweepDelivers();
+  await testAnOverrunGetsOneRepairAndACappedSweepDelivers();
   await testStageThrowYieldsOneFailure();
   await testAbortBeforeStart();
   await testAbortDuringGenerateTokens();
@@ -2739,6 +2746,7 @@ export async function runMachineTests(): Promise<void> {
   await testMidStreamCreditFrameEndsTheRun();
   await testSummariserCreditErrorStillInvalidatesTheCache();
   await testProviderDropBeforeFirstTokenIsResent();
+  await testAnAnswerGivenUpOnIsTraced();
   await testProviderDropMidTurnRestarts();
   await testSecondProviderDropIsTerminal();
   await testUpstreamShapedThrowOutsideATurnIsInternal();
@@ -2746,4 +2754,3 @@ export async function runMachineTests(): Promise<void> {
   await testNoChangeSummaryNeedsUnchangedSource();
   await testRunTraceOutcomeAndBudgetDefaults();
 }
-  await testAnAnswerGivenUpOnIsTraced();
