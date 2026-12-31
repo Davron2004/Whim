@@ -59,7 +59,7 @@ import { Skeleton, SkeletonBlock } from '../ui/Skeleton';
 import { Text, wrappingType } from '../ui/Text';
 import { useToast } from '../ui/Toast';
 import { useTokens } from '../ui/tokens';
-import { ICON_BUTTON, iconBesideText, makeStyles, MAX_FONT_SCALE, springReachMs, timingOf, type ShellTokens } from '../ui/tokens-pure';
+import { drawnTextScale, ICON_BUTTON, iconBesideText, makeStyles, MAX_FONT_SCALE, springReachMs, timingOf, type ShellTokens } from '../ui/tokens-pure';
 import { haptics } from '../haptics';
 import { log } from '../logging';
 import { CHANNELS } from '../logging/channels';
@@ -214,7 +214,7 @@ function HistoryCell({ children, style, onLayout, onFocusCapture }: Readonly<His
 /** The dot's centre, down from the row's top: on the middle of the words' first line, at the
  *  phone's text size up to the 200% cap. */
 function dotCentre(t: ShellTokens): number {
-  return ROW_TOP + (TYPE_SCALE.title3.lineHeight * Math.min(t.fontScale, MAX_FONT_SCALE)) / 2;
+  return ROW_TOP + (TYPE_SCALE.title3.lineHeight * drawnTextScale(t.fontScale)) / 2;
 }
 
 /** Where a row's rail segment begins and ends: an interior row's spans the whole row, the newest
@@ -834,7 +834,7 @@ function HiddenDataLine({ diff }: Readonly<{ diff: RestoreDiffState }>) {
 function HistoryLoadingRows() {
   const t = useTokens();
   const s = styles(t);
-  const scale = Math.min(t.fontScale, MAX_FONT_SCALE);
+  const scale = drawnTextScale(t.fontScale);
   return (
     <Skeleton label={COPY.historyLoadingLabel}>
       {Array.from({ length: HISTORY_SKELETON_ROWS }, (_, i) => (

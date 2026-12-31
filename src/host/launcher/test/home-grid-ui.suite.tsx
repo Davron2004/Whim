@@ -155,6 +155,21 @@ export async function runHomeGridUiTests(h: Harness): Promise<void> {
     } finally { await unmountScreen(tree); await unmountScreen(skeleton); windowMetrics.fontScale = 1; }
   });
 
+  await h.test('home layout: at an iPhone’s larger text sizes, past where text stops growing, a list row is no taller than at 200%, on Home and on its skeleton', async () => {
+    await resetPhone();
+    const rowTall = async (scale: number) => {
+      windowMetrics.fontScale = scale;
+      const tree = await renderHome({ apps: [app('Dice', 2, { example: true })] });
+      const skeleton = await renderScreen(<HomeSkeleton count={1} />);
+      try {
+        const bar = skeleton.root.find((n) => hostType(n) === 'Animated.View' && n.props.accessibilityRole === 'progressbar');
+        return [flat(frameOf(tile(tree, 'Dice'))).minHeight, flat(bar.children[0] as TestRenderer.ReactTestInstance).minHeight];
+      } finally { await unmountScreen(tree); await unmountScreen(skeleton); windowMetrics.fontScale = 1; }
+    };
+    const lines = (TYPE_SCALE.body.lineHeight + TYPE_SCALE.caption.lineHeight) * 2;
+    for (const scale of [2, 2.143, 2.643, 3.143, 3.571]) h.eq(await rowTall(scale), [lines + 24, lines + 24], `${Math.round(scale * 100)}%: its two lines as drawn, and 24 pt`);
+  });
+
   await h.test('home layout: the first row starts below the top fade, on Home and on its skeleton, at every text size', async () => {
     const host = (node: TestRenderer.ReactTestInstance) => {
       let up = node.parent;

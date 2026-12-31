@@ -219,7 +219,7 @@ Sizes in pt/dp; tracking in em.
 - **The person's words** are a signature: on Plan, Making, Ready and each History version they are the
   hero, quoted exactly, italic, `title3`, `text`. Inline mentions: body italic in quotes. Never
   paraphrased, never coloured.
-- Text scales to 200%. Containers take `minHeight`, never `height`; single-line labels may truncate,
+- Text scales to 200%, and so does the room a layout makes for it, though iOS's own setting goes on past it. Containers take `minHeight`, never `height`; single-line labels may truncate,
   prose never does. Accessibility layouts in §6.
 - No text animates in; streamed text appears as it arrives.
 

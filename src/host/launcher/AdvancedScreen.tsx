@@ -24,7 +24,7 @@ import { Text } from '../ui/Text';
 import { TextField } from '../ui/TextField';
 import { useToast } from '../ui/Toast';
 import { useTokens } from '../ui/tokens';
-import { iconBesideText, makeStyles, MAX_FONT_SCALE } from '../ui/tokens-pure';
+import { drawnTextScale, iconBesideText, makeStyles } from '../ui/tokens-pure';
 import { COPY, LEGAL_COPY, serverProbeLabel } from './copy';
 import KeyboardShell from './KeyboardShell';
 import type { LegalLanguage } from './legal-language';
@@ -92,7 +92,7 @@ const styles = makeStyles((t) => ({
   checkLine: { flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: SPACE[1], paddingHorizontal: LAYOUT.listRowPaddingHorizontal },
   caption: { paddingHorizontal: LAYOUT.listRowPaddingHorizontal },
   // The glyph centres on the line's first row of text, which scales with the text size.
-  checkGlyph: { marginTop: Math.max(0, (TYPE_SCALE.footnote.lineHeight * Math.min(t.fontScale, MAX_FONT_SCALE) - iconBesideText(t, CHECK_GLYPH)) / 2) },
+  checkGlyph: { marginTop: Math.max(0, (TYPE_SCALE.footnote.lineHeight * drawnTextScale(t.fontScale) - iconBesideText(t, CHECK_GLYPH)) / 2) },
   checkText: { flex: 1 },
 }));
 
