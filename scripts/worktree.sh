@@ -12,7 +12,8 @@
 #   scripts/worktree.sh path <id>
 #       Print where worktree <id> is, in the current home or in <primary>/.claude/worktrees.
 #   scripts/worktree.sh remove <id> [--force]
-#       `git worktree remove` it. Refuses while it holds uncommitted work (.gitkeep aside), unless --force.
+#       `git worktree remove` it. Refuses while it holds uncommitted work (.gitkeep aside) or commits
+#       on a detached HEAD that no branch or tag holds, unless --force.
 #   scripts/worktree.sh provision <checkout>
 #       Give an existing checkout (a linked worktree made some other way, a baseline or deploy
 #       checkout) its own node_modules: clone the primary tree's, `npm ci` if this checkout's
@@ -387,7 +388,7 @@ cmd_path() {
 }
 
 cmd_remove() {
-  local id="${1:-}" force="${2:-}" main wt work
+  local id="${1:-}" force="${2:-}" main wt work refs
   valid_id "$id"
   [[ -z "$force" || "$force" == --force ]] || usage
   main="$(main_checkout)" || exit 2
@@ -397,6 +398,12 @@ cmd_remove() {
     work="$(grep -vxF '?? .gitkeep' <<< "$work" || true)"
     [[ -z "$work" ]] || die "refusing: $wt holds uncommitted work (--force discards it):
 $work"
+    # Commits made on a detached HEAD are reachable from this worktree alone.
+    if ! git -C "$wt" symbolic-ref --quiet HEAD >/dev/null; then
+      refs="$(git -C "$wt" for-each-ref --count=1 --contains HEAD)" || die "cannot tell whether a branch holds the commits of $wt; look at it before using --force"
+      [[ -n "$refs" ]] || die "refusing: $wt is on a detached HEAD whose commits no branch or tag holds (--force discards them). Keep them with: git -C $wt branch <name>
+$(git -C "$wt" log --oneline --max-count=20 HEAD --not --branches --tags --remotes --)"
+    fi
   fi
   # git's own --force: an ignored build tree and the .gitkeep pin would otherwise stop it.
   git -C "$main" worktree remove --force "$wt" || die "git worktree remove $wt failed"

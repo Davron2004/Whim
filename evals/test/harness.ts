@@ -7,6 +7,7 @@
 
 import nodeAssert from 'node:assert';
 import { inspect } from 'node:util';
+import { suiteFinished } from '../../scripts/lib/run-suite.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -58,4 +59,5 @@ export function report(): void {
     process.exit(1);
   }
   console.log('evals:test OK');
+  suiteFinished();
 }

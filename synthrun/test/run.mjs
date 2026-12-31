@@ -7,11 +7,11 @@
  * Run it with `npm run synthrun:test` (`node synthrun/test/run.mjs`).
  */
 import { build } from 'esbuild';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import fs from 'node:fs';
 import { tmpBundlePath } from '../../scripts/lib/tmp-bundle.mjs';
 import { parseOnly, parseShard, entryFilter, entryShard } from '../../scripts/lib/only-filter.mjs';
+import { runSuite } from '../../scripts/lib/run-suite.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const entry = path.join(here, 'acceptance.ts');
@@ -42,8 +42,5 @@ await build({
 
 filter?.assertMatched();
 
-try {
-  await import(pathToFileURL(outfile));
-} finally {
-  fs.rmSync(outfile, { force: true });
-}
+await runSuite(outfile);
+if (shard) filter.reportFinished();

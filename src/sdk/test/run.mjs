@@ -7,11 +7,12 @@
  */
 
 import { build } from 'esbuild';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
 import { tmpBundlePath } from '../../../scripts/lib/tmp-bundle.mjs';
 import { parseOnly, matchesOnly, requireMatched } from '../../../scripts/lib/only-filter.mjs';
+import { runSuite } from '../../../scripts/lib/run-suite.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const all = fs
@@ -44,9 +45,5 @@ for (const entryName of entries) {
     logLevel: 'warning',
   });
 
-  try {
-    await import(pathToFileURL(outfile));
-  } finally {
-    fs.rmSync(outfile, { force: true });
-  }
+  await runSuite(outfile, { reports: false });
 }

@@ -85,8 +85,8 @@ the main thread, the schema instruction wins.
 - **The parallel gate** (`scripts/gate-parallel.mjs`, what `gatefull` runs; `--serial` for
   `gate-full.sh` itself) has no check list of its own: `gate-full.sh` runs for real up to its `check`
   lines, which write their command down instead of running it, and a planning run never exits 0. The
-  server and synthrun suites are split by position (`--shard i/n`); each shard reports the suite calls
-  it saw and kept, and the gate fails unless every call was kept exactly once. CI runs
+  server and synthrun suites are split by position (`--shard i/n`); a shard that ran to its end reports
+  the suite calls it saw and kept, and the gate fails unless every call was kept exactly once. CI runs
   the server suite whole; `--serial` is what runs synthrun whole. A cap on the memory of the whole run kills the largest check, which then fails.
 - **Unattended runs** go through `.devcontainer/` (Docker, egress locked to the Anthropic API) —
   the container is the Threat-C boundary. See `.devcontainer/README.md`.
@@ -98,7 +98,7 @@ The mechanical layer. Protected paths split by blast radius:
 - **Class 2 — the control plane (NEVER agent-editable, never grantable):** `scripts/gate.sh`,
   `scripts/gate-full.sh`, `scripts/fixloop.sh`, `scripts/git-cleanup-check.sh`,
   `scripts/sync-codex.mjs`, `scripts/worktree.sh` (the gate runs its `check`), and what runs or splits
-  the checks (`gate-parallel.mjs`, `lib/gate-check.sh`, `lib/only-filter.mjs`, `removal-ratchet.mjs`),
+  the checks (`gate-parallel.mjs`, `lib/gate-check.sh`, `lib/only-filter.mjs`, `lib/run-suite.mjs`, `removal-ratchet.mjs`),
   `.claude/**` (hooks, settings, agents, commands, grants),
   `.codex/**` (the Codex mirror — its hooks are symlinks into `.claude/hooks/`, so an edit via
   the `.codex` path IS a control-plane edit), `invariants/`, `build/`. These *do the verifying*;

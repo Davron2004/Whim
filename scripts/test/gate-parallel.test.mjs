@@ -33,7 +33,7 @@ function fixture(body, files = {}) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), text, { mode });
   };
-  for (const file of ['gate-parallel.mjs', 'lib/gate-check.sh', 'lib/only-filter.mjs', 'lib/only-ran.mjs']) {
+  for (const file of ['gate-parallel.mjs', 'lib/gate-check.sh', 'lib/only-filter.mjs', 'lib/only-ran.mjs', 'lib/run-suite.mjs']) {
     write(`scripts/${file}`, fs.readFileSync(path.join(REPO, 'scripts', file), 'utf8'));
   }
   write('scripts/gate-full.sh', `#!/usr/bin/env bash\nset -u\nsource scripts/lib/gate-check.sh || exit 2\n${body}\ngate_verdict "FULL GATE"\n`, 0o755);
@@ -118,7 +118,9 @@ await test('two checks with one name are refused, so neither can hide the other'
 // A stand-in for the server suite: `npm run -s server:test` is a command the tool shards. FAKE decides
 // what each shard reports, starting from an honest split of seven suite calls.
 const SHARD_RUNNER = `
+import fs from 'node:fs';
 import { parseShard, SHARD_RECORD } from './scripts/lib/only-filter.mjs';
+import { runSuite } from './scripts/lib/run-suite.mjs';
 const { shard, of } = parseShard();
 const units = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
 let record = { entry: 'x.ts', shard, of, units, kept: units.flatMap((_, i) => (i % of === shard - 1 ? [i] : [])) };
@@ -127,12 +129,19 @@ if (fake === 'lost' && shard === 3) record.kept = [];
 if (fake === 'twice' && shard === 3) record.kept.push(0);
 if (fake === 'other' && shard === 3) record.units = units.slice(0, 6);
 if (fake === 'wrong-shard' && shard === 3) record.shard = 2;
+const suite = (fake === 'hangs' || fake === 'exits') && shard === 3 ? fake : 'done';
+fs.copyFileSync(\`suite-\${suite}.mjs\`, \`bundle-\${shard}.mjs\`);
+await runSuite(\`\${process.cwd()}/bundle-\${shard}.mjs\`);
 if (fake !== 'silent' || shard !== 3) console.log(SHARD_RECORD + JSON.stringify(record));
 if (fake === 'red' && shard === 3) { console.log('XX broken'); process.exit(1); }
 `;
 const sharded = () => fixture('check "server" npm run -s server:test', {
   'package.json': '{ "private": true, "scripts": { "server:test": "node shard.mjs" } }',
   'shard.mjs': SHARD_RUNNER,
+  // A suite as the runners bundle it: finished, waiting for something that never comes, and stopped halfway.
+  'suite-done.mjs': `import { suiteFinished } from './scripts/lib/run-suite.mjs'; suiteFinished();`,
+  'suite-hangs.mjs': 'async function main() { await new Promise(() => {}); } main();',
+  'suite-exits.mjs': 'await null; process.exit(0);',
 });
 
 await test('a split suite passes when its shards kept every suite call exactly once', () => {
@@ -153,6 +162,18 @@ await test('a split suite fails when a suite call was lost, doubled, unseen or u
     assert.equal(r.status, 1, `${fake}: ${r.out}`);
     assert.match(r.out, why, fake);
     assert.match(r.out, /FULL GATE FAILED: server/, fake);
+  }
+});
+
+await test('a shard that stops before its suite finished fails, on its own and in the gate', () => {
+  for (const fake of ['hangs', 'exits']) {
+    const r = run(sharded(), [], { FAKE: fake });
+    assert.equal(r.status, 1, `${fake}: ${r.out}`);
+    assert.match(r.out, /FULL GATE FAILED: server 3\/5/, fake);
+    const root = sharded();
+    const whole = spawnSync(process.execPath, ['shard.mjs', '--shard', '3/3'], { cwd: root, encoding: 'utf8', env: { ...ENV, FAKE: fake } });
+    assert.equal(whole.status, 1, `${fake}: ${whole.stdout}${whole.stderr}`);
+    assert.doesNotMatch(whole.stdout, /whim-shard/, `${fake}: an unfinished shard printed a record`);
   }
 });
 

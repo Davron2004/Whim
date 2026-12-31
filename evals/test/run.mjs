@@ -13,10 +13,11 @@
  *   node evals/test/run.mjs
  */
 import { build } from 'esbuild';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
 import { tmpBundlePath } from '../../scripts/lib/tmp-bundle.mjs';
+import { runSuite } from '../../scripts/lib/run-suite.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -65,8 +66,4 @@ await build({
   external: ['typescript', 'esbuild', 'playwright'],
 });
 
-try {
-  await import(pathToFileURL(outfile));
-} finally {
-  fs.rmSync(outfile, { force: true });
-}
+await runSuite(outfile);

@@ -28,6 +28,7 @@ import { runCopyErrorTests } from './copy-errors.suite';
 import { runSavedDataTests } from './saved-data.suite';
 import { runStoreDeleteTests } from './store-delete.suite';
 import { onlyRanNothing } from '../../../../scripts/lib/only-ran.mjs';
+import { suiteFinished } from '../../../../scripts/lib/run-suite.mjs';
 
 // ── tiny harness ─────────────────────────────────────────────────────────────
 
@@ -841,6 +842,7 @@ console.log('');
 if (onlyRanNothing(passed + failures.length)) process.exit(1);
 if (failures.length === 0) {
   console.log(`✓ storage-engine acceptance: ${passed} checks passed`);
+  suiteFinished();
 } else {
   console.error(`✗ storage-engine acceptance: ${failures.length} FAILED, ${passed} passed`);
   for (const f of failures) console.error('  - ' + f);

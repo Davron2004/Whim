@@ -10,13 +10,13 @@
 
 import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { serverBundleTarget } from '../build.mjs';
 import { parseOnly, parseShard, entryFilter, entryShard } from '../../scripts/lib/only-filter.mjs';
 import { nodeTarget } from '../../scripts/lib/node-major.mjs';
+import { runSuite } from '../../scripts/lib/run-suite.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..');
@@ -64,8 +64,5 @@ process.env.WHIM_LOG_JSON = '1';
 
 filter?.assertMatched();
 
-try {
-  await import(pathToFileURL(serverBundle.outfile));
-} finally {
-  fs.rmSync(serverBundle.outfile, { force: true });
-}
+await runSuite(serverBundle.outfile);
+if (shard) filter.reportFinished();

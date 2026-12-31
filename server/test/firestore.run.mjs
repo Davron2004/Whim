@@ -10,11 +10,11 @@
  */
 
 import { build } from 'esbuild';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import fs from 'node:fs';
 import { serverBundleTarget } from '../build.mjs';
 import { nodeTarget } from '../../scripts/lib/node-major.mjs';
+import { runSuite } from '../../scripts/lib/run-suite.mjs';
 
 if (!process.env.FIRESTORE_EMULATOR_HOST) {
   console.error('stores:firestore:test FAILED — FIRESTORE_EMULATOR_HOST is unset; run via the npm script.');
@@ -41,11 +41,7 @@ await build({
 
 process.env.WHIM_LOG_JSON = '1';
 
-try {
-  await import(pathToFileURL(serverBundle.outfile));
-} finally {
-  fs.rmSync(serverBundle.outfile, { force: true });
-}
+await runSuite(serverBundle.outfile);
 
 // The unreachable-database case leaves its client retrying in the background (terminating it would
 // wait for the retries), so the process exits here rather than when that client gives up.
