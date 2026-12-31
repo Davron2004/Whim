@@ -65,19 +65,20 @@ const STUB_PLAN: readonly PlanRow[] = [
   { label: 'Clearing', text: 'A button at the bottom clears every ticked task.' },
 ];
 
-/** A clarify answer as a plan row, as the plan turn honours it: the question, then every picked
- *  choice and the user's own words, or that Whim decides when they asked it to. */
-function stubAnswerRow(c: Clarification): PlanRow {
-  if (c.decide === true) return { label: c.question, text: 'Whim decides this one.' };
+/** A clarify answer as a line of the rewritten prompt: the question, then every picked choice and the
+ *  user's own words. */
+function stubAnswerLine(c: Clarification): string {
   const own = c.other === undefined ? [] : [`in your words: “${c.other}”`];
-  return { label: c.question, text: [...c.choices, ...own].join(', ') };
+  return `${c.question}: ${[...c.choices, ...own].join(', ')}`;
 }
 
-/** What the stub rewrite answers: the canned rows, then one row per clarify answer, with the rows
- *  as the rewritten prompt (the `label: text` lines an edited plan is built from on the device). */
+/** What the stub rewrite answers, by the real prompt's rules: the canned rows alone, since every
+ *  question is on the page beside the plan already, and a rewritten prompt that also honours each
+ *  answered question and leaves a delegated one open. */
 function stubRewriteResponse(request: RewriteRequest): RewriteResponse {
-  const plan = [...STUB_PLAN, ...(request.clarifications ?? []).map(stubAnswerRow)];
-  return { rewrittenPrompt: plan.map((row) => `${row.label}: ${row.text}`).join('\n'), plan };
+  const answered = (request.clarifications ?? []).filter((c) => c.decide !== true);
+  const lines = [...STUB_PLAN.map((row) => `${row.label}: ${row.text}`), ...answered.map(stubAnswerLine)];
+  return { rewrittenPrompt: lines.join('\n'), plan: [...STUB_PLAN] };
 }
 
 /**
