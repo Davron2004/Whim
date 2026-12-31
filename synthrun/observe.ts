@@ -110,6 +110,10 @@ export interface ObservationState {
    *  `attachObserversEarly` always initialises it to `0`, so `undefined` means "this state did not
    *  come from the collector", never "no refusal happened". */
   hostProvenanceRefusals?: number;
+  /** The first line of every exception and unhandled rejection the browser itself reported, by the
+   *  kind it became. `finalizeAppFailures` accounts the loader's realm-listener frames against it.
+   *  Optional for hand-built literals, as above. */
+  browserReported?: Record<RealmErrorKind, string[]>;
   /** ms (on `FrameEvent.atMs`'s attach-time clock) the nonce-authenticated `paint` frame
    *  arrived, else `null`. */
   paintAtMs: number | null;
@@ -338,12 +342,67 @@ export function finalizeContainmentVerdict(state: ObservationState): ObservedDia
   return pushContainmentUnobserved(state, 'the run ended with no nonce-authenticated probes frame — containment was never verified');
 }
 
+type RealmErrorKind = 'runtime_throw' | 'unhandled_rejection';
+
 /** The `where` values of `loader.js`'s realm-window `error`/`unhandledrejection` listeners, and of
- *  its root's report of a render error no boundary caught (which it passes on to `reportError`).
- *  Those frames carry the error's name only, never its message (device-diagnostics privacy); the
- *  same failures reach this collector with their message through CDP `Runtime.exceptionThrown`,
- *  so recording the frame too would double-count and hand the repair loop a message-free throw. */
-const REALM_LISTENER_WHERES: ReadonlySet<string> = new Set(['runtime', 'rejection', 'render']);
+ *  its root's report of a render error no boundary caught (which it passes on to `reportError`),
+ *  with the kind each one is. Those frames carry the error's name only, never its message
+ *  (device-diagnostics privacy). The browser normally reports the same failure through CDP
+ *  `Runtime.exceptionThrown` with its message, and then the frame adds nothing. It does not when the
+ *  app cancels the event, so the frames are held until `finalizeAppFailures` compares the two. */
+const REALM_LISTENER_KINDS: ReadonlyMap<string, RealmErrorKind> = new Map([
+  ['runtime', 'runtime_throw'],
+  ['render', 'runtime_throw'],
+  ['rejection', 'unhandled_rejection'],
+]);
+
+/** The names of the realm errors of `kind` that the browser never reported: the loader's frames less
+ *  one per browser report, the one it names when there is one. Matching is by count, not by name
+ *  alone, because the two can name one error differently (a subclass, a thrown non-error). */
+function unreportedRealmErrors(state: ObservationState, kind: RealmErrorKind): string[] {
+  const names = state.events.flatMap((e) => {
+    const payload = e.trusted && e.kind === 'error' ? (e.payload as { where?: unknown; name?: unknown } | undefined) : undefined;
+    if (typeof payload?.where !== 'string' || REALM_LISTENER_KINDS.get(payload.where) !== kind) return [];
+    return [typeof payload.name === 'string' ? payload.name : 'Error'];
+  });
+  for (const description of state.browserReported?.[kind] ?? []) {
+    if (names.length === 0) break;
+    names.splice(Math.max(0, names.findIndex((name) => description.startsWith(name))), 1);
+  }
+  return names;
+}
+
+/**
+ * Report close-out: the one rule for "this app failed". A failure either channel saw is on the
+ * report once, and a run in which nothing painted always carries an error:
+ *
+ *  - an error the loader's realm listeners saw and the browser never reported (the app cancelled
+ *    the window's event) is recorded from the loader's frame, once per kind and name;
+ *  - a run that ended with no paint and no recorded error is itself a failure. The verdict only says
+ *    the sandbox held, never that the app showed anything.
+ *
+ * Call it once, when the run is over: until then a browser report may still be on its way. An
+ * aborted run has no outcome to judge, so only the caller knows not to call this for one.
+ */
+export function finalizeAppFailures(state: ObservationState): void {
+  for (const kind of ['runtime_throw', 'unhandled_rejection'] as const) {
+    for (const name of new Set(unreportedRealmErrors(state, kind))) {
+      state.diagnostics.push({
+        kind,
+        severity: 'error',
+        message: `${name} (the app cancelled the window's event for this error, so its message and line are unknown)`,
+        hint: genericHint(kind),
+      });
+    }
+  }
+  if (state.paintAtMs !== null || state.diagnostics.some((d) => d.severity === 'error')) return;
+  state.diagnostics.push({
+    kind: 'runtime_throw',
+    severity: 'error',
+    message: '[mount] the app finished loading without showing any screen, and no error was reported',
+    hint: 'the app must render its initial screen as soon as it loads — check what it does before and during the first render',
+  });
+}
 
 /** The `where` values of `loader.js`'s own caught-error frames that name a phase of the run. */
 const LOADER_PHASES: ReadonlySet<string> = new Set<UnobservedPhase>(['bundle', 'mount', 'deliver', 'probes']);
@@ -355,7 +414,7 @@ function recordPhase(state: ObservationState, phase: UnobservedPhase): void {
 
 function recordMountError(state: ObservationState, payload: RelayPayload): void {
   const where = payload && typeof payload.where === 'string' ? payload.where : 'unknown';
-  if (REALM_LISTENER_WHERES.has(where)) return;
+  if (REALM_LISTENER_KINDS.has(where)) return; // accounted for at close-out
   if (LOADER_PHASES.has(where)) recordPhase(state, where as UnobservedPhase);
   const message = payload && typeof payload.message === 'string' ? payload.message : 'runtime error (no message)';
   state.diagnostics.push({
@@ -458,12 +517,14 @@ function installRelayShim(name: string): void {
  * `anchorOriginalLine` below).
  */
 export async function attachObserversEarly(page: Page, context: BrowserContext): Promise<EarlyObservers> {
+  const browserReported: Record<RealmErrorKind, string[]> = { runtime_throw: [], unhandled_rejection: [] };
   const state: ObservationState = {
     events: [],
     diagnostics: [],
     contained: null,
     rejectedForgeries: 0,
     hostProvenanceRefusals: 0,
+    browserReported,
     paintAtMs: null,
     lastActivityAtMs: Date.now(),
   };
@@ -495,12 +556,13 @@ export async function attachObserversEarly(page: Page, context: BrowserContext):
   const onException = (e: { exceptionDetails: { text?: string; exception?: { description?: string }; stackTrace?: { callFrames?: Array<{ url: string; lineNumber: number }> } } }): void => {
     state.lastActivityAtMs = Date.now();
     const details = e.exceptionDetails;
-    const kind: RuntimeObservedKind = (details.text || '').includes('(in promise)') ? 'unhandled_rejection' : 'runtime_throw';
+    const kind: RealmErrorKind = (details.text || '').includes('(in promise)') ? 'unhandled_rejection' : 'runtime_throw';
     const description = details.exception?.description ?? details.text ?? 'uncaught exception';
     const message = description.split('\n')[0];
     const topFrame = details.stackTrace?.callFrames?.[0];
     const diagnostic: ObservedDiagnostic = { kind, severity: 'error', message, hint: genericHint(kind) };
     state.diagnostics.push(diagnostic);
+    browserReported[kind].push(message);
     // Only the candidate's own dynamically-inserted script reports an empty `url` (an
     // "anonymous" script, distinct from the runtime parts' parser-inserted `about:srcdoc`
     // scripts) — resolving anything else would misattribute a host/runtime-internal frame to

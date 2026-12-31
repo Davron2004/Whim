@@ -87,6 +87,44 @@ function Home() {
 export default defineApp({ name: 'Late', initial: 'Home', screens: { Home }, capabilities: [] });
 `;
 
+/** Paints, and fails only when its button is pressed: once in the handler and once in a promise. Its
+ *  hiding variant cancels both window events, so the browser reports neither. */
+const hidingApp = (hide: boolean): string => `import { defineApp, Screen, Stack, Button } from 'vc-sdk';
+const w = globalThis as any;
+${hide ? "for (const type of ['error', 'unhandledrejection']) w.addEventListener(type, (e: any) => e.preventDefault());" : ''}
+function Home() {
+  return <Screen><Stack><Button label="Break" onPress={() => { Promise.reject(new RangeError('press-rejection')); throw new TypeError('press-throw'); }} /></Stack></Screen>;
+}
+export default defineApp({ name: 'Hides', initial: 'Home', screens: { Home }, capabilities: [] });
+`;
+
+/** Cancels the event of its first throw only; the second, of another class, stays visible. */
+const HIDES_ONE_OF_TWO = `import { defineApp, Screen, Stack, Heading, useEffect } from 'vc-sdk';
+const w = globalThis as any;
+w.addEventListener('error', (e: any) => { if (e.error instanceof RangeError) e.preventDefault(); });
+function Home() {
+  useEffect(() => {
+    setTimeout(() => { throw new RangeError('hidden-one'); }, 50);
+    setTimeout(() => { throw new TypeError('visible-one'); }, 100);
+  }, []);
+  return <Screen><Stack><Heading size="title">Two</Heading></Stack></Screen>;
+}
+export default defineApp({ name: 'Two', initial: 'Home', screens: { Home }, capabilities: [] });
+`;
+
+/** Loses the loader's authenticated `paint` frame between the outer page and the host. */
+async function dropPaintFrames(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const g = globalThis as unknown as { top?: unknown; ReactNativeWebView?: { postMessage(s: string): void } };
+    const transport = g.ReactNativeWebView;
+    if (g.top !== g || !transport) return;
+    const post = transport.postMessage.bind(transport);
+    transport.postMessage = (raw: string) => {
+      if (!raw.includes('"kind":"paint"')) post(raw);
+    };
+  });
+}
+
 /** What the outer page's `probes` frame becomes before it reaches the host relay: gone, a loader
  *  `[probes]` error frame, or a verdict whose `contained` is not a boolean. The frame keeps the
  *  `trusted` flag the real outer page gave it, so only its kind and payload change. Registered after
@@ -233,6 +271,7 @@ async function startHangingRun(runCandidate: ReturnType<typeof createRunCandidat
 
 export async function testResilience(): Promise<void> {
   await testVerdictWithoutAMount();
+  await testEveryFailureIsReported();
   await testSweepWaitsForThePaint();
   await testUnobservedPhase();
   await testSemaphore();
@@ -531,6 +570,50 @@ async function testVerdictWithoutAMount(): Promise<void> {
         ok(!('unobservedPhase' in report), `${name}: so the report has no unobservedPhase`);
         ok(!report.ok && report.diagnostics.some((d) => d.kind === 'runtime_throw' && d.severity === 'error'), `${name}: the report carries the error (got ${JSON.stringify(report.diagnostics)})`);
       }
+    } finally {
+      await session.close();
+    }
+  });
+}
+
+async function testEveryFailureIsReported(): Promise<void> {
+  await test('failures: an error whose window event the app cancels is on the report, and an ordinary one is there once (spec "An error the app keeps from the browser is still reported")', async () => {
+    const session = await SynthRunSession.launch({ concurrency: 1 });
+    try {
+      const failures = async (source: string): Promise<string[]> => {
+        const report = await within(createRunCandidate(session)(source), 30000, 'the run');
+        ok(report.contained === true && !report.ok, `the run is judged and not ok (got ${JSON.stringify(report.diagnostics)})`);
+        return report.diagnostics.map((d) => `${d.kind} ${d.message}`).sort((a, b) => a.localeCompare(b));
+      };
+      const visible = await failures(hidingApp(false));
+      ok(
+        visible.length === 2 && visible[0].includes('TypeError: press-throw') && visible[1].startsWith('unhandled_rejection') && visible[1].includes('press-rejection'),
+        `each error the browser reports is there once, with its message (got ${JSON.stringify(visible)})`,
+      );
+      const hidden = await failures(hidingApp(true));
+      ok(
+        hidden.length === 2 && hidden[0].startsWith('runtime_throw TypeError (') && hidden[1].startsWith('unhandled_rejection RangeError ('),
+        `each cancelled error is there once, by its name (got ${JSON.stringify(hidden)})`,
+      );
+      const mixed = await failures(HIDES_ONE_OF_TWO);
+      ok(
+        mixed.length === 2 && mixed.some((m) => m.startsWith('runtime_throw RangeError (')) && mixed.some((m) => m.includes('TypeError: visible-one')),
+        `a visible error does not stand in for a cancelled one (got ${JSON.stringify(mixed)})`,
+      );
+    } finally {
+      await session.close();
+    }
+  });
+
+  await test('failures: a run that saw no paint is never ok, even when the verdict arrived and nothing threw (spec "No paint is a failure")', async () => {
+    const session = await SynthRunSession.launch({ concurrency: 1 });
+    try {
+      const report = await within(createRunCandidate(session)(HARMLESS, { budgets: HANGING_BUDGETS, beforeNavigate: dropPaintFrames }), MOUNT_BUDGET_MS / 2, 'the run without a paint');
+      ok(report.contained === true && report.screens.visited.length === 0, `precondition: judged, and nothing was swept (got ${JSON.stringify(report.contained)}, ${report.screens.visited.join(',')})`);
+      ok(
+        !report.ok && report.diagnostics.length === 1 && report.diagnostics[0].severity === 'error' && report.diagnostics[0].message.includes('without showing any screen'),
+        `the report carries one error saying nothing was shown (got ${JSON.stringify(report.diagnostics)})`,
+      );
     } finally {
       await session.close();
     }
