@@ -443,7 +443,7 @@ The menu of a tile being made SHALL offer Details, which reopens that run's Maki
 - **THEN** each timeline row is focusable on its own
 
 ### Requirement: Successful generation is delivered where the change was asked for
-On a `result` terminal event the generated app SHALL be delivered as a new launcher entry when no app is being changed, and otherwise from the version the change was made from, which the attempt SHALL carry from before its first request: as that app's next version when that version is the app's newest, or as a new app when the change was asked for on a copy. The version that is active at delivery SHALL NOT decide it. Deciding and writing SHALL be one serialized step, so a version switch lands before it or after it. A change made from a version that is no longer the newest SHALL land on a copy with the app's data, never on top of a version it was not made from. A copy, its data and its change SHALL become an app in one write.
+On a `result` terminal event the generated app SHALL be delivered as a new launcher entry when no app is being changed, and otherwise from the version the change was made from, which the attempt SHALL carry from before its first request: as that app's next version when that version is the app's newest, or as a new app when the change was asked for on a copy. The version that is active at delivery SHALL NOT decide it. Deciding and writing SHALL be one serialized step, so a version switch lands before it or after it. A change made from a version that is no longer the newest SHALL land on a copy with the app's data, never on top of a version it was not made from. A copy, its data and its change SHALL become an app in one write. A change that cannot be saved SHALL leave the app on the version it was on, with its versions as they were; one that was saved has landed, even when the app list's copy of its record could not be written.
 
 #### Scenario: New app delivery
 - **WHEN** a generation started from the home screen's create affordance succeeds
@@ -456,6 +456,10 @@ On a `result` terminal event the generated app SHALL be delivered as a new launc
 #### Scenario: The person goes back while the change is made
 - **WHEN** a change is made from version 3 of 3, the person uses version 1 in History, and the change then lands
 - **THEN** it is version 4 of the same app, after version 3; the app is on it, versions 1 to 3 are still listed, and no second app appears
+
+#### Scenario: The change cannot be saved
+- **WHEN** a change is made from version 3 of 3, the person uses version 1, and the phone has no room to save the change
+- **THEN** the change fails, the app is still on version 1 of 3, and Try again can land it
 
 #### Scenario: The person goes forward while a copy is changed
 - **WHEN** a change is asked for on a copy of version 1 of 3, the person uses version 3 in History, and the change then lands

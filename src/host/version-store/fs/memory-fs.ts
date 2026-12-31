@@ -218,16 +218,16 @@ export class MemoryFs implements FsBackend {
       ctimeMs: t,
       ino: existing?.ino ?? this.nextIno(),
     };
-    this.entries.set(np, node);
     this.onWrite(np, node);
+    this.entries.set(np, node);
   }
 
   async unlink(path: string): Promise<void> {
     const np = normalizePath(path);
     const node = this.entries.get(np);
     if (!node || node.type === 'dir') throw fsError('ENOENT', `no such file '${path}'`);
-    this.entries.delete(np);
     this.onDelete(np);
+    this.entries.delete(np);
   }
 
   async mkdir(path: string, _options?: { mode?: number; recursive?: boolean }): Promise<void> {
@@ -240,8 +240,8 @@ export class MemoryFs implements FsBackend {
     }
     const t = this.tick();
     const node: FsNode = { type: 'dir', mode: MODE_DIR, mtimeMs: t, ctimeMs: t, ino: this.nextIno() };
-    this.entries.set(np, node);
     this.onWrite(np, node);
+    this.entries.set(np, node);
   }
 
   async rmdir(path: string): Promise<void> {
@@ -252,16 +252,16 @@ export class MemoryFs implements FsBackend {
     for (const key of this.entries.keys()) {
       if (key !== np && dirnameOf(key) === np) throw fsError('ENOTEMPTY', `directory not empty '${path}'`);
     }
-    this.entries.delete(np);
     this.onDelete(np);
+    this.entries.delete(np);
   }
 
   async symlink(target: string, path: string): Promise<void> {
     const np = normalizePath(path);
     const t = this.tick();
     const node: FsNode = { type: 'symlink', target, mode: MODE_SYMLINK, mtimeMs: t, ctimeMs: t, ino: this.nextIno() };
-    this.entries.set(np, node);
     this.onWrite(np, node);
+    this.entries.set(np, node);
   }
 
   async chmod(path: string, mode: number): Promise<void> {
@@ -278,10 +278,10 @@ export class MemoryFs implements FsBackend {
     const to = normalizePath(newPath);
     const node = this.entries.get(from);
     if (!node) throw fsError('ENOENT', `no such file '${oldPath}'`);
-    this.entries.delete(from);
-    this.entries.set(to, node);
-    this.onDelete(from);
     this.onWrite(to, node);
+    this.onDelete(from);
+    this.entries.set(to, node);
+    this.entries.delete(from);
   }
 
   /**
@@ -307,6 +307,7 @@ export class MemoryFs implements FsBackend {
   }
 
   // --- persistence hooks (overridden by KvBackedFs) ------------------------
+  // Called before the change is made here: one the store refuses throws, and then did not happen.
 
   /** Called after a path is created/updated. Base class: no-op (pure RAM). */
   protected onWrite(_path: string, _node: FsNode): void {}
