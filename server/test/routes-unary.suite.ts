@@ -1128,6 +1128,43 @@ async function testFailedClassifierUsageStillResolvesById(): Promise<void> {
  * classifier's id into a single `creditOwned: false` resolve call on every ending except success,
  * so an uncached classifier call's tokens were credited twice (once in-stream, once at resolve).
  */
+async function testAnAnswerGivenUpOnReachesTheLedger(): Promise<void> {
+  section('An answer the client gave up on inside a call is part of the request\'s cost, and its tokens are credited once');
+
+  const usage: Usage = { promptTokens: 3, completionTokens: 2, totalTokens: 5 };
+  const TIMES = (n: number): Usage => ({ promptTokens: 3 * n, completionTokens: 2 * n, totalTokens: 5 * n });
+  const ids = ['gen-check', 'gen-check-silent', 'gen-answer', 'gen-answer-silent'];
+  const transport = statsTransport(Object.fromEntries(ids.map((id, i) => [id, { usage, totalCostUsd: 10 ** i }])));
+  for (const route of ['clarify', 'rewrite'] as const) {
+    const answer = route === 'clarify' ? '{"questions":[]}' : JSON.stringify({ rewrittenPrompt: 'a plan', plan: [{ label: 'What', text: 'A plan.' }] });
+    const failure = { error: new OpenRouterNetworkError('dropped') };
+    for (const [name, checkSilent, checked, ending, status, cost, credited] of [
+      ['both calls answered', true, true, { deltas: [answer], usage }, 200, 1111, 4],
+      ['only the route\'s own call was sent again', false, true, { deltas: [answer], usage }, 200, 1101, 3],
+      ['no safety check call', false, false, { deltas: [answer], usage }, 200, 1100, 2],
+      ['the route\'s call then failed', true, true, { deltas: [], ...failure }, 503, 1111, 4],
+    ] as const) {
+      invalidateCreditCache();
+      const usageStore = new RecordingUsageStore();
+      const tracker = new ResolveTracker();
+      const checkTurn: ScriptedTurn = { role: 'rewrite', deltas: ['{"verdict":"allow"}'], usage, id: 'gen-check', ...(checkSilent ? { abandonedIds: ['gen-check-silent'] } : {}) };
+      const model = new ScriptedModelClient(ROSTER, [
+        ...(checked ? [checkTurn] : []),
+        { role: route, ...ending, deltas: [...ending.deltas], id: 'gen-answer', abandonedIds: ['gen-answer-silent'] },
+      ]);
+      const policy = checked
+        ? { policy: cachedPolicy(new ModelContentPolicy({ modelClient: model, rewriteModelId: ROSTER.rewrite.model, categories: 'test category', timeoutMs: 5000 })) }
+        : {};
+      const { app } = testApp({ model, ...policy, usageStore, resolver: { tracker, transport } });
+      const res = await post(app, `/v1/${route}`, { prompt: 'a habit tracker' }, DEVICE_HEADER);
+      await tracker.drain(2000);
+      eq(`${route}, ${name}: status`, res.status, status);
+      eq(`${route}, ${name}: the row's cost has every answer`, usageStore.recordCostCalls.filter((c) => c.state === 'resolved').map((c) => c.costUsd), [cost]);
+      eq(`${route}, ${name}: each answer's tokens are credited once`, await usageStore.read(DEVICE_ID), TIMES(credited));
+    }
+  }
+}
+
 async function testClassifierCreditedOnceOnUnaryEndings(): Promise<void> {
   section('fix chain 9c: an uncached classifier call is never credited twice on a unary ending');
 
@@ -1644,6 +1681,7 @@ export async function runRoutesUnaryTests(): Promise<void> {
   await testClassifierCreditExhaustionIsBudgetExhausted();
   await testCutOffRepliesAreNeverAnswers();
   await testFailedClassifierUsageStillResolvesById();
+  await testAnAnswerGivenUpOnReachesTheLedger();
   await testClassifierCreditedOnceOnUnaryEndings();
   await testBudgetExhaustedMidCall();
   await testUnaryFailuresNameTheirCode();

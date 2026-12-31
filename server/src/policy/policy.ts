@@ -6,7 +6,7 @@
  * sole place that emits the "content policy check" log record (spec "The policy check is metered
  * and observable without content"). A base policy used unwrapped emits no log record.
  */
-import { isCreditExhaustedError, isInFlightBudgetError, isUpstreamModelFailure, type ModelClient, type ModelRequest } from '../generation/model';
+import { isCreditExhaustedError, isInFlightBudgetError, isUpstreamModelFailure, type ModelClient, type ModelRequest, type ModelStream } from '../generation/model';
 import { parseJsonBlock } from '../generation/json-block';
 import type { Usage } from '@whim/contract';
 import { invalidateCreditCache } from '../admission/credit';
@@ -29,6 +29,8 @@ export type PolicyVerdict = 'allow' | { refuse: string };
 export interface PolicyCall {
   usage?: Usage;
   generationId?: string;
+  /** `ModelStream.abandonedIds`, when there are any. */
+  abandonedIds?: readonly string[];
 }
 
 /** Thrown by every `ContentPolicy.check` failure mode — timeout, transport/auth/rate-limit error,
@@ -68,8 +70,13 @@ export interface PolicyMetering {
    *  row's cost. */
   generationIds: string[];
   /** The ids whose tokens `usage` already carries, so cost resolution never credits them twice;
-   *  the others (a call that timed out or failed before its usage arrived) are reconciled. */
+   *  the others (a call that timed out, failed or was given up on before its usage arrived) are reconciled. */
   creditedGenerationIds: ReadonlySet<string>;
+}
+
+async function abandonedBy(stream: ModelStream): Promise<Pick<PolicyCall, 'abandonedIds'>> {
+  const abandonedIds = (await stream.abandonedIds) ?? [];
+  return abandonedIds.length > 0 ? { abandonedIds } : {};
 }
 
 /** Folds a check's calls into what the routes credit, settle and resolve. */
@@ -85,6 +92,7 @@ export function policyMetering(calls: readonly PolicyCall[]): PolicyMetering {
         totalTokens: (usage?.totalTokens ?? 0) + call.usage.totalTokens,
       };
     }
+    generationIds.push(...(call.abandonedIds ?? []));
     if (call.generationId === undefined) continue;
     generationIds.push(call.generationId);
     if (call.usage) creditedGenerationIds.add(call.generationId);
@@ -193,12 +201,12 @@ const RETRY_FLOOR_MS = 1000;
 type AttemptOutcome =
   | { kind: 'verdict'; verdict: PolicyVerdict; call: PolicyCall }
   | { kind: 'unavailable'; message: string; retryable: boolean; creditExhausted?: boolean; call: PolicyCall }
-  | { kind: 'held'; message: string; retryAfterMs: number };
+  | { kind: 'held'; message: string; retryAfterMs: number; call: PolicyCall };
 
 /** What a classifier call that failed, inside its time, comes to. */
 function failedCall(err: unknown, route: PolicyRoute, call: PolicyCall): AttemptOutcome {
   const message = `content policy classifier call failed for "${route}": ${err instanceof Error ? err.message : String(err)}`;
-  if (isInFlightBudgetError(err)) return { kind: 'held', message, retryAfterMs: err.retryAfterMs };
+  if (isInFlightBudgetError(err)) return { kind: 'held', message, retryAfterMs: err.retryAfterMs, call };
   // Authoritative about the operator's credit, as on every other model call: the next admission
   // re-queries it rather than trust a cached reading.
   const creditExhausted = isCreditExhaustedError(err);
@@ -232,6 +240,7 @@ export class ModelContentPolicy implements ContentPolicy {
       const boundMs = Math.min(this.opts.attemptTimeoutMs ?? this.opts.timeoutMs, remainingMs());
       const outcome = await this.attempt(input, route, attempt > 1, boundMs, deadline, signal, logger);
       if (outcome.kind === 'held') {
+        if (outcome.call.abandonedIds) calls.push(outcome.call);
         const waited = remainingMs() - outcome.retryAfterMs >= RETRY_FLOOR_MS && (await this.waitOut(outcome.retryAfterMs, deadline, signal));
         if (!waited) throw new PolicyUnavailableError(outcome.message, calls);
         continue;
@@ -291,7 +300,7 @@ export class ModelContentPolicy implements ContentPolicy {
     } catch (err) {
       // OpenRouter exposes this from the first stream chunk, before the final usage record. A
       // later stream failure must not discard an id the routes can still reconcile for cost.
-      const call: PolicyCall = { generationId: await stream.id.catch(() => undefined) };
+      const call: PolicyCall = { generationId: await stream.id.catch(() => undefined), ...(await abandonedBy(stream)) };
       if (deadline.aborted) {
         return { kind: 'unavailable', message: `content policy check for "${route}" exceeded WHIM_POLICY_TIMEOUT_MS (${this.opts.timeoutMs}ms)`, retryable: false, call };
       }
@@ -301,7 +310,7 @@ export class ModelContentPolicy implements ContentPolicy {
       return failedCall(err, route, call);
     }
 
-    const call: PolicyCall = { usage, generationId };
+    const call: PolicyCall = { usage, generationId, ...(await abandonedBy(stream)) };
     const verdict = parseVerdict(text);
     if (verdict === undefined) {
       return { kind: 'unavailable', message: `content policy classifier for "${route}" returned no well-formed verdict`, retryable: true, call };

@@ -622,7 +622,7 @@ on the aborted run's behalf, and SHALL be idempotent.
 
 ### Requirement: Aborted runs reconcile their authoritative usage
 
-Because a cancelled generation may still have been billed upstream, the server SHALL record the provider's generation id for every model call a run makes and, on abort, SHALL reconcile authoritative post-abort token counts from the provider's generation-stats endpoint and credit them to the calling device.
+Because a cancelled generation may still have been billed upstream, the server SHALL record the provider's generation id for every model call a run makes, including each answer the client gave up on before sending the call again, and, on abort, SHALL reconcile authoritative post-abort token counts from the provider's generation-stats endpoint and credit them to the calling device.
 
 The reconciliation SHALL use an injectable transport. Because the record resolves asynchronously upstream, it SHALL retry with a bounded number of attempts, a per-attempt timeout, and a bounded total time budget. It SHALL give up quietly on exhaustion rather than failing anything user-visible, and SHALL introduce no server-side persistence beyond the usage store.
 
@@ -655,6 +655,12 @@ The pipeline SHALL enforce a total wall-clock budget per run (`WHIM_GENERATION_M
 When the budget elapses before the run ends, the pipeline SHALL abort its in-flight model stream and synthetic run with the same teardown as a client abort. Unlike a client abort, it SHALL then end the stream as a completed run: exactly one `usage` event followed by exactly one `failure` terminal event. The failure's `reason` SHALL say in plain words that building took too long and invite a retry, and SHALL contain no stage name, duration, or internal term. A client abort that arrives first SHALL still end the stream without a terminal event, and a budget elapsing after a client abort SHALL emit nothing.
 
 #### Scenario: A stalled model ends in one failure
+#### Scenario: An answer given up on is part of the cost
+
+- **WHEN** a provider starts an answer, sends its generation id and goes silent, and the call is sent again and answered
+- **THEN** the run records both ids, the ledger row's cost is their sum, and only the first one's tokens are
+  credited from the provider's stats
+
 - **WHEN** the scripted model client stops producing deltas mid-generate and the run's budget elapses on the test clock
 - **THEN** the transport observes an abort, and the stream ends with one `usage` event and one `failure` terminal event whose reason is user-facing prose
 

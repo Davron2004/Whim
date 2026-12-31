@@ -162,8 +162,8 @@ async function rewriteWithRetry(deps: RequestDeps, messages: ModelMessage[], sig
 }
 
 type RewriteAttempt =
-  | { ok: true; shaped: RewriteResponse; usage: Usage; generationId?: string }
-  | { ok: false; refusedAs?: 'budget_exhausted' | 'server_busy'; upstream: boolean; cutOff: boolean; generationId?: string };
+  | { ok: true; shaped: RewriteResponse; usage: Usage; generationId?: string; abandonedIds: readonly string[] }
+  | { ok: false; refusedAs?: 'budget_exhausted' | 'server_busy'; upstream: boolean; cutOff: boolean; generationId?: string; abandonedIds: readonly string[] };
 
 /**
  * Runs one attempt and folds it into `state`. Says what the retry loop does next: stop, because a usable
@@ -172,6 +172,7 @@ type RewriteAttempt =
  */
 async function applyRewriteAttempt(deps: RequestDeps, messages: ModelMessage[], signal: AbortSignal, state: AttemptState): Promise<'done' | 'again' | RewriteEnding> {
   const result = await runRewriteAttempt(deps, messages, signal);
+  state.generationIds.push(...result.abandonedIds);
   if (result.generationId) state.generationIds.push(result.generationId);
 
   if (!result.ok) {
@@ -206,7 +207,7 @@ async function runRewriteAttempt({ model, roster, requestLog }: RequestDeps, mes
     for await (const delta of stream.deltas) if (delta.kind === 'text') raw += delta.text;
     const usage = await stream.usage;
     const generationId = await stream.id;
-    return { ok: true, shaped: shapeRewrite(raw), usage, generationId };
+    return { ok: true, shaped: shapeRewrite(raw), usage, generationId, abandonedIds: (await stream.abandonedIds) ?? [] };
   } catch (err) {
     const generationId = await stream.id.catch(() => undefined);
     return {
@@ -216,6 +217,7 @@ async function runRewriteAttempt({ model, roster, requestLog }: RequestDeps, mes
       upstream: modelFailureOf(err, signal).upstream,
       cutOff: isOutputLimitError(err),
       generationId,
+      abandonedIds: (await stream.abandonedIds) ?? [],
     };
   }
 }

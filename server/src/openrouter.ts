@@ -198,6 +198,9 @@ export interface StreamResult {
    * `undefined` if the stream ends before any chunk arrives.
    */
   id: Promise<string | undefined>;
+  /** Resolves, just before `id`, with the generation ids of the attempts this call gave up on before
+   *  sending itself again. A provider that had started may bill them; `usage` covers none of them. */
+  abandonedIds: Promise<readonly string[]>;
 }
 
 // ─── Client ──────────────────────────────────────────────────────────────────
@@ -598,12 +601,19 @@ export class OpenRouterClient {
     const idPromise = new Promise<string | undefined>((res) => {
       resolveId = res;
     });
+    const abandoned: string[] = [];
+    let resolveAbandoned!: (ids: readonly string[]) => void;
+    const abandonedPromise = new Promise<readonly string[]>((res) => {
+      resolveAbandoned = res;
+    });
     let idCaptured = false;
-    /** Resolves `idPromise` with the FIRST value it is called with; later calls are no-ops. */
+    /** Resolves `idPromise` with the FIRST value it is called with; later calls are no-ops. No attempt
+     *  is given up on after that, so the abandoned ids are complete too. */
     function captureId(id: string | undefined): void {
       if (idCaptured) return;
       idCaptured = true;
       capturedGenerationId = id;
+      resolveAbandoned(abandoned);
       resolveId(id);
     }
 
@@ -753,6 +763,7 @@ export class OpenRouterClient {
 
     async function* makeDeltas(): AsyncIterable<ModelDelta> {
       for (;;) {
+        if (streamId !== undefined) abandoned.push(streamId); // the attempt before this one had started
         streamId = capturedProvider = capturedUsage = capturedTokenDetails = undefined;
         cutOff = false;
         try {
@@ -776,6 +787,6 @@ export class OpenRouterClient {
       resolveUsage(finalUsage);
     }
 
-    return { deltas: makeDeltas(), usage: usagePromise, id: idPromise };
+    return { deltas: makeDeltas(), usage: usagePromise, id: idPromise, abandonedIds: abandonedPromise };
   }
 }

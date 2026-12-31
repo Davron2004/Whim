@@ -183,8 +183,8 @@ export type RunTraceOutcome = 'delivered' | 'failed' | 'expired' | 'aborted';
 export interface RunTrace {
   generationIds: string[];
   /** The ids, among `generationIds`, of model calls that failed before their usage arrived (a
-   *  retried attempt among them, beta-1 D10). The run's `usage` event does not carry their tokens,
-   *  so the caller reconciles those from the provider. Absent while every call's usage arrived. */
+   *  retried attempt among them, beta-1 D10) and of answers given up on (`ModelStream.abandonedIds`).
+   *  The run's `usage` event does not carry their tokens, so the caller reconciles those from the provider. Absent while every call's usage arrived. */
   uncreditedGenerationIds?: string[];
   /** The request this run serves (`x-whim-request-id`, also its ledger row id). Set by the caller
    *  before the run starts; every run log line carries it as `requestId`. */
@@ -904,6 +904,12 @@ export class GenerationMachine {
       return result;
     });
     let text = '';
+    // Settles no later than the id, so whoever has waited for the id has these on the trace too.
+    stream.abandonedIds?.then((ids) => {
+      if (!trace || ids.length === 0) return;
+      trace.generationIds.push(...ids);
+      trace.uncreditedGenerationIds = [...(trace.uncreditedGenerationIds ?? []), ...ids];
+    });
     let yieldedTokens = false;
     try {
       for await (const delta of stream.deltas) {

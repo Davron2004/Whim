@@ -2389,6 +2389,20 @@ async function testProviderDropMidTurnRestarts(): Promise<void> {
     planTurn([VALID_PLAN_JSON]),
     { role: 'engineer', deltas: ['export ', 'default {'], error: new OpenRouterNetworkError('OpenRouter: stream error (502)', undefined, 502), id: 'gen-dropped' },
     { role: 'engineer', deltas: ['export default {};'], usage: ONE_TOKEN_USAGE, id: 'gen-resent' },
+async function testAnAnswerGivenUpOnIsTraced(): Promise<void> {
+  section('machine — an answer the client gave up on inside a call is on the trace, left for reconciliation');
+
+  const model = new ScriptedModelClient(ROSTER, [
+    { role: 'plan', deltas: [VALID_PLAN_JSON], usage: ONE_TOKEN_USAGE, id: 'gen-plan' },
+    { role: 'engineer', deltas: ['export default {};'], usage: ONE_TOKEN_USAGE, id: 'gen-answer', abandonedIds: ['gen-silent'] },
+  ]);
+  const trace: RunTrace = { generationIds: [] };
+  const { events } = await runLogged(deliveringDeps(model, []), trace);
+  eq('answer given up on: the build is delivered', events.at(-1)?.type, 'result');
+  eq('answer given up on: every id is traced', trace.generationIds, ['gen-plan', 'gen-silent', 'gen-answer']);
+  eq('answer given up on: only its tokens are left to reconcile', trace.uncreditedGenerationIds, ['gen-silent']);
+}
+
   ]);
   const checked: string[] = [];
   const trace: RunTrace = { generationIds: [] };
@@ -2732,3 +2746,4 @@ export async function runMachineTests(): Promise<void> {
   await testNoChangeSummaryNeedsUnchangedSource();
   await testRunTraceOutcomeAndBudgetDefaults();
 }
+  await testAnAnswerGivenUpOnIsTraced();

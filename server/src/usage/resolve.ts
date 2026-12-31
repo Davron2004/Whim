@@ -203,6 +203,9 @@ export async function sumGenerationStats(
   return { totalUsage, uncreditedUsage, totalCostUsd, foundAny, resolvedAll };
 }
 
+/** Whose tokens were already credited in-stream: every id's, none's, or those of the ids in the set. */
+export type CreditOwned = boolean | ReadonlySet<string>;
+
 /**
  * Resolves cost (and, when not already credited, tokens) for one request. `requestId` identifies
  * the ledger row `recordCost` writes to — pass `''` when there is no ledger row to update (the
@@ -220,7 +223,7 @@ export async function resolveRequestUsage(
   requestId: string,
   deviceId: string,
   generationIds: readonly string[],
-  creditOwned: boolean | ReadonlySet<string>,
+  creditOwned: CreditOwned,
   deps: ResolveDeps,
 ): Promise<void> {
   try {
