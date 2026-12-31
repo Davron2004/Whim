@@ -110,10 +110,12 @@
   ) ? bridgeRecordDescriptor.value : null;
   try { delete window.__WHIM_BRIDGE_RECORD__; } catch (e) {}
 
-  // How neutralize.js names a thrown value, and the name of the one being reported right now (null
-  // when none is). Captured before app code runs, then the transient global is erased.
+  // How neutralize.js names a thrown value, the name of the one being reported right now (null when
+  // none is), and whether ResizeObserver callbacks have just run. Captured before app code runs, then
+  // the transient global is erased.
   const errorName = window.__WHIM_ERROR_NAMES__.errorName;
   const reportedName = window.__WHIM_ERROR_NAMES__.reporting;
+  const sizesDelivered = window.__WHIM_ERROR_NAMES__.sizesDelivered;
   delete window.__WHIM_ERROR_NAMES__;
 
   // CONSTRAINT #4: the head of every authenticated frame, `{"__whimHarness":true,"nonce":"…","kind":`,
@@ -221,12 +223,14 @@
   let lastErrorName = null;
   // The browser's own notice that a ResizeObserver callback changed a size it observes: nothing threw,
   // and it delivers the rest in the next frame. A thrown Error's message starts with its class
-  // or "Uncaught", so it never equals this.
+  // or "Uncaught", so it never equals this. WebKit withholds the notice's words like an error's
+  // (neutralize.js): there it is the nameless event right after ResizeObserver callbacks ran.
   function isResizeNotice(ev) {
     try {
       const message = apply(errorMessage, ev, []);
       return message === 'ResizeObserver loop completed with undelivered notifications.' ||
-        message === 'ResizeObserver loop limit exceeded'; // Chromium before 2023
+        message === 'ResizeObserver loop limit exceeded' || // Chromium before 2023
+        (message === 'Script error.' && reportedName() === null && sizesDelivered());
     } catch {
       return false; // not an ErrorEvent: app code dispatched something else named `error`
     }

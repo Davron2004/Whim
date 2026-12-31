@@ -252,6 +252,8 @@ function Home() {
     <Button label="Interval" onPress={() => setTicking(true)} />
     <Button label="Timeout" onPress={() => { setTimeout(() => total({}), 0); }} />
     <Button label="Frame" onPress={() => { requestAnimationFrame(() => total({})); }} />
+    <Button label="Microtask" onPress={() => { queueMicrotask(() => total({})); }} />
+    <Button label="Observer" onPress={() => { new ResizeObserver(() => total({})).observe(document.body); }} />
     <Button label="Not an error" onPress={() => { throw 'Alice owes 40'; }} />
   </Screen>;
 }
@@ -262,6 +264,41 @@ const trips: any = {};
 const total = trips.alice.total;
 function Home() { return <Screen>{total}</Screen>; }
 export default defineApp({ name: 'Throws at once', initial: 'Home', screens: { Home }, capabilities: [] });
+`);
+// A box its own ResizeObserver resizes on every report, so the browser sends its "ResizeObserver loop"
+// notice, which is no error of the app; and a throw in a listener the app adds by hand, which is.
+const RESIZE_LOOP = await bundleSource(`import { defineApp, Screen, Button, useEffect } from 'vc-sdk';
+const w = window as any;
+w.__errorEvents = 0;
+w.addEventListener('error', () => { w.__errorEvents += 1; });
+w.addEventListener('by-hand', () => { w.nothing.total; });
+function Home() {
+  useEffect(() => {
+    const box = document.createElement('div');
+    box.style.height = '10px';
+    document.body.appendChild(box);
+    let grown = 0;
+    new ResizeObserver(() => { if (grown++ < 5) box.style.height = (10 + grown) + 'px'; }).observe(box);
+  }, []);
+  const inAnObserver = () => {
+    new ResizeObserver(() => {}).observe(document.body);
+    new ResizeObserver(() => { w.dispatchEvent(new Event('by-hand')); }).observe(document.body);
+  };
+  return <Screen>
+    <Button label="By hand" onPress={() => { setTimeout(() => w.dispatchEvent(new Event('by-hand')), 0); }} />
+    <Button label="In an observer" onPress={inAnObserver} />
+  </Screen>;
+}
+export default defineApp({ name: 'Box', initial: 'Home', screens: { Home }, capabilities: [] });
+`);
+// Looks for the runtime's error-name functions, tries to silence `reportError`, then breaks.
+const SILENCES_REPORTS = await bundleSource(`import { defineApp, Screen } from 'vc-sdk';
+const w = window as any;
+w.__sawErrorNames = '__WHIM_ERROR_NAMES__' in w;
+try { w.reportError = () => {}; } catch {}
+try { Object.defineProperty(w, 'reportError', { value: () => {} }); } catch {}
+if (w) throw new RangeError('Alice owes 40');
+export default defineApp({ name: 'Silent', initial: 'Home', screens: { Home: () => <Screen /> }, capabilities: [] });
 `);
 const INPUT_AT_THE_BOTTOM = await bundleSource(`import { defineApp, Screen, Stack, Text, TextInput, useState } from 'vc-sdk';
 function Home() {
@@ -277,7 +314,8 @@ const realmPage = await writePage('realm', buildOuterHtml({
   srcdoc: srcdocB, bundles: {}, initial: 'realm-check', channel: 'b', autostart: false, showDiagnostics: false,
 }));
 
-/** Deliver `source` (with `theme`) into a fresh realm and wait for its first paint. `relayed()`
+/** Deliver `source` (with `theme`) into a fresh realm and wait for its first paint, or for the app to
+ *  end while loading. `relayed()`
  *  is every frame the outer page handed RN, as RN would parse it; `realm()` is the sandbox frame.
  *  `window.__realmPaints` (outer page) keeps every raw `paint` message a realm posted to it. */
 async function openRealm(browser, source, theme, viewport = { width: 400, height: 2000 }, prepare = async () => {}) {
@@ -299,7 +337,7 @@ async function openRealm(browser, source, theme, viewport = { width: 400, height
     reset: true, bundle: 'realm-check', bundleSource: src, generation: 2, theme: th,
   }), { src: source, th: theme });
   const relayed = () => page.evaluate(() => window.__relayed.slice());
-  await until(async () => (await relayed()).some((f) => f.kind === 'paint'));
+  await until(async () => (await relayed()).some((f) => f.kind === 'paint' || f.payload?.where === 'bundle'));
   const realm = () => page.frames().find((f) => f !== page.mainFrame());
   return { page, relayed, realm };
 }
@@ -346,7 +384,8 @@ async function errorClassChecks(browser, checks, detail) {
   for (const [engine, prepare] of [['', undefined], [', error object withheld', muteErrorsAsWebKit]]) {
     const runtime = (name) => ({ kind: 'error', trusted: true, payload: { where: 'runtime', name } });
     for (const [button, name] of [
-      ['Handler', 'TypeError'], ['Interval', 'TypeError'], ['Timeout', 'TypeError'], ['Frame', 'TypeError'], ['Not an error', 'NonError'],
+      ['Handler', 'TypeError'], ['Interval', 'TypeError'], ['Timeout', 'TypeError'], ['Frame', 'TypeError'],
+      ['Microtask', 'TypeError'], ['Observer', 'TypeError'], ['Not an error', 'NonError'],
     ]) {
       const { page, relayed, realm } = await openRealm(browser, THROWS_TYPE_ERRORS, undefined, undefined, prepare);
       await realm().getByText(button).click();
@@ -361,6 +400,37 @@ async function errorClassChecks(browser, checks, detail) {
     const check = `uncaught error class: while loading${engine}`;
     checks[check] = isDeepStrictEqual(errors.map((f) => [f.trusted, f.payload.where, f.payload.name]), [[true, 'runtime', 'TypeError'], [true, 'bundle', 'TypeError']]);
     detail[check] = `errors=${JSON.stringify(errors)}`;
+    await page.close();
+  }
+}
+
+/** The browser's "ResizeObserver loop" notice is no error of the app, also where the engine withholds
+ *  its words; an error thrown where the runtime cannot name it still is one. And app code can neither
+ *  reach the functions that name errors nor replace the `reportError` that carries them. */
+async function errorNoticeChecks(browser, checks, detail) {
+  for (const [engine, prepare, byHand] of [['', undefined, 'TypeError'], [', error object withheld', muteErrorsAsWebKit, 'NonError']]) {
+    for (const button of ['By hand', 'In an observer']) {
+      const { page, relayed, realm } = await openRealm(browser, RESIZE_LOOP, undefined, undefined, prepare);
+      const events = () => realm().evaluate(() => window.__errorEvents);
+      await until(async () => (await events()) > 0, 5000);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const notices = await events();
+      const reported = (await relayed()).filter((f) => f.kind === 'error').length;
+      await realm().getByText(button).click();
+      const { errors } = await errorFramesSettled(relayed);
+      const check = `resize notice is no error, a listener's throw is: ${button}${engine}`;
+      checks[check] = notices > 0 && reported === 0 &&
+        isDeepStrictEqual(errors.map((f) => [f.trusted, f.payload.where, f.payload.name]), [[true, 'runtime', byHand]]);
+      detail[check] = `notices=${notices} reported=${reported} then errors=${JSON.stringify(errors)}`;
+      await page.close();
+    }
+    const { page, relayed, realm } = await openRealm(browser, SILENCES_REPORTS, undefined, undefined, prepare);
+    const { errors, leaked } = await errorFramesSettled(relayed);
+    const sawErrorNames = await realm().evaluate(() => window.__sawErrorNames);
+    const check = `app code cannot silence or read error reports${engine}`;
+    checks[check] = sawErrorNames === false && !leaked &&
+      isDeepStrictEqual(errors.map((f) => [f.trusted, f.payload.where, f.payload.name]), [[true, 'runtime', 'RangeError'], [true, 'bundle', 'RangeError']]);
+    detail[check] = `saw-error-names=${sawErrorNames} errors=${JSON.stringify(errors)} message-leaked=${leaked}`;
     await page.close();
   }
 }
@@ -386,6 +456,7 @@ async function realmChecks(browser) {
   }
 
   await errorClassChecks(browser, checks, detail);
+  await errorNoticeChecks(browser, checks, detail);
 
   // tip-splitter's Screen pads with the lg token (20px). The loader sanitizes what the host sent,
   // and installs the rest of the theme as the global the SDK reads its colours from.
