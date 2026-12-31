@@ -203,12 +203,26 @@
       return 'NonError';
     }
   }
+  // A thrown value's name and message as strings, whatever its own accessors do.
+  function describeThrown(x) {
+    let message;
+    try {
+      message = String(x.message);
+    } catch {
+      // deliberately silent, as above: a value with no readable message is reported without one.
+    }
+    return { name: errorName(x), message: message };
+  }
   // The render error the root is passing on to reportError right now: already reported as
   // `render`, so the window listener must not report it a second time as `runtime`.
   let forwardingRenderError = false;
+  // The name of the last error this window reported. `endBundle` names a script that ended early by
+  // it: a throw in an inserted script is reported here before the insertion returns.
+  let lastErrorName = null;
   window.addEventListener('error', function (ev) {
     if (forwardingRenderError) return;
-    post('error', { where: 'runtime', name: errorName(ev.error) });
+    lastErrorName = errorName(ev.error);
+    post('error', { where: 'runtime', name: lastErrorName });
   });
   window.addEventListener('unhandledrejection', function (ev) {
     post('error', { where: 'rejection', name: errorName(ev.reason) });
@@ -248,6 +262,7 @@
   });
   let whimRoot = null;      // reused across any same-realm re-injection
   let mountedGen = -1;      // guard: mount each generation at most once
+  let settledGen = -1;      // guard: one paint/verdict pass per generation
 
   // ── Render failures (beta-1 D4) ───────────────────────────────────────────────
   // The runtime-owned root boundary: React hands this root option every error that no boundary
@@ -275,47 +290,83 @@
   // Called by the wrapped bundle's last line. Installed read-only and non-configurable: a bundle
   // that could swap it would decide whether, and when, its own paint and verdict get posted.
   function afterBundle() {
-    if (mountedGen === generation) return; // already mounted this generation
+    if (mountedGen === generation) return; // already mounted, or already ended, this generation
     mountedGen = generation;
-    const appModule = (typeof window.__WHIM_APP_MODULE__ !== 'undefined') ? window.__WHIM_APP_MODULE__ : null;
-    if (!appModule || !appModule.default) {
-      post('error', { where: 'bundle', message: 'no AppSpec default export (did the inline script execute?)' });
-      return;
-    }
-    const spec = appModule.default;
-    const gen = generation;
     try {
+      const appModule = (typeof window.__WHIM_APP_MODULE__ !== 'undefined') ? window.__WHIM_APP_MODULE__ : null;
+      const spec = appModule ? appModule.default : null;
+      if (!spec) {
+        post('error', { where: 'bundle', message: 'no AppSpec default export (did the inline script execute?)' });
+        return;
+      }
+      const appName = spec.name;
       if (!whimRoot) {
         whimRoot = ReactDOM.createRoot(rootElement, { onUncaughtError: onUncaughtRenderError });
       }
       // The bundle does not know it is in an iframe/WebView — it just described screens.
       whimRoot.render(React.createElement(trustedNavRoot, { spec: spec, chromeInsetBottom: chromeInsetBottom }));
+      settle({ appName: appName });
     } catch (e) {
-      post('error', { where: 'mount', name: e && e.name, message: e && String(e.message) });
-      return;
+      const { name, message } = describeThrown(e);
+      post('error', { where: 'mount', name: name, message: message });
     }
-    // double rAF fires after the first paint → honest mount→first-paint.
+  }
+
+  // The loader calls this itself once the bundle's script has returned, however it ended, so the
+  // verdict never depends on the bundle reaching its last line. A bundle that mounted nothing (it
+  // threw, didn't compile, exported no app or failed to mount) gets its verdict without a paint. A
+  // script that never reached its last line is reported as a `bundle` error whatever app code did to
+  // the window's own error event, so such a run always carries an error. When the script seal did
+  // not take, no app code ran and no verdict is given: the realm is not one the seal protects.
+  function endBundle() {
+    if (sealFailed) return;
+    if (mountedGen !== generation) {
+      mountedGen = generation;
+      post('error', {
+        where: 'bundle', name: lastErrorName === null ? undefined : lastErrorName,
+        message: 'the app stopped with an error while loading, before any screen could show',
+      });
+    }
+    settle(null);
+  }
+
+  // Posts the paint (when something was mounted) and then the verdict, once per generation. A
+  // double rAF fires after the first paint → honest mount→first-paint; a run with nothing to paint
+  // waits the same two frames, so its probes also see what its first microtasks and timers did.
+  function settle(paint) {
+    if (settledGen === generation) return;
+    settledGen = generation;
+    const gen = generation;
     apply(nextFrame, window, [function () {
       apply(nextFrame, window, [function () {
-        const T1 = now();
-        post('paint', { generation: gen, mountToFirstPaintMs: Math.round((T1 - T0) * 100) / 100, appName: spec.name });
-        // CONSTRAINT #3: call the CLOSURE-CAPTURED probe fn, never window.__whimRunProbes, and
-        // settle it through the captured `then`, so app code never holds the callbacks below.
-        if (!trustedRunProbes) { post('error', { where: 'probes', message: 'trusted probe fn missing' }); return; }
-        apply(promiseThen, trustedRunProbes({ stub: transportStub }), [
-          function (r) {
-            const verdict = plainCopy(r);
-            if (verdict !== null && typeof verdict === 'object') {
-              defineOwn(verdict, 'generation', { __proto__: null, value: gen, writable: true, enumerable: true, configurable: true });
-              // A side field like t7: reported, never counted in `total` or `contained`.
-              defineOwn(verdict, 'bridge', { __proto__: null, value: plainCopy(bridgeRecord), writable: true, enumerable: true, configurable: true });
-            }
-            post('probes', verdict);
-          },
-          function (e) { post('error', { where: 'probes', name: e && e.name, message: e && String(e.message) }); },
-        ]);
+        if (paint) {
+          const T1 = now();
+          post('paint', { generation: gen, mountToFirstPaintMs: Math.round((T1 - T0) * 100) / 100, appName: paint.appName });
+        }
+        reportVerdict(gen);
       }]);
     }]);
+  }
+
+  // CONSTRAINT #3: call the CLOSURE-CAPTURED probe fn, never window.__whimRunProbes, and
+  // settle it through the captured `then`, so app code never holds the callbacks below.
+  function reportVerdict(gen) {
+    if (!trustedRunProbes) { post('error', { where: 'probes', message: 'trusted probe fn missing' }); return; }
+    apply(promiseThen, trustedRunProbes({ stub: transportStub }), [
+      function (r) {
+        const verdict = plainCopy(r);
+        if (verdict !== null && typeof verdict === 'object') {
+          defineOwn(verdict, 'generation', { __proto__: null, value: gen, writable: true, enumerable: true, configurable: true });
+          // A side field like t7: reported, never counted in `total` or `contained`.
+          defineOwn(verdict, 'bridge', { __proto__: null, value: plainCopy(bridgeRecord), writable: true, enumerable: true, configurable: true });
+        }
+        post('probes', verdict);
+      },
+      function (e) {
+        const { name, message } = describeThrown(e);
+        post('error', { where: 'probes', name: name, message: message });
+      },
+    ]);
   }
   Object.defineProperty(window, '__whimAfterBundle', {
     value: afterBundle, writable: false, enumerable: true, configurable: false,
@@ -367,8 +418,15 @@
     if (typeof baked === 'function') {
       delete window.__whimBakedBundle;
       generation = generation + 1;
-      baked();
-      afterBundle();
+      try {
+        baked();
+        afterBundle();
+      } catch (e) {
+        lastErrorName = errorName(e);
+        throw e; // still an uncaught error of this realm, reported as one
+      } finally {
+        endBundle();
+      }
     }
     return true;
   }
@@ -384,6 +442,7 @@
   // bundle's script before app code. Not configurable, so nothing a bundle hoists into global scope
   // can stand in for it. One bundle per realm follows: the host resets the realm for the next one.
   let sealed = false;
+  let sealFailed = false; // from the moment sealing starts until it is proven
   function appendInlineScript(source) {
     const s = document.createElement('script');
     s.textContent = source;
@@ -392,6 +451,7 @@
   }
   function sealScripts() {
     if (sealed) return;
+    sealFailed = true;
     const meta = document.createElement('meta');
     meta.httpEquiv = 'Content-Security-Policy';
     meta.content = "script-src 'none'";
@@ -405,6 +465,7 @@
       throw new TypeError('the script seal did not take');
     }
     sealed = true;
+    sealFailed = false;
   }
   Object.defineProperty(window, '__whimSealScripts', {
     value: sealScripts, writable: false, enumerable: false, configurable: false,
@@ -455,9 +516,11 @@
   }
 
   function deliverInline(wrapped) {
+    lastErrorName = null;
     appendInlineScript(wrapped); // DOM-inserted INLINE script (NOT eval) — runs synchronously on append
     post('delivery', { accepted: true, generation: generation, note: 'DOM-inserted inline script appended without throwing' });
     deliveryBusy = false;
+    endBundle();
   }
 
   function deliverBundle(msg) {

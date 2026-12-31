@@ -159,6 +159,22 @@ The outer runtime page SHALL carry its own CSP with `frame-src 'none'` and `chil
 - **WHEN** the outer page's CSP is missing or permits a `data:` or `blob:` frame
 - **THEN** the isolation suite and the frame-policy suite fail
 
+### Requirement: Every ending of a bundle gets a verdict
+The loader SHALL run the trusted containment probes and post their nonce-authenticated verdict once for every bundle whose script it inserted, however that script ended: mounted, thrown, not compiled, no app exported, or a failed mount. The loader decides this itself after the script returns; the verdict MUST NOT depend on the bundle reaching any line of its own, and MUST NOT be computed before the bundle's script has ended.
+A bundle that mounted nothing SHALL also be reported by one authenticated fatal `error` frame, whatever app code did to the window's error event. A realm whose script seal did not take gets no verdict, because no app code ran in it.
+
+#### Scenario: A bundle throws at module scope
+- **WHEN** a delivered bundle throws while its module is evaluated
+- **THEN** the loader posts a `bundle` error frame and then a `probes` frame, and no `paint` frame
+
+#### Scenario: The verdict of a bundle that threw is measured
+- **WHEN** a bundle throws at module scope in a realm where a counted probe fails
+- **THEN** the `probes` frame reports `contained: false`
+
+#### Scenario: A bundle calls the loader's entry point early
+- **WHEN** app code calls `__whimAfterBundle` before its own script has ended
+- **THEN** the probes still run after the script has ended and see what the rest of it left behind
+
 ### Requirement: No script runs after the bundle's own
 The runtime SHALL tighten the mini-app frame's policy to `script-src 'none'` in the delivered bundle's script before any app code runs, and MUST NOT run app code if an inline script still executes after that.
 A child frame made with `srcdoc` is not subject to `frame-src`, inherits the frame's CSP and gets a realm neutralization never ran in. Each realm therefore runs one bundle: the host resets the realm to deliver another.
@@ -177,7 +193,7 @@ A child frame made with `srcdoc` is not subject to `frame-src`, inherits the fra
 
 #### Scenario: The tightened policy does not take
 - **WHEN** an inline script still runs after the policy was tightened
-- **THEN** the loader reports an error, no app code runs and nothing paints
+- **THEN** the loader reports an error, no app code runs, nothing paints and no containment verdict is posted
 
 #### Scenario: A second bundle without a reset
 - **WHEN** the host delivers a bundle into a realm that already ran one
