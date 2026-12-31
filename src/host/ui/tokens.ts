@@ -89,7 +89,7 @@ function createDrawnLines() {
     at: (fontScale: number): LineHeights | undefined => measured.get(fontScale),
     set(fontScale: number, lines: LineHeights): void {
       measured = new Map(measured).set(fontScale, lines);
-      for (const listener of [...listeners]) listener();
+      for (const listener of listeners) listener();
     },
     /** For a test: a phone nothing has been measured on. */
     forget(): void {
