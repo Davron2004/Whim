@@ -204,14 +204,13 @@ async function differingReportKept(namespace: string, root: DocumentReference): 
 
 /** The documents the five legacy people should hold in the opt-in model: their preserved fields as
  *  the opt-out-model code stored them, no news consent, a ticked opt-out a withdrawal at the row's
- *  `updatedAt`, and the rollback shadow saying "no updates". */
+ *  `updatedAt`, and no opt-out field. */
 const MIGRATED_DOCS = LEGACY_ROWS.map(({ optedOut, ...kept }) => ({
   ...kept,
   updatesOptIn: false,
   updatesConsentAt: null,
   updatesConsentNoticeId: null,
   updatesWithdrawnAt: optedOut ? kept.updatedAt : null,
-  updatesOptOut: true,
 }));
 
 /** The waitlist documents under `root`, by email, oldest signup first. */
@@ -310,7 +309,7 @@ async function migrateLegacyDocuments(open: (namespace: string) => Promise<Opene
   nodeAssert.strictEqual(totalsOf(first.output), 'totals: 5 migrated, 0 already migrated, 5 total', first.output);
   nodeAssert.ok(first.output.includes('verified: 5 row(s) read back, none in the opt-out model, every earlier row unchanged'), first.output);
   nodeAssert.ok(printsNoAddress(first.output), first.output);
-  nodeAssert.deepStrictEqual(await waitlistDocs(root), MIGRATED_DOCS, 'every document holds its preserved fields unchanged, the consent the spec maps it to, and the shadow');
+  nodeAssert.deepStrictEqual(await waitlistDocs(root), MIGRATED_DOCS, 'every document holds its preserved fields unchanged, the consent the spec maps it to, and no opt-out field');
   const strip = (output: string, outcome: string): string[] => output.split('\n').filter((line) => line.startsWith(`${outcome} `)).map((line) => line.slice(outcome.length + 1)).sort((a, b) => a.localeCompare(b));
   nodeAssert.deepStrictEqual(strip(first.output, 'migrated'), strip(dry.output, 'planned'), 'each row migrated exactly as the dry run planned it');
 

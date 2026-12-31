@@ -820,8 +820,14 @@ string the deploy scripts use, from `deploy/lib.sh`).
      the diff is a problem. Exit codes: 0 done (and, with `--apply`, verified); 1 a usage error;
      2 an unreadable row (every row listed, nothing written) or a failed verification (one `VERIFY
      FAILED <prefix>: <reason>` line each): stop there. The apply never rewrites a migrated row, so
-     a rerun after the fix is safe. No data rollback is needed: every write keeps the old `updatesOptOut` field as
-     `!updatesOptIn`, so the previous revision exports only consented rows as updates OK.
+     a rerun after the fix is safe.
+  6. **Rolling back.** Never deploy an image from before the opt-in model (older than `349032c1`):
+     nothing writes its `updatesOptOut` field any more, so it would take every row without one as
+     willing to get news. Every image since then decides from `updatesOptIn` alone, so on Firestore any
+     of them reads today's rows correctly. A SQLite `waitlist.db` loses its `updates_opt_out` column the
+     first time this version opens it, and an older image then refuses to start on that file ("no such
+     column: updates_opt_out"). To go back on that file, stop the server and run
+     `sqlite3 waitlist.db 'ALTER TABLE waitlist ADD COLUMN updates_opt_out INTEGER NOT NULL DEFAULT 1'`.
 - **Daily limits and a launch day** — every daily limit is an operator value, so changing one is a
   config deploy and no code edit. Unset keeps the default:
 

@@ -22,7 +22,9 @@
  * `WAITLIST_FINGERPRINT_RETENTION_DAYS` after the removal, or earlier through `restore`.
  *
  * A row written by the opt-out-model code (no consent fields) is read through `waitlistRowFromLegacy`
- * on every backend until it is rewritten, which its first write does.
+ * on every backend until it is rewritten, which its first write does. Nothing writes that model's
+ * `updatesOptOut` any more, and no reader looks at it on a row that has consent fields. A SQLite file
+ * loses the column when it is opened, so code older than that refuses the file instead of misreading it.
  */
 import { createHmac, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -334,14 +336,25 @@ const CONSENT_COLUMNS = [
   ['updates_withdrawn_at', 'INTEGER'],
 ] as const;
 
-const SELECT_ROWS = `SELECT email, platform, updates_opt_out, notice_id, created_at, updated_at,
-  updates_opt_in, updates_consent_at, updates_consent_notice_id, updates_withdrawn_at FROM waitlist`;
+/** The opt-out model's answer, a column only a file that model's code created has. */
+const LEGACY_OPT_OUT_COLUMN = 'updates_opt_out';
+
+/** The columns a row may or may not have, by the model of the file it is in. */
+const MODEL_COLUMNS = [LEGACY_OPT_OUT_COLUMN, ...CONSENT_COLUMNS.map(([name]) => name)];
+
+/** The `SELECT` for every row of `db`'s `waitlist`, whichever model's code wrote the file: a column
+ *  the file lacks reads as NULL. */
+export function selectWaitlistRows(db: DatabaseSync): string {
+  const present = columnsOf(db);
+  const model = MODEL_COLUMNS.map((name) => (present.has(name) ? name : `NULL AS ${name}`));
+  return `SELECT email, platform, notice_id, created_at, updated_at, ${model.join(', ')} FROM waitlist`;
+}
 
 interface RawRow {
   email: string;
   platform: string;
-  /** The rollback shadow (`!updatesOptIn`), or a legacy row's own answer. */
-  updates_opt_out: number;
+  /** A legacy row's own answer. Means nothing once `updates_opt_in` is set. */
+  updates_opt_out: number | null;
   notice_id: string;
   created_at: number;
   updated_at: number;
@@ -353,7 +366,7 @@ interface RawRow {
 
 function fromRaw(row: RawRow): WaitlistRow {
   const kept = { email: row.email, platform: row.platform as WaitlistPlatform, noticeId: row.notice_id, createdAt: row.created_at, updatedAt: row.updated_at };
-  if (row.updates_opt_in === null) return waitlistRowFromLegacy({ ...kept, updatesOptOut: row.updates_opt_out === 1 });
+  if (row.updates_opt_in === null) return waitlistRowFromLegacy({ ...kept, updatesOptOut: row.updates_opt_out !== 0 });
   return {
     ...kept,
     updatesOptIn: row.updates_opt_in === 1,
@@ -363,9 +376,9 @@ function fromRaw(row: RawRow): WaitlistRow {
   };
 }
 
-/** The consent columns' values for `row`, in `CONSENT_COLUMNS` order, then the shadow. */
-function consentValues(row: WaitlistConsent): [number, number | null, string | null, number | null, number] {
-  return [row.updatesOptIn ? 1 : 0, row.updatesConsentAt, row.updatesConsentNoticeId, row.updatesWithdrawnAt, row.updatesOptIn ? 0 : 1];
+/** The consent columns' values for `row`, in `CONSENT_COLUMNS` order. */
+function consentValues(row: WaitlistConsent): [number, number | null, string | null, number | null] {
+  return [row.updatesOptIn ? 1 : 0, row.updatesConsentAt, row.updatesConsentNoticeId, row.updatesWithdrawnAt];
 }
 
 /** The `waitlist` table's column names. */
@@ -378,12 +391,7 @@ function columnsOf(db: DatabaseSync): Set<string> {
 export function readWaitlistFile(dbPath: string): WaitlistRow[] {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    const columns = columnsOf(db);
-    const select = CONSENT_COLUMNS.every(([name]) => columns.has(name))
-      ? SELECT_ROWS
-      : `SELECT email, platform, updates_opt_out, notice_id, created_at, updated_at, NULL AS updates_opt_in,
-           NULL AS updates_consent_at, NULL AS updates_consent_notice_id, NULL AS updates_withdrawn_at FROM waitlist`;
-    return (db.prepare(`${select} ORDER BY created_at, email`).all() as unknown as RawRow[]).map(fromRaw);
+    return (db.prepare(`${selectWaitlistRows(db)} ORDER BY created_at, email`).all() as unknown as RawRow[]).map(fromRaw);
   } finally {
     db.close();
   }
@@ -404,14 +412,13 @@ export class NodeSqliteWaitlistStore implements WaitlistStore {
   }
 
   /** Creates the schema, or brings an opt-out-model file to the opt-in model: adds the consent
-   *  columns and the fingerprint table, and converts every legacy row through the shared mapping.
-   *  `updates_opt_out` stays as the rollback shadow. Idempotent. */
+   *  columns and the fingerprint table, converts every legacy row through the shared mapping, and only
+   *  then drops the opt-out column. Idempotent. */
   private migrate(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS waitlist (
         email TEXT PRIMARY KEY,
         platform TEXT NOT NULL,
-        updates_opt_out INTEGER NOT NULL,
         notice_id TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
@@ -424,8 +431,10 @@ export class NodeSqliteWaitlistStore implements WaitlistStore {
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_waitlist_updated_at ON waitlist (updated_at)');
     this.db.exec(`CREATE TABLE IF NOT EXISTS ${WAITLIST_SUPPRESSED_TABLE} (fingerprint TEXT PRIMARY KEY, suppressed_at INTEGER NOT NULL)`);
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_waitlist_suppressed_at ON ${WAITLIST_SUPPRESSED_TABLE} (suppressed_at)`);
-    const legacy = this.db.prepare(`${SELECT_ROWS} WHERE updates_opt_in IS NULL`).all() as unknown as RawRow[];
+    if (!columns.has(LEGACY_OPT_OUT_COLUMN)) return;
+    const legacy = this.db.prepare(`${selectWaitlistRows(this.db)} WHERE updates_opt_in IS NULL`).all() as unknown as RawRow[];
     for (const raw of legacy) this.writeConsent(fromRaw(raw));
+    this.db.exec(`ALTER TABLE waitlist DROP COLUMN ${LEGACY_OPT_OUT_COLUMN}`);
   }
 
   /** Runs `fn` in one write transaction, so another process (the operator command beside a live
@@ -443,13 +452,13 @@ export class NodeSqliteWaitlistStore implements WaitlistStore {
   }
 
   private row(email: string): WaitlistRow | undefined {
-    const raw = this.db.prepare(`${SELECT_ROWS} WHERE email = ?`).get(email) as unknown as RawRow | undefined;
+    const raw = this.db.prepare(`${selectWaitlistRows(this.db)} WHERE email = ?`).get(email) as unknown as RawRow | undefined;
     return raw === undefined ? undefined : fromRaw(raw);
   }
 
   private writeConsent(row: WaitlistRow): void {
     this.db
-      .prepare('UPDATE waitlist SET updates_opt_in = ?, updates_consent_at = ?, updates_consent_notice_id = ?, updates_withdrawn_at = ?, updates_opt_out = ? WHERE email = ?')
+      .prepare('UPDATE waitlist SET updates_opt_in = ?, updates_consent_at = ?, updates_consent_notice_id = ?, updates_withdrawn_at = ? WHERE email = ?')
       .run(...consentValues(row), row.email);
   }
 
@@ -463,8 +472,8 @@ export class NodeSqliteWaitlistStore implements WaitlistStore {
         this.db
           .prepare(`
             INSERT INTO waitlist (email, platform, notice_id, created_at, updated_at,
-              updates_opt_in, updates_consent_at, updates_consent_notice_id, updates_withdrawn_at, updates_opt_out)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              updates_opt_in, updates_consent_at, updates_consent_notice_id, updates_withdrawn_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (email) DO UPDATE SET
               platform = excluded.platform,
               notice_id = excluded.notice_id,
@@ -472,8 +481,7 @@ export class NodeSqliteWaitlistStore implements WaitlistStore {
               updates_opt_in = excluded.updates_opt_in,
               updates_consent_at = excluded.updates_consent_at,
               updates_consent_notice_id = excluded.updates_consent_notice_id,
-              updates_withdrawn_at = excluded.updates_withdrawn_at,
-              updates_opt_out = excluded.updates_opt_out
+              updates_withdrawn_at = excluded.updates_withdrawn_at
           `)
           .run(next.email, next.platform, next.noticeId, next.createdAt, next.updatedAt, ...consentValues(next));
         return existing === undefined ? 'stored' : 'updated';
@@ -483,7 +491,7 @@ export class NodeSqliteWaitlistStore implements WaitlistStore {
 
   export(filter: WaitlistFilter = {}): Promise<WaitlistRow[]> {
     return settle(() => {
-      const rows = this.db.prepare(`${SELECT_ROWS} ORDER BY created_at, email`).all() as unknown as RawRow[];
+      const rows = this.db.prepare(`${selectWaitlistRows(this.db)} ORDER BY created_at, email`).all() as unknown as RawRow[];
       return rows.map(fromRaw).filter((row) => matches(row, filter));
     });
   }

@@ -80,6 +80,16 @@ export function legacySqliteUpsert(db: DatabaseSync, signup: LegacySignup): void
         `).run(email, signup.platform, signup.updatesOptOut ? 1 : 0, signup.noticeId, signup.now, signup.now);
 }
 
+/** The rows of `readdOptOutColumn`'s default: "no news", as the opt-in-model code wrote for a row
+ *  without consent. */
+const NO_NEWS = 1;
+
+/** Gives a `waitlist.db` the current store wrote the opt-out column back, as docs/deploy.md tells an
+ *  operator going back to an older image to, so that code (or BASE's `upsert`) can write to it. */
+export function readdOptOutColumn(db: DatabaseSync): void {
+  db.exec(`ALTER TABLE waitlist ADD COLUMN updates_opt_out INTEGER NOT NULL DEFAULT ${NO_NEWS}`);
+}
+
 /** BASE's Firestore `upsert`, against the `waitlist` collection under `root`. */
 export async function legacyFirestoreUpsert(db: Firestore, root: Firestore | DocumentReference, signup: LegacySignup): Promise<void> {
   const ref = root.collection('waitlist').doc(createHash('sha256').update(normalizeEmail(signup.email)).digest('hex'));

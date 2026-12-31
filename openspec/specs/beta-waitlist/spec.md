@@ -299,6 +299,10 @@ command SHALL print, per row, its fingerprint prefix, the preserved fields and t
 fields, then the counts of rows migrated, already migrated and total. Until a row is migrated,
 every store read and write SHALL treat it by the same mapping.
 
+No store SHALL write the opt-out model's field, and a row that has consent fields SHALL be read from those
+alone, whatever a leftover opt-out field says. A SQLite file SHALL lose the opt-out column once its rows are
+converted, so code from before the opt-in model cannot open it.
+
 #### Scenario: Dry run changes nothing
 - **WHEN** the command runs without `--apply` over 5 legacy rows
 - **THEN** it prints 5 planned migrations and the store is byte-for-byte unchanged
@@ -314,6 +318,10 @@ every store read and write SHALL treat it by the same mapping.
 #### Scenario: An unmigrated row is read correctly
 - **WHEN** a legacy row with the opt-out ticked has not been migrated and the export runs with `--updates-ok`
 - **THEN** the row is omitted
+
+#### Scenario: A leftover opt-out field decides nothing
+- **WHEN** a row has news consent and a leftover opt-out field that says "no", or a withdrawal and one that says "yes"
+- **THEN** the export with `--updates-ok` lists the first and omits the second
 
 ### Requirement: Beta emails follow the published paths
 The runbook SHALL define how the operator sends beta emails, and that procedure SHALL match the privacy policy: no signup address is uploaded to App Store Connect or Play Console, nobody on the list is sent an invitation, and news emails go only to `--updates-ok` rows.

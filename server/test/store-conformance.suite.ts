@@ -31,13 +31,14 @@ import {
   WAITLIST_RETENTION_DAYS,
   WAITLIST_SUPPRESSED_TABLE,
   WRITTEN_REQUEST_NOTICE_ID,
+  readWaitlistFile,
   waitlistFingerprint,
   type WaitlistPlatform,
   type WaitlistRow,
   type WaitlistSignup,
   type WaitlistStore,
 } from '../src/waitlist/store';
-import { LEGACY_ROWS, LEGACY_SIGNUPS, createLegacySqliteSchema, legacySqliteUpsert, type LegacySignup } from './waitlist-legacy-fixtures';
+import { LEGACY_ROWS, LEGACY_SIGNUPS, createLegacySqliteSchema, legacySqliteUpsert, readdOptOutColumn, type LegacySignup } from './waitlist-legacy-fixtures';
 
 /** The clock a case drives. The usage store reads it (through the factory) for `credit`'s day. */
 export interface ConformanceClock {
@@ -49,9 +50,9 @@ export interface ConformanceClock {
 export interface WaitlistBackdoor {
   /** The key the opened waitlist store fingerprints with. */
   readonly fingerprintKey: string;
-  /** Runs the opt-out-model code's `upsert` against this backend's storage
-   *  (`waitlist-legacy-fixtures.ts`). */
-  legacyUpsert(signup: LegacySignup): Promise<void>;
+  /** Runs the opt-out-model code's `upsert` for each signup, in order, against this backend's storage
+   *  (`waitlist-legacy-fixtures.ts`), with no opt-in-model code in between. */
+  legacyUpsert(signups: readonly LegacySignup[]): Promise<void>;
   /** Every stored waitlist record, rows and fingerprints with their ids, as text. */
   dump(): Promise<string>;
 }
@@ -524,7 +525,7 @@ const waitlistConsentRules: StoreConformanceCase = {
     nodeAssert.strictEqual(await waitlist.upsert(unticked('none@example.com', T0)), 'unticked');
     nodeAssert.strictEqual(await consentOf(waitlist, 'none@example.com'), undefined, 'a new unticked signup stores no row');
     // Rows from before the box was required can have no consent.
-    for (const email of ['b@example.com', 'c@example.com']) await backdoor.legacyUpsert({ email, platform: 'ios', updatesOptOut: false, noticeId: 'notice-1', now: T0 });
+    await backdoor.legacyUpsert(['b@example.com', 'c@example.com'].map((email) => ({ email, platform: 'ios', updatesOptOut: false, noticeId: 'notice-1', now: T0 })));
 
     await waitlist.upsert(ticked('A@example.com', T0 + 1, 'notice-2'));
     nodeAssert.deepStrictEqual(await consentOf(waitlist, 'a@example.com'), { updatesOptIn: true, updatesConsentAt: T0, updatesConsentNoticeId: 'notice-1', updatesWithdrawnAt: null }, 'ticked with consent recorded: the earlier record is kept');
@@ -588,7 +589,7 @@ const waitlistFingerprints: StoreConformanceCase = {
 const waitlistLegacyRows: StoreConformanceCase = {
   name: 'rows the opt-out model wrote read as no news consent, a ticked opt-out as a withdrawal, nothing else changed',
   async run({ waitlist }, _clock, backdoor) {
-    for (const legacy of LEGACY_SIGNUPS) await backdoor.legacyUpsert(legacy);
+    await backdoor.legacyUpsert(LEGACY_SIGNUPS);
     nodeAssert.deepStrictEqual(
       await waitlist.export(),
       LEGACY_ROWS.map(({ optedOut, ...kept }) => ({ ...kept, updatesOptIn: false, updatesConsentAt: null, updatesConsentNoticeId: null, updatesWithdrawnAt: optedOut ? kept.updatedAt : null })),
@@ -875,10 +876,12 @@ const inMemoryBackend: StoreBackendFactory = {
       waitlist: {
         fingerprintKey: CONFORMANCE_FINGERPRINT_KEY,
         // The opt-out-model in-memory upsert: the whole row replaced, created_at kept.
-        legacyUpsert: async (legacy) => {
-          const email = legacy.email.trim().toLowerCase();
-          const existing = (await waitlist.export()).find((row) => row.email === email);
-          waitlist.insertLegacyRow({ email, platform: legacy.platform, updatesOptOut: legacy.updatesOptOut, noticeId: legacy.noticeId, createdAt: existing?.createdAt ?? legacy.now, updatedAt: legacy.now });
+        legacyUpsert: async (signups) => {
+          for (const legacy of signups) {
+            const email = legacy.email.trim().toLowerCase();
+            const existing = (await waitlist.export()).find((row) => row.email === email);
+            waitlist.insertLegacyRow({ email, platform: legacy.platform, updatesOptOut: legacy.updatesOptOut, noticeId: legacy.noticeId, createdAt: existing?.createdAt ?? legacy.now, updatedAt: legacy.now });
+          }
         },
         dump: async () => inspect(waitlist, { depth: Infinity, maxArrayLength: Infinity, maxStringLength: Infinity }),
       },
@@ -914,7 +917,16 @@ function sqliteBackend(): StoreBackendFactory {
         },
         waitlist: {
           fingerprintKey: config.waitlistFingerprintKey,
-          legacyUpsert: async (legacy) => legacySqliteUpsert(raw, legacy),
+          // An open store has already dropped the opt-out column, so the rows arrive as they can
+          // for real: in a file that still has it, which the next open converts.
+          legacyUpsert: async (signups) => {
+            const file = path.join(dataDir, 'waitlist.db');
+            const older = new DatabaseSync(file);
+            readdOptOutColumn(older);
+            for (const legacy of signups) legacySqliteUpsert(older, legacy);
+            older.close();
+            await new NodeSqliteWaitlistStore(file, { fingerprintKey: config.waitlistFingerprintKey }).close();
+          },
           dump: async () => sqliteDump(raw),
         },
       };
@@ -1030,7 +1042,8 @@ function rawRows(file: string): Record<string, unknown>[] {
 }
 
 /** waitlist-hardening ruling 5 and design D2/D5: the fingerprint is keyed, SQLite brings an
- *  opt-out-model file to the opt-in model on open, and every write keeps the rollback shadow. */
+ *  opt-out-model file to the opt-in model on open, and a row's consent never comes from the opt-out
+ *  column once it has consent fields. */
 async function waitlistStorageTests(): Promise<void> {
   section('Waitlist fingerprints are keyed');
 
@@ -1090,11 +1103,11 @@ async function waitlistStorageTests(): Promise<void> {
     eq('every row keeps email, platform, notice id, created_at and updated_at', kept(after), kept(before));
     const byEmail = new Map(LEGACY_ROWS.map((row) => [row.email, row]));
     eq(
-      'every row is converted: no consent, a ticked opt-out a withdrawal at updated_at, the shadow set to "no news"',
-      after.map((row) => [row.email, row.updates_opt_in, row.updates_consent_at, row.updates_consent_notice_id, row.updates_withdrawn_at, row.updates_opt_out]),
+      'every row is converted: no consent, a ticked opt-out a withdrawal at updated_at, and the opt-out column is gone',
+      after.map((row) => [row.email, row.updates_opt_in, row.updates_consent_at, row.updates_consent_notice_id, row.updates_withdrawn_at, 'updates_opt_out' in row]),
       before.map((row) => {
         const legacyRow = byEmail.get(row.email as (typeof LEGACY_ROWS)[number]['email']);
-        return [row.email, 0, null, null, legacyRow?.optedOut ? legacyRow.updatedAt : null, 1];
+        return [row.email, 0, null, null, legacyRow?.optedOut ? legacyRow.updatedAt : null, false];
       }),
     );
 
@@ -1108,20 +1121,27 @@ async function waitlistStorageTests(): Promise<void> {
     check('  ... which is consent under written-request', consented.some((row) => row.email === 'una@example.com' && row.updates_opt_in === 1 && row.updates_consent_notice_id === WRITTEN_REQUEST_NOTICE_ID));
   });
 
-  section('SQLite waitlist: every write keeps the rollback shadow updates_opt_out = !updatesOptIn');
+  section('SQLite waitlist: on a row with consent fields the opt-out column decides nothing, and it is dropped on open');
 
-  await inTempDir('shadow', async (dir) => {
+  await inTempDir('opt-out-column', async (dir) => {
     const file = path.join(dir, 'waitlist.db');
     const store = new NodeSqliteWaitlistStore(file, { fingerprintKey: keyA });
-    const shadow = (): unknown => rawRows(file)[0]?.updates_opt_out;
-    await store.upsert(signup('shadow@example.com', 'ios', T0));
-    const consented = shadow();
-    await store.upsert(signup('shadow@example.com', 'ios', T0 + 1, false));
-    const withdrawn = shadow();
-    await store.setUpdates('shadow@example.com', true, T0 + 2);
-    const restored = shadow();
+    await store.upsert(signup('yes@example.com', 'ios', T0));
+    await store.upsert(signup('stopped@example.com', 'ios', T0 + 1));
+    await store.upsert(signup('stopped@example.com', 'ios', T0 + 2, false));
+    const written = await store.export();
     await store.close();
-    eq('consented, withdrawn by a signup, restored by the operator', [consented, withdrawn, restored], [0, 1, 0]);
+    // A file from the time every write also set the column, with the column saying the opposite.
+    const older = new DatabaseSync(file);
+    readdOptOutColumn(older);
+    older.exec("UPDATE waitlist SET updates_opt_out = CASE updates_opt_in WHEN 1 THEN 1 ELSE 0 END");
+    older.close();
+    eq('the read-only reader takes consent from the consent fields', readWaitlistFile(file), written);
+    const reopened = new NodeSqliteWaitlistStore(file, { fingerprintKey: keyA });
+    eq('  ... and so does the store', await reopened.export(), written);
+    eq('  ... so only the person who said yes may be sent news', (await reopened.export({ updatesOk: true })).map((row) => row.email), ['yes@example.com']);
+    await reopened.close();
+    check('the open dropped the column', rawRows(file).every((row) => !('updates_opt_out' in row)), JSON.stringify(rawRows(file)));
   });
 }
 

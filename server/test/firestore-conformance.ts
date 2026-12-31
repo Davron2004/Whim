@@ -106,7 +106,9 @@ const firestoreBackend: StoreBackendFactory = {
       },
       waitlist: {
         fingerprintKey: FINGERPRINT_KEY,
-        legacyUpsert: (legacy) => legacyFirestoreUpsert(db, root, legacy),
+        legacyUpsert: async (signups) => {
+          for (const legacy of signups) await legacyFirestoreUpsert(db, root, legacy);
+        },
         dump: () => waitlistDump(root),
       },
     };
@@ -219,11 +221,15 @@ async function waitlistDocumentModel(stores: OpenedStores, root: DocumentReferen
   const id = createHash('sha256').update('model@example.com').digest('hex');
   nodeAssert.deepStrictEqual(
     (await rows.doc(id).get()).data(),
-    { email: 'model@example.com', platform: 'ios', noticeId: 'notice-1', createdAt: T0, updatedAt: T0, updatesOptIn: true, updatesConsentAt: T0, updatesConsentNoticeId: 'notice-1', updatesWithdrawnAt: null, updatesOptOut: false },
-    'a consenting signup\'s document, its shadow updatesOptOut false',
+    { email: 'model@example.com', platform: 'ios', noticeId: 'notice-1', createdAt: T0, updatedAt: T0, updatesOptIn: true, updatesConsentAt: T0, updatesConsentNoticeId: 'notice-1', updatesWithdrawnAt: null },
+    'a consenting signup\'s document, with no opt-out field',
   );
+  // A document from the time every write also set `updatesOptOut`, here saying the opposite.
+  await rows.doc(id).update({ updatesOptOut: true });
+  nodeAssert.deepStrictEqual((await stores.waitlist.export({ updatesOk: true })).map((row) => row.email), ['model@example.com'], 'consent is read from updatesOptIn, never from a leftover opt-out field');
   await stores.waitlist.upsert({ email: 'model@example.com', platform: 'ios', updatesOptIn: false, noticeId: 'notice-1', now: T0 + 1 });
-  nodeAssert.strictEqual((await rows.doc(id).get()).get('updatesOptOut'), true, 'a withdrawal sets the shadow updatesOptOut true');
+  const withdrawn = (await rows.doc(id).get()).data() ?? {};
+  nodeAssert.deepStrictEqual([withdrawn.updatesOptIn, 'updatesOptOut' in withdrawn], [false, false], 'a withdrawal is stored in updatesOptIn, and the leftover field goes with the write');
 
   await stores.waitlist.remove('Model@Example.com', T0 + 2);
   nodeAssert.strictEqual((await rows.doc(id).get()).exists, false, 'a removal deletes the row document');
@@ -240,7 +246,7 @@ async function waitlistDocumentModel(stores: OpenedStores, root: DocumentReferen
   await stores.waitlist.upsert({ email: 'legacy@example.com', platform: 'ios', updatesOptIn: true, noticeId: 'notice-1', now: T0 });
   nodeAssert.deepStrictEqual(
     (await rows.doc(legacyId).get()).data(),
-    { email: 'legacy@example.com', platform: 'ios', noticeId: 'notice-1', createdAt: T0 - 9, updatedAt: T0, updatesOptIn: false, updatesConsentAt: null, updatesConsentNoticeId: null, updatesWithdrawnAt: T0 - 5, updatesOptOut: true },
+    { email: 'legacy@example.com', platform: 'ios', noticeId: 'notice-1', createdAt: T0 - 9, updatedAt: T0, updatesOptIn: false, updatesConsentAt: null, updatesConsentNoticeId: null, updatesWithdrawnAt: T0 - 5 },
     'a legacy document is rewritten in the new shape by its first write, its ticked opt-out a withdrawal no signup undoes',
   );
 }
