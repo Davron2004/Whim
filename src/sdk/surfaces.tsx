@@ -940,6 +940,24 @@ function useSheetMotion(visible: boolean, close: () => void): SheetMotion {
   };
 }
 
+/** How many open sheets hold the document. */
+let documentHolds = 0;
+/** While `held`, no finger scrolls the document under the sheet: `overflow: hidden` keeps its scroll
+ *  position, and a drag then goes past it to the page around the app, which moves only while it can be
+ *  panned (zoomed in, or under iOS's keyboard). */
+function useHeldDocument(held: boolean): void {
+  React.useLayoutEffect(() => {
+    const root = (globalThis as { document?: { documentElement?: { style: { overflow: string } } } }).document?.documentElement;
+    if (!held || !root) return undefined;
+    documentHolds += 1;
+    root.style.overflow = 'hidden';
+    return () => {
+      documentHolds -= 1;
+      if (documentHolds === 0) root.style.overflow = '';
+    };
+  }, [held]);
+}
+
 export interface ModalProps {
   visible: boolean;
   title?: string;
@@ -952,6 +970,7 @@ export function Modal({ visible, title, onClose, children }: ModalProps) {
   latestClose.current = onClose;
   const close = React.useCallback(() => latestClose.current(), []);
   const motion = useSheetMotion(visible, close);
+  useHeldDocument(visible);
   // An app that closes the sheet often clears what it showed in the same step; the sheet leaves with what
   // it last had on it, never empty.
   const shown = React.useRef({ title, children });
@@ -1123,9 +1142,10 @@ export function Modal({ visible, title, onClose, children }: ModalProps) {
           style: {
             padding: `${space('md')} ${LAYOUT.gutter}px ${bottom}`,
             overflowY: 'auto',
-            // A scroll inside the sheet never chains to the screen under it, except while the page
-            // around the app can be panned (the runtime then sets the property to `auto`): zoomed or
-            // under iOS's keyboard, the sheet's own end is reached by panning that page.
+            // A drag past the sheet's end stays the sheet's, so turning the finger back scrolls it at
+            // once, except while the page around the app can be panned (the runtime then sets the
+            // property to `auto`): zoomed or under iOS's keyboard, the sheet's own end is reached by
+            // panning that page. The screen under it never moves, in either case: `useHeldDocument`.
             overscrollBehavior: 'var(--whim-page-pan, contain)',
           },
         },
