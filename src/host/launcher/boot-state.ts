@@ -98,6 +98,8 @@ export interface StartupDeadlineScheduler {
 export interface StartupDeadline {
   /** Start, or restart, the allowance for the current attempt. */
   begin(): void;
+  /** Restart the allowance if it is still running: a launch that painted or ended has none to restart. */
+  extend(): void;
   /** Complete startup only for the current bind's authenticated paint (`paintAccepted`). */
   acceptPaint(frame: PaintFrame | null | undefined, boundGeneration: number | null): boolean;
   /** Cancel the current attempt and invalidate a callback already queued by the platform. */
@@ -133,16 +135,21 @@ export function createStartupDeadline(
     }
   };
 
+  const begin = (): void => {
+    cancel();
+    const ownedAttempt = attempt;
+    handle = scheduler.set(() => {
+      if (ownedAttempt !== attempt) return;
+      handle = null;
+      attempt += 1;
+      onTimeout();
+    }, STARTUP_DEADLINE_MS);
+  };
+
   return {
-    begin() {
-      cancel();
-      const ownedAttempt = attempt;
-      handle = scheduler.set(() => {
-        if (ownedAttempt !== attempt) return;
-        handle = null;
-        attempt += 1;
-        onTimeout();
-      }, STARTUP_DEADLINE_MS);
+    begin,
+    extend() {
+      if (handle !== null) begin();
     },
     acceptPaint(frame, boundGeneration) {
       if (!paintAccepted(frame, boundGeneration)) return false;

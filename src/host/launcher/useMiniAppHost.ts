@@ -65,10 +65,10 @@ function frameErrorClass(payload: any): string {
   return typeof payload?.name === 'string' && payload.name ? payload.name : 'Error';
 }
 
-/** An accepted delivery restarts the deadline so a normally delayed loader still receives the
- *  established full six-second paint allowance. A refused delivery has its fatal `error` frame. */
+/** An accepted delivery restarts a deadline still running, so a normally delayed loader still receives
+ *  the established full six-second paint allowance. A refused delivery has its fatal `error` frame. */
 function handleDeliveryFrame(payload: any, startupDeadline: StartupDeadline): void {
-  if (payload?.accepted === true) startupDeadline.begin();
+  if (payload?.accepted === true) startupDeadline.extend();
 }
 
 /** A `paint` frame ends the container's boot state (`boot-state.ts`) and disarms the watchdog --
@@ -96,8 +96,7 @@ function handlePaintFrame(
 function handleErrorFrame(
   frame: any,
   appId: string | null,
-  startupDeadline: StartupDeadline,
-  setS: (fn: (p: HostState) => HostState) => void,
+  fail: FailLaunch,
 ): void {
   // Only the outer page's nonce-authenticated forward counts (F4): an unauthenticated frame is
   // neither a failure screen nor an error record.
@@ -115,10 +114,9 @@ function handleErrorFrame(
     log.debug(CHANNELS.page, 'non-fatal error frame from the realm', { where: payload?.where, detail: payload?.message ?? payload?.name });
     return;
   }
-  startupDeadline.cancel();
   const errorClass = frameErrorClass(payload);
   log.error(CHANNELS.page, 'mini-app failed', { where: payload.where, errorClass, appId });
-  setS((p) => ({ ...p, lastError: payload?.message || payload?.name || 'error', crash: { where: payload.where, errorClass } }));
+  fail({ lastError: payload?.message || payload?.name || 'error', crash: { where: payload.where, errorClass } });
 }
 
 /** Whether each native bridge object was in the mini-app frame when its runtime started, and was
@@ -171,6 +169,9 @@ const INITIAL: HostState = {
   lastTap: null, rejectedForgeries: 0, t7AnyPoison: null, bridge: null, lastError: null, crash: null, launchFailed: false,
   currentApp: '—', syscalls: 0, lastSyscall: null, navDepth: 0,
 };
+
+/** Ends the launch on a failure, with what its surface shows. */
+type FailLaunch = (failure: Partial<HostState> & Pick<HostState, 'lastError'>) => void;
 
 /** The live bridge realm the host is serving (one at a time — one WebView == one realm). */
 interface LiveRealm {
@@ -249,13 +250,20 @@ export function useMiniAppHost(opts: UseMiniAppHostOptions): MiniAppHost {
     waitingLaunch.current?.();
     waitingLaunch.current = null;
   });
+  // Nothing of the launch is waited for any more. Every way one ends comes through here (`fail`, its
+  // WebView gone, a newer bind, the unmount), so none leaves the deadline to fail it a second time.
+  const [stopWaiting] = useState(() => () => {
+    dropWaitingLaunch();
+    startupDeadline.current.cancel();
+    expiredAway.current = false;
+  });
+  const [fail] = useState((): FailLaunch => (failure) => {
+    stopWaiting();
+    setS((p) => ({ ...p, ...failure }));
+  });
   const [neverVisible] = useState(() => () => {
     log.error(CHANNELS.page, 'mini-app failed', { where: 'paint-timeout', errorClass: 'StartupDeadline', appId: engineId.current });
-    setS((p) => (
-      p.lastError || p.paintMs !== null
-        ? p
-        : { ...p, lastError: 'app never became visible', crash: { where: 'paint-timeout', errorClass: 'StartupDeadline' } }
-    ));
+    fail({ lastError: 'app never became visible', crash: { where: 'paint-timeout', errorClass: 'StartupDeadline' } });
   });
   const startupDeadline = useRef(createStartupDeadline(() => {
     // A launch still waiting for its page never became visible either: it is over, not sent later.
@@ -264,9 +272,7 @@ export function useMiniAppHost(opts: UseMiniAppHostOptions): MiniAppHost {
     else neverVisible();
   }));
   useEffect(() => {
-    if (leaving || !expiredAway.current) return;
-    expiredAway.current = false;
-    neverVisible();
+    if (!leaving && expiredAway.current) neverVisible();
   }, [leaving, neverVisible]);
   const onExitRef = useRef<(() => void) | undefined>(opts.onExit);
   onExitRef.current = opts.onExit;
@@ -304,8 +310,7 @@ export function useMiniAppHost(opts: UseMiniAppHostOptions): MiniAppHost {
       }
       live.current = null;
       if (popTimer.current) { clearTimeout(popTimer.current); popTimer.current = null; }
-      startupDeadline.current.cancel();
-      expiredAway.current = false;
+      stopWaiting();
       lastGeneration += 1;
       const generation = lastGeneration;
       engineId.current = engineAppId;
@@ -325,7 +330,7 @@ export function useMiniAppHost(opts: UseMiniAppHostOptions): MiniAppHost {
       );
       if (!launched.ok) {
         log.error(CHANNELS.page, 'mini-app failed', { where: 'launch', errorClass: launched.error.kind, appId: engineAppId });
-        setS((p) => ({ ...p, lastError: `launch ${displayName}: ${launched.error.kind} — ${launched.error.hint}`, launchFailed: true }));
+        fail({ lastError: `launch ${displayName}: ${launched.error.kind} — ${launched.error.hint}`, launchFailed: true });
         return null;
       }
       live.current = { app: displayName, realm: launched.realm, dispatcher: Dispatcher.forRealm(launched.realm, REGISTRY) };
@@ -333,15 +338,15 @@ export function useMiniAppHost(opts: UseMiniAppHostOptions): MiniAppHost {
       policy.current.reset(generation);
       return launched.realm;
     },
-    [],
+    [fail, stopWaiting],
   );
 
   // A page that never gets a token could tell RN nothing RN would accept, so its launch fails at
   // once rather than waiting out its startup deadline.
   const failNoBridgeToken = useCallback((record: AppRecord, appId: string) => {
     log.error(CHANNELS.page, 'mini-app failed', { where: 'launch', errorClass: 'NoBridgeToken', appId });
-    setS((p) => ({ ...p, currentApp: record.name, lastError: 'no bridge token', crash: { where: 'webview-gone', errorClass: 'NoBridgeToken', hostFault: true } }));
-  }, []);
+    fail({ currentApp: record.name, lastError: 'no bridge token', crash: { where: 'webview-gone', errorClass: 'NoBridgeToken', hostFault: true } });
+  }, [fail]);
 
   const launchNow = useCallback((record: AppRecord, source: string, id: string, theme?: object) => {
     const realm = bind(record, record.name, id);
@@ -352,13 +357,13 @@ export function useMiniAppHost(opts: UseMiniAppHostOptions): MiniAppHost {
     } catch (e) {
       const errorClass = e instanceof Error ? e.name : typeof e;
       log.error(CHANNELS.page, 'mini-app failed', { where: 'launch', errorClass, appId: id });
-      setS((p) => ({ ...p, lastError: `deliver ${record.name}: ${(e as Error).message}`, crash: { where: 'deliver', errorClass } }));
+      fail({ lastError: `deliver ${record.name}: ${(e as Error).message}`, crash: { where: 'deliver', errorClass } });
       return;
     }
     // Start before page control: native loader/rule-list failure can suppress every page frame.
     startupDeadline.current.begin();
     control(js);
-  }, [bind, control]);
+  }, [bind, control, fail]);
 
   const awaitPage = useCallback((id: string) => {
     engineId.current = id;
@@ -394,7 +399,6 @@ export function useMiniAppHost(opts: UseMiniAppHostOptions): MiniAppHost {
         launchNow(record, source, id, theme);
         return;
       }
-      startupDeadline.current.cancel();
       failNoBridgeToken(record, id);
     });
   }, [channel, dropWaitingLaunch, failNoBridgeToken, launchNow]);
@@ -471,12 +475,12 @@ export function useMiniAppHost(opts: UseMiniAppHostOptions): MiniAppHost {
         handleDeliveryFrame(m.payload, startupDeadline.current);
         return;
       case 'error':
-        handleErrorFrame(m, engineId.current, startupDeadline.current, setS);
+        handleErrorFrame(m, engineId.current, fail);
         return;
       default:
         return; // unknown kind → ignore (never act on a frame by its tag)
     }
-  }, [control, channel]);
+  }, [control, channel, fail]);
 
   const onLoadEnd = useCallback(() => {
     channel.current?.deliver((js) => webRef.current?.injectJavaScript(js));
@@ -490,10 +494,9 @@ export function useMiniAppHost(opts: UseMiniAppHostOptions): MiniAppHost {
   }, []);
 
   const webViewGone = useCallback(() => {
-    dropWaitingLaunch();
-    startupDeadline.current.cancel();
+    stopWaiting();
     setS((p) => (p.launchFailed || p.lastError ? p : { ...p, lastError: 'webview gone', crash: { where: 'webview-gone', errorClass: 'WebViewGone' } }));
-  }, [dropWaitingLaunch]);
+  }, [stopWaiting]);
 
   // ── Android system back (#5 D4 — the guaranteed-exit wiring) ────────────────
   // The pure policy decides; the host acts. `forward` posts a nav-back and arms the unhandled-
@@ -520,7 +523,7 @@ export function useMiniAppHost(opts: UseMiniAppHostOptions): MiniAppHost {
   // the closure is never stale. Does NOT call onExit — unmount already means leaving; onExit is the
   // exit()-path caller's responsibility (explicit user-initiated leave only). A launch still waiting
   // for the page is dropped with it.
-  useEffect(() => () => { dropWaitingLaunch(); tearDownLiveRealm(live, popTimer); startupDeadline.current.cancel(); }, [dropWaitingLaunch]);
+  useEffect(() => () => { stopWaiting(); tearDownLiveRealm(live, popTimer); }, [stopWaiting]);
 
   return {
     runtimeHtml: RUNTIME_HTML,
