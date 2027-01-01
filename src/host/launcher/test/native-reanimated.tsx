@@ -784,10 +784,12 @@ export function useAnimatedReaction<T>(prepare: () => T, react: (current: T, pre
       dirtyReactions?.add(run);
     } else run();
     started.current = true;
-    return () => {
+    // Stopped from the JS thread, as the component goes or its closures change: frames run on until the
+    // UI thread has heard of it (`holdWrites`; useAnimatedReactionCommon.ts, `stopMapper`).
+    return () => toUi(() => {
       dirtyReactions?.delete(run);
       for (const stop of stops) stop();
-    };
+    });
   });
 }
 

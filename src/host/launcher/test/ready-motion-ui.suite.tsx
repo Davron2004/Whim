@@ -174,7 +174,7 @@ async function leave(tree: Tree, release: () => void): Promise<void> {
 
 /** The travelling element as the layer draws it: where it is moved to and how it is scaled. */
 function flying(tree: Tree) {
-  const views = tree.root.findAll((n) => hostType(n) === 'Animated.View' && ((flat(n).transform as Style[] | undefined) ?? []).some((step) => 'translateX' in step));
+  const views = tree.root.findAll((n) => hostType(n) === 'Animated.View' && flat(n).overflow !== 'hidden' && ((flat(n).transform as Style[] | undefined) ?? []).some((step) => 'translateX' in step));
   if (views.length === 0) return null;
   const style = flat(views[0]);
   const steps = style.transform as Record<string, number>[];

@@ -1,5 +1,6 @@
 import React from 'react';
 import TestRenderer from 'react-test-renderer';
+import { StyleSheet } from 'react-native';
 import { resetOverlayHolds } from '../../ui/OverlayModal';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -49,6 +50,18 @@ export function boundWebView(tree: TestRenderer.ReactTestRenderer): TestRenderer
   });
   if (touchable.length !== 1) throw new Error(`Expected one WebView that takes touches, got ${touchable.length}`);
   return touchable[0];
+}
+/** What a sheet is drawn with (`Sheet`), or `null` with none up: the `stand`, the card's place, which its
+ *  detent sizes and which never moves; in it the `paint`, the leaf that is the sheet's colour and shadow;
+ *  and the two clips its page is drawn in, `cut`, which moves, and in that the `card`, which pads for the
+ *  keyboard. */
+export function sheetParts(tree: TestRenderer.ReactTestRenderer) {
+  const [modal] = tree.root.findAll((node) => hostType(node) === 'View' && node.props.accessibilityViewIsModal === true);
+  if (modal === undefined) return null;
+  const [cut, card] = modal.findAll((node) => hostType(node) === 'Animated.View' && (StyleSheet.flatten(node.props.style) as { overflow?: string }).overflow === 'hidden');
+  const [stand] = modal.findAll((node) => hostType(node) === 'View' && node.props.collapsable === false && typeof node.props.onLayout === 'function');
+  const [paint] = stand.findAll(isHost('Animated.View'));
+  return { stand, paint, cut, card };
 }
 export function textOf(node: TestRenderer.ReactTestInstance): string {
   return node.children.map(child => typeof child === 'string' ? child : textOf(child)).join('');

@@ -30,7 +30,7 @@ import { ToastHost } from '../../ui/Toast';
 import type { InstalledApp } from '../app-index';
 import type { StoreAccess } from '../store-access';
 import { reportClientOptions } from '../transport-shared';
-import { button, freshApp, press, textOf, unmountScreen, hostType } from './react-screen';
+import { button, freshApp, press, sheetParts, textOf, unmountScreen, hostType } from './react-screen';
 import { testAppInfo } from './client-fixtures';
 import { Keyboard, Platform, StyleSheet, keyboardShows, refuseModalPresentations, setColorScheme, useSafeAreaInsets, windowMetrics } from './native-host';
 import { dismissals, dragKeyboard, emitKeyboardEvent, endKeyboard, keyboardRequests, keyboardState, keyboardSubscriptions, keyboardWindow, moveKeyboard, resetKeyboard, startKeyboard, stepKeyboard } from './native-keyboard-controller';
@@ -90,8 +90,11 @@ function answerersAround(scroll: Node): string[] {
 }
 /** Every frame that pads itself for the keyboard (the one view measured on its page). */
 /** The padded frames: views kept as native views that read their own layout (a sheet's travel layer
- *  and a travelling element's places are kept too, but read none). */
-const frames = (tree: Tree) => tree.root.findAll((n) => String(n.type) === 'View' && n.props.collapsable === false && typeof n.props.onLayout === 'function');
+ *  and a travelling element's places are kept too, but read none; its card's place reads its height). */
+const frames = (tree: Tree) => {
+  const stand = sheetParts(tree)?.stand;
+  return tree.root.findAll((n) => String(n.type) === 'View' && n !== stand && n.props.collapsable === false && typeof n.props.onLayout === 'function');
+};
 const flat = (node: Node) => StyleSheet.flatten(node.props.style) as Record<string, unknown>;
 
 interface Device { readonly name: string; readonly os: 'ios' | 'android'; readonly version: string | number }
@@ -266,15 +269,14 @@ function mountContent(tree: Tree): void {
   scrollView(tree).props.innerViewRef.current = {};
 }
 
-/** The view inside a measured frame that carries its keyboard padding: a sheet's card (its scrim is
+/** The view inside the (first) measured frame that carries its keyboard padding: a sheet's card (its scrim is
  *  an Animated.View too), else the screen frame's only one. */
-const padded = (frame: Node) => {
-  const isAnimated = (n: Node) => String(n.type) === 'Animated.View';
-  const modals = frame.findAll(isSheetModal);
-  return modals.length > 0 ? modals[0].findAll(isAnimated)[0] : frame.find(isAnimated);
+const padded = (tree: Tree) => {
+  const [frame] = frames(tree);
+  return frame.findAll(isSheetModal).length > 0 ? sheetCard(tree) : frame.find((n) => String(n.type) === 'Animated.View');
 };
 /** The padding the (single) screen frame carries now. */
-const framePadding = (tree: Tree) => flat(padded(frames(tree)[0])).paddingBottom;
+const framePadding = (tree: Tree) => flat(padded(tree)).paddingBottom;
 
 /**
  * Sets up a scroll view `native` describes, with its field focused, then sets the keyboard off as the
@@ -292,7 +294,7 @@ async function riseThrough(tree: Tree, device: Device, native: { viewport: numbe
   mountContent(tree);
   const focus = () => TestRenderer.act(async () => { field(tree).props.onFocus({}); flushRevealFrames(); });
   if (device.os === 'android') await focus();
-  const padding = () => Number(flat(padded(frames(tree)[0])).paddingBottom);
+  const padding = () => Number(flat(padded(tree)).paddingBottom);
   const rest = padding();
   await TestRenderer.act(async () => { startKeyboard(KEYBOARD_HEIGHT); emitKeyboardEvent('keyboardWillShow', KEYBOARD_HEIGHT); flushRevealFrames(); });
   return {
@@ -314,7 +316,7 @@ async function riseThrough(tree: Tree, device: Device, native: { viewport: numbe
  */
 async function changeThrough(tree: Tree, native: { viewport: number; content: number; offset: number }, from: number, to: number) {
   const reports = scrollReports(tree);
-  const padding = () => Number(flat(padded(frames(tree)[0])).paddingBottom);
+  const padding = () => Number(flat(padded(tree)).paddingBottom);
   const start = native.viewport;
   const rest = padding();
   await TestRenderer.act(async () => { startKeyboard(to); emitKeyboardEvent('keyboardWillShow', to); flushRevealFrames(); });
@@ -422,8 +424,7 @@ const screenNote = () => (
 );
 /** The one multiline field on the page. */
 const noteField = (tree: Tree) => tree.root.find((n) => String(n.type) === 'TextInput' && n.props.multiline === true);
-/** The sheet's card: the first animated view in the part of the sheet a screen reader is held in. */
-const sheetCard = (tree: Tree) => tree.root.find(isSheetModal).findAll((n) => String(n.type) === 'Animated.View')[0];
+const sheetCard = (tree: Tree) => sheetParts(tree)!.card;
 const advanced = () => (
   <ToastHost>
     <AdvancedScreen
@@ -613,11 +614,11 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
         await reports.viewport(viewport);
         await reports.content(1200);
         mountContent(tree);
-        const rest = Number(flat(padded(frames(tree)[0])).paddingBottom);
+        const rest = Number(flat(padded(tree)).paddingBottom);
         await TestRenderer.act(async () => { startKeyboard(KEYBOARD_HEIGHT); emitKeyboardEvent('keyboardWillShow', KEYBOARD_HEIGHT); stepKeyboard(KEYBOARD_HEIGHT / 3); });
         await TestRenderer.act(async () => { noteField(tree).props.onFocus({}); flushRevealFrames(); });
         await TestRenderer.act(async () => { stepKeyboard((2 * KEYBOARD_HEIGHT) / 3); stepKeyboard(KEYBOARD_HEIGHT); endKeyboard(KEYBOARD_HEIGHT); emitKeyboardEvent('keyboardDidShow', KEYBOARD_HEIGHT); flushRevealFrames(); });
-        const up = Number(flat(padded(frames(tree)[0])).paddingBottom);
+        const up = Number(flat(padded(tree)).paddingBottom);
         h.eq([doneBars(tree).length, up], [1, whole(tree)], `${name}: the keyboard up, the frame pads for it and the bar`);
         const shown = viewport - (up - rest);
         await reports.viewport(shown);
@@ -922,9 +923,9 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
         await draftLoaded();
         const native = geometry.nativeScroll;
         await focus(tree, native);
-        const rest = Number(flat(padded(frames(tree)[0])).paddingBottom);
+        const rest = Number(flat(padded(tree)).paddingBottom);
         await TestRenderer.act(async () => { moveKeyboard(KEYBOARD_HEIGHT, [KEYBOARD_HEIGHT / 2]); flushRevealFrames(); });
-        const up = Number(flat(padded(frames(tree)[0])).paddingBottom);
+        const up = Number(flat(padded(tree)).paddingBottom);
         native.viewport -= up - rest;
         await scrollReports(tree).viewport(native.viewport);
         h.eq([up, scrolls], [whole, []], `setup: ${name} is padded for the keyboard, with the Done bar where it shows, and the field is in view`);
@@ -956,7 +957,7 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
     await on(IOS, report(), async ({ tree }) => {
       await draftLoaded();
       await keyboard(IOS, true);
-      const card = () => flat(padded(frames(tree)[0])).paddingBottom;
+      const card = () => flat(padded(tree)).paddingBottom;
       h.eq(card(), sheetBottomPadding(KEYBOARD_HEIGHT, safe), 'setup: the sheet’s card is padded for the keyboard');
       await instantly(grown);
       h.eq(card(), sheetBottomPadding(grown, safe), 'a sheet: in the start’s own frame its card is padded for the new keyboard');
@@ -1743,7 +1744,7 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
         const scrim = hostParent(tap)!;
         h.eq([hostParent(scrim) === frame[0], flat(scrim).position, flat(scrim).top, flat(scrim).bottom], [true, 'absolute', 0, 0],
           `${device.name}: the dim fills the whole window frame`);
-        const card = padded(frame[0]);
+        const card = sheetCard(tree);
         const cardPadding = () => flat(card).paddingBottom;
         const seen = [cardPadding()];
         await keyboard(device, true);
@@ -1833,7 +1834,7 @@ const measureFooter = (box: Node, height: number) => TestRenderer.act(async () =
 /** The edge fades drawn at a sheet's `edge`, under its header or at its bottom: overlays that take no
  *  touch, outside the scrolling content. */
 const edgeFades = (tree: Tree, edge: 'top' | 'bottom') =>
-  tree.root.findAll((n) => String(n.type) === 'Animated.View' && n.props.pointerEvents === 'none' && flat(n)[edge] === 0 && nearest(n, 'ScrollView') == null);
+  tree.root.findAll((n) => String(n.type) === 'Animated.View' && n !== sheetParts(tree)?.paint && n.props.pointerEvents === 'none' && flat(n)[edge] === 0 && nearest(n, 'ScrollView') == null);
 
 /** The hairlines of the sheet's page frame, outside the scrolling content. */
 const isEdgeLine = (n: Node) => String(n.type) === 'View' && flat(n).height === StyleSheet.hairlineWidth && nearest(n, 'ScrollView') == null;
