@@ -2216,3 +2216,30 @@ protection of #92 and stay allowed until shared apps launch. Below 109 no WebVie
 Android: nothing, neither to the cloud nor to a new phone, stated in `allowBackup`, `fullBackupContent` and `dataExtractionRules`, because from Android 12 a maker's transfer may ignore the first. iOS:
 the default, so an iPhone's own backup can include apps, saved values and the Whim ID. ***Rejected for now:*** backing up on Android, which would also move the phone's ID and storage without Whim knowing;
 sync, if it comes, is a choice of its own.
+
+### 109. What moves shows its content the whole way, and an app that isn't live has one stand-in `[DECIDED — owner, 2027-01-01; issues #343, #344; amends #75's 600 ms cap and its covered open and close]`
+
+On a phone, a tile grew into a blank screen and the app appeared only after the zoom; closing, a blank screen shrank. The sheets did the same. The owner asked that what
+grows and shrinks be the thing itself. So no blank surface ever grows, shrinks, rises or falls: between Home and the screen it is the app's live page, and a sheet carries
+its real page, laid out at its final size, scaled evenly and cut to the shape.
+
+- **The 600 ms cap of #75 is dropped.** An unpainted page is an empty one, so only this launch's stamped `paint` shows it. Without a paint the startup deadline ends the
+  wait on the crash screen. It runs from the open, and again from the delivery.
+- **One stand-in for every state in which an app isn't live,** the owner's wish: opening, a Reload, an open with no tile, the last of the way back into the tile. It is
+  the app's icon on its `bg`, drawn in one file (`AppStandIn`), so its look can be replaced without touching a caller. If the icon doesn't please, the next candidate is
+  an idle screen made from the app's own last screen: box positions only, read as untrusted input. Failure screens stay as they are.
+- **Home is drawn under the WebViews.** Over them, something opaque had to cover the page before Home could show. The page is now cut by two nested boxes that move by
+  transforms, and its realm ends only once it is in its tile.
+- **Touches follow the picture.** One on the moving app is the app's, one beside it is Home's, and the painted page takes its own from 8 pt short of the screen.
+- ***Rejected:*** holding the tap until the page has painted (118 ms on a warm WebView, over a second on a cold one, so every open would wait or still need the icon);
+  resizing the clip on each frame, a layout pass a frame.
+
+### 110. A mini-app's page keeps its drags, except while the outer page can be panned `[DECIDED — owner's report, 2027-01-01; issue #342]`
+
+An app that fits the phone could be dragged about, and in a tall one a drag down and then up scrolled nothing. On iOS the WebView's own scroll view bounced and kept the
+touch; in Chromium a drag that begins where the app can't scroll stays with the outer page until the finger lifts. So the WebView never bounces or stretches, and the
+app's document has `overscroll-behavior: none`. The outer page lifts that while it can itself be panned (zoomed in, or under the iOS keyboard), by a message the app's
+frame accepts from its parent window only. It changes one style; the CSP stays as it is.
+
+- ***Rejected:*** containing the drags always: a zoomed app, or one under the iOS keyboard, can't reach its own top and end (measured on both engines). Turning the
+  WebView's scrolling off, without a trial: zoom and keyboard panning are that scrolling.
