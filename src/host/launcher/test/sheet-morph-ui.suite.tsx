@@ -705,6 +705,8 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
     const scale = 0.97;
     const pressed = rect(CAPSULE.pageX + (CAPSULE.width * (1 - scale)) / 2, CAPSULE.pageY + (CAPSULE.height * (1 - scale)) / 2, CAPSULE.width * scale, CAPSULE.height * scale);
     try {
+      const hidden = faceTap(tree)!.props;
+      h.eq([hidden.accessible, hidden.accessibilityElementsHidden, hidden.importantForAccessibility], [false, true, 'no-hide-descendants'], 'and neither VoiceOver nor TalkBack finds that copy of it on the sheet');
       await laidOut(tree);
       measuring.rectOf = (node) => (placeOf(node) === CAPSULE ? pressed : placeOf(node));
       await press(composerButton(tree));
