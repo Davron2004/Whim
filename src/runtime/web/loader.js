@@ -57,6 +57,7 @@
   const React = window.React;
   const ReactDOM = window.ReactDOM;
   const rootElement = document.getElementById('whim-root');
+  const pageStyle = document.documentElement.style;
 
   // An own property of a parsed host frame, never an inherited one (a getter on Object.prototype
   // must not be able to answer for a field the host did not send).
@@ -588,6 +589,14 @@
     // Host init: the FIRST one wins and is locked in. It arrives before any bundle is
     // delivered, so a later (untrusted) bundle cannot re-set or read this nonce.
     if (handleHostInit(msg)) return;
+
+    // The page around this one can, or can no longer, be panned: while it can, a drag past this
+    // document's edge goes on to it (build/assemble.mjs, `overscroll-behavior`). Layout only.
+    const pannable = own(msg, '__whimPan');
+    if (typeof pannable === 'boolean') {
+      pageStyle.overscrollBehavior = pannable ? 'auto' : '';
+      return;
+    }
 
     // No delivery before the handshake: a bundle running before the init frame arrived would be
     // listening when the nonce did.

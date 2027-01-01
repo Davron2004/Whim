@@ -78,6 +78,25 @@ The runtime SHALL keep the host-supplied bottom inset free at the end of whateve
 - **WHEN** the host supplies no inset
 - **THEN** `Screen` pads exactly as before
 
+### Requirement: A drag moves the app, never the page around it
+The mini-app's own page SHALL be the only thing an unzoomed drag scrolls, on both platforms: the host's WebView SHALL NOT bounce or stretch past its page, and the mini-app's page SHALL keep a drag that starts past its own edge. While the page around it can itself be panned (the person zoomed in, or iOS's keyboard covers its end), a drag past the app's edge SHALL go on to that page.
+
+#### Scenario: An app that fits the phone
+- **WHEN** a person drags up or down in an app shorter than the screen
+- **THEN** nothing moves
+
+#### Scenario: A drag that turns back
+- **WHEN** a person at the top of a tall app drags down and then, without lifting, up
+- **THEN** the app scrolls as soon as the finger turns
+
+#### Scenario: Zoomed in
+- **WHEN** a person zooms a tall app and keeps dragging up, then down
+- **THEN** they reach the whole of its end, then the whole of its top
+
+#### Scenario: Under the keyboard
+- **WHEN** iOS's keyboard is up and a person drags a tall app to its end
+- **THEN** its last element shows above the keyboard
+
 ### Requirement: A focused mini-app input stays visible
 The runtime SHALL scroll a focused editable element into view when it gains focus and when the viewport resizes while it has focus.
 
