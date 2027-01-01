@@ -174,6 +174,24 @@ const SHEET = await bundleSource(`import { defineApp, Screen, Modal, Text } from
 function Home() { return <Screen title="Log"><Modal visible title="Book" onClose={() => undefined}><Text>Inside</Text><Text>About it</Text></Modal></Screen>; }
 export default defineApp({ name: 'Log', initial: 'Home', screens: { Home }, capabilities: [] });
 `);
+/** A tall app whose rows open a sheet with nothing to scroll, which a button on it swaps for a tall one
+ *  with a field at its end. */
+const TWO_SHEETS = await bundleSource(`import { defineApp, Screen, List, ListItem, Modal, Text, TextInput, Button, useState } from 'vc-sdk';
+const books = Array.from({ length: 24 }, (_, i) => ({ id: 'b' + i, title: 'Book ' + (i + 1) }));
+function Home() {
+  const [sheet, setSheet] = useState('');
+  const [note, setNote] = useState('');
+  const close = () => setSheet('');
+  return (
+    <Screen title="Log">
+      <List items={books} keyBy="id" renderItem={(b) => <ListItem title={b.title} subtitle="Finished" onPress={() => setSheet('short')} />} />
+      <Modal visible={sheet === 'short'} title="Short" onClose={close}><Text>Inside</Text><Text>About it</Text><Button label="More" onPress={() => setSheet('tall')} /></Modal>
+      <Modal visible={sheet === 'tall'} title="Tall" onClose={close}><List items={books} keyBy="id" renderItem={(b) => <ListItem title={'Copy of ' + b.title} />} /><TextInput label="Note" value={note} onChange={setNote} /></Modal>
+    </Screen>
+  );
+}
+export default defineApp({ name: 'Log', initial: 'Home', screens: { Home }, capabilities: [] });
+`);
 /** A calculator's 4 × 4 keypad, and a 3-column one whose keys come from a component of the app's own
  *  with a pair of buttons under it, in a two-column Grid of the same screen. */
 const KEYS = ['7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '−', 'AC', '0', '=', '+'];
@@ -879,6 +897,100 @@ async function dragsTheSheet(browser) {
   }
 }
 
+/** `TWO_SHEETS` scrolled some way by a finger: where the app is then, and what the checks below ask of it. */
+async function overAScrolledApp(browser) {
+  const { page, realm, errors } = await openRealm(browser, DRAG_THEME, { app: TWO_SHEETS, ready: 'Book 24', viewport: DRAG_PHONE, touch: true });
+  const finger = await page.context().newCDPSession(page);
+  await settle(realm);
+  await drag(finger, page, realm, 500, 300);
+  const scrolled = () => realm.evaluate(() => Math.round(globalThis.scrollY));
+  let was;
+  // Until what the lift left of the scroll has run out.
+  await until(async () => { was = await scrolled(); await sleep(250); return was === await scrolled(); });
+  check('sheet hold: the app is scrolled some way before the sheet opens', was > 100 && was < await appEnd(realm) - 100, String(was));
+  const sheetTop = () => realm.evaluate(() => Math.round(document.querySelector('[role="dialog"]')?.getBoundingClientRect().top ?? -1));
+  /** Opens the short sheet from a row, or swaps it for the tall one; answers with the sheet's top. */
+  const open = async (sheet) => {
+    await realm.evaluate((words) => [...document.querySelectorAll('*')].filter((el) => el.textContent === words).pop().click(), sheet === 'tall' ? 'More' : 'Book 7');
+    await sleep(100);
+    await settle(realm);
+    return sheetTop();
+  };
+  return { page, realm, errors, finger, was, scrolled, sheetTop, open };
+}
+
+/** An open sheet, short or tall, holds the app under it where it was: no drag on its scrim or its body
+ *  moves it. The sheet itself still scrolls, brings a focused field into view and is dragged away, and
+ *  then the app scrolls on from there. */
+async function holdsTheAppUnderTheSheet(browser) {
+  const { page, realm, errors, finger, was, scrolled, sheetTop, open } = await overAScrolledApp(browser);
+  for (const sheet of ['short', 'tall']) {
+    const top = await open(sheet);
+    const body = top + 90;
+    const drags = {
+      'up on the scrim': [top - 15, 0],
+      'down on the scrim': [10, 400],
+      'down on the body': [body, 750],
+      'up on the body': [740, body],
+      'down and up on the body': [body + 40, body + 120, 20],
+    };
+    const moved = {};
+    for (const [way, ys] of Object.entries(drags)) {
+      const at = await drag(finger, page, realm, ...ys);
+      if (at.app !== was || at.page !== 0 || await sheetTop() !== top) moved[way] = at;
+    }
+    check(`${sheet} sheet hold: no drag on it or its scrim moves the app, the page or the sheet`, Object.keys(moved).length === 0, JSON.stringify({ was, moved }));
+  }
+
+  const field = await realm.evaluate(async () => {
+    const input = document.querySelector('[role="dialog"] input');
+    input.closest('[role="dialog"]').lastElementChild.scrollTop = 0;
+    const before = input.getBoundingClientRect().bottom;
+    input.focus();
+    await new Promise((done) => setTimeout(done, 400));
+    const { top, bottom } = input.getBoundingClientRect();
+    return { before, top, bottom, window: globalThis.innerHeight, app: Math.round(globalThis.scrollY) };
+  });
+  check('tall sheet hold: a field at its end, focused, scrolls into view in it, and the app stays',
+    field.before > field.window && field.top > 0 && field.bottom <= field.window && field.app === was, JSON.stringify({ was, field }));
+
+  const from = await sheetTop() + 20;
+  await drag(finger, page, realm, from, from + 450);
+  const gone = await until(() => realm.evaluate(() => document.querySelector('[role="dialog"]') === null), 3000);
+  const left = await scrolled();
+  check('sheet hold: dragged away by its top, it leaves the app where it was', gone && left === was, JSON.stringify({ gone, was, left }));
+  await sleep(100); // the compositor hears of it a frame later
+  const on = await drag(finger, page, realm, 500, 300);
+  check('sheet hold: and the app scrolls again', on.app > was + 150 && on.page === 0, JSON.stringify({ was, on }));
+  check('sheet hold: no page error', errors.length === 0, errors.join('; '));
+  await page.close();
+}
+
+/** Zoomed in, the same drags pan the page to its edges, and the app under the sheet still stays. */
+async function pansAroundTheHeldApp(browser) {
+  const { page, realm, finger, was, open } = await overAScrolledApp(browser);
+  const scale = await zoom(finger, page, 2.5);
+  const hidden = await page.evaluate(() => Math.round(globalThis.innerHeight - globalThis.visualViewport.height));
+  for (const sheet of ['short', 'tall']) {
+    const top = await open(sheet);
+    /** Drags by `by` until nothing is left to pan that way, never from the sheet's top, which drags the sheet. */
+    const panned = async (by, spots) => {
+      let at;
+      for (let i = 0; i < 12; i++) {
+        const above = await page.evaluate(() => globalThis.visualViewport.offsetTop);
+        const y = spots.find((spot) => above + spot < top || above + spot > top + 70);
+        at = await drag(finger, page, realm, y, y + by);
+      }
+      return at;
+    };
+    const low = await panned(-180, [280, 200]);
+    const high = await panned(180, [20, 100]);
+    check(`${sheet} sheet hold: zoomed, the drags pan the page to its end and back to its top, and the app stays`,
+      scale > 2 && Math.abs(low.page - hidden) <= 1 && high.page === 0 && low.app === was && high.app === was, JSON.stringify({ scale, was, hidden, low, high }));
+  }
+  await page.close();
+}
+
 /** A finger drags a sheet from anywhere on its top strip: the grabber itself, beside it, and the title. */
 async function dragsTheSheetByItsTop(browser) {
   const theme = { platform: 'android', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale: 1, increaseContrast: false };
@@ -1192,6 +1304,8 @@ try {
   for (const fontScale of [1, 2]) await clearsTheOrb(browser, fontScale);
   await dragsTheApp(browser);
   await dragsTheSheet(browser);
+  await holdsTheAppUnderTheSheet(browser);
+  await pansAroundTheHeldApp(browser);
   await dragsTheSheetByItsTop(browser);
   await yieldsUnderTheKeyboard(browser);
   await helloTellsThePan(browser);

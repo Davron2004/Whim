@@ -79,7 +79,7 @@ The runtime SHALL keep the host-supplied bottom inset free at the end of whateve
 - **THEN** `Screen` pads exactly as before
 
 ### Requirement: A drag moves the app, never the page around it
-The mini-app's own page SHALL be the only thing an unzoomed drag scrolls, on both platforms: the host's WebView SHALL NOT bounce or stretch past its page, and, where the engine supports `overscroll-behavior` (every supported Android WebView; iOS from 16), the mini-app's page SHALL keep a drag that starts past its own edge, and an open `Modal` a drag past its content's. While the page around the app can itself be panned (the person zoomed in, or iOS's keyboard covers its end), a drag past either edge SHALL go on to that page.
+The mini-app's own page, or an open `Modal`'s content, SHALL be the only thing an unzoomed drag scrolls, on both platforms: the host's WebView SHALL NOT bounce or stretch past its page, and, where the engine supports `overscroll-behavior` (every supported Android WebView; iOS from 16), the mini-app's page SHALL keep a drag that starts past its own edge, and an open `Modal`'s content a drag past its own. While a `Modal` is open, the page under it SHALL stay where it was scrolled, wherever on the scrim or the sheet a drag begins, whether or not the sheet has anything to scroll, and zoomed in or not. While the page around the app can itself be panned (the person zoomed in, or iOS's keyboard covers its end), a drag past either edge, or on an open `Modal` where there is nothing to scroll, SHALL go on to that page.
 
 #### Scenario: An app that fits the phone
 - **WHEN** a person drags up or down in an app shorter than the screen
@@ -88,6 +88,14 @@ The mini-app's own page SHALL be the only thing an unzoomed drag scrolls, on bot
 #### Scenario: A drag that turns back
 - **WHEN** the engine supports `overscroll-behavior` and a person at the top of a tall app drags down and then, without lifting, up
 - **THEN** the app scrolls as soon as the finger turns
+
+#### Scenario: A sheet over a tall app
+- **WHEN** a person drags on the scrim of an open `Modal`, or on a sheet with nothing to scroll, and then closes it
+- **THEN** the app under it has not moved, and scrolls again from there
+
+#### Scenario: Zoomed in under a sheet
+- **WHEN** a person zooms in while a `Modal` is open and keeps dragging up, then down
+- **THEN** they reach the end and then the top of the page, and the app under the sheet has not scrolled
 
 #### Scenario: Zoomed in
 - **WHEN** a person zooms a tall app and keeps dragging up, then down
