@@ -885,11 +885,11 @@ async function dragsTheSheetByItsTop(browser) {
   const { page, realm, errors } = await openRealm(browser, theme, { app: SHEET, ready: 'Inside', viewport: { width: 360, height: 760 }, touch: true });
   const finger = await page.context().newCDPSession(page);
   await settle(realm);
-  const sheet = () => realm.evaluate(() => {
+  const place = () => realm.evaluate(() => {
     const at = document.querySelector('[role="dialog"]').getBoundingClientRect();
     return { left: at.left, top: at.top, width: at.width, height: at.height };
   });
-  const rest = await sheet();
+  const rest = await place();
   const middle = rest.left + rest.width / 2;
   const spots = { 'the grabber': [middle, 8], 'the grabber’s end': [middle + 16, 9], 'above the grabber': [middle, 2], 'beside the grabber': [middle - 60, 8], 'under the grabber': [middle, 16], 'the title': [rest.left + 40, 30] };
   for (const [name, [x, down]] of Object.entries(spots)) {
@@ -901,11 +901,28 @@ async function dragsTheSheetByItsTop(browser) {
       await sleep(8);
     }
     await sleep(250); // at rest before it lifts, so the sheet goes back
-    const moved = (await sheet()).top - rest.top;
+    const moved = (await place()).top - rest.top;
     await touch('touchEnd');
     check(`sheet: a finger on ${name} drags it (${moved.toFixed(1)} px for 50, less the slop)`, moved > 30 && moved <= 45, String(moved));
     await sleep(700);
   }
+  // Pulled above its place, and springing back past it, it is painted down to the bottom of the screen.
+  const painted = await realm.evaluate(() => getComputedStyle(document.querySelector('[role="dialog"]')).backgroundColor);
+  const under = () => realm.evaluate((paint) => {
+    const dialog = document.querySelector('[role="dialog"]');
+    const el = document.elementFromPoint(globalThis.innerWidth / 2, globalThis.innerHeight - 1);
+    return { above: globalThis.innerHeight - dialog.getBoundingClientRect().bottom, paint: dialog.contains(el) && (el === dialog || getComputedStyle(el).backgroundColor === paint) };
+  }, painted);
+  const touchAt = (type, by) => finger.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: middle - 60, y: rest.top + 20 + by }] });
+  await touchAt('touchStart', 0);
+  for (let by = -10; by >= -200; by -= 10) await touchAt('touchMove', by);
+  await sleep(50);
+  const pulled = await under();
+  check(`sheet: pulled up ${pulled.above.toFixed(0)} px, it is painted down to the bottom of the screen`, pulled.above > 30 && pulled.paint, JSON.stringify(pulled));
+  await touchAt('touchEnd');
+  await settle(realm);
+  const reach = await page.evaluate(() => [document.scrollingElement.scrollHeight - globalThis.innerHeight]).then(async (outer) => outer.concat(await realm.evaluate(() => document.scrollingElement.scrollHeight - globalThis.innerHeight)));
+  check('sheet: the paint under it adds nothing to scroll to', reach.every((more) => more <= 0), JSON.stringify(reach));
   check('sheet: dragged by its top, no page error', errors.length === 0, errors.join('; '));
   await page.close();
 }
