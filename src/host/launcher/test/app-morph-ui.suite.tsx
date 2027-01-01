@@ -28,7 +28,7 @@ import { springConfig, timingOf } from '../../ui/tokens-pure';
 import { resetNativeStorage } from './native-storage';
 import { accessibilitySettings, Dimensions, emitAccessibility, hardwareBack, injectedScripts, Platform, setColorScheme, signed, StyleSheet } from './native-host';
 import { Easing, makeMutable, withSpring, withTiming } from 'react-native-reanimated';
-import { animations, elapse, elapseSprings, holdAnimations, isStep, measuring, ReduceMotion, runningAnimations, viewTagOf, type Step } from './native-reanimated';
+import { animations, elapse, elapseSprings, holdAnimations, holdHops, isStep, measuring, ReduceMotion, runningAnimations, viewTagOf, type Step } from './native-reanimated';
 import { stackMoveEnds, stackUnmountsMidMove } from './native-screens';
 import { boundWebView, button, captureTimeouts, hostType, press, renderScreen, unmountScreen } from './react-screen';
 import { settle, waitFor } from './rendered-launcher';
@@ -50,8 +50,11 @@ const SMOOTH = springConfig('smooth');
 const FADE_IN_MS = timingOf('fadeIn').duration;
 
 const rect = (pageX: number, pageY: number, width: number, height: number): Rect => ({ x: 0, y: 0, width, height, pageX, pageY });
-/** The stage: below the 20 pt status-bar strip (`useSafeAreaInsets` in the double), to the window's bottom. */
-const STAGE = rect(0, 20, 390, 824);
+/** The status-bar strip (`useSafeAreaInsets` in the double), over the view the app's area is laid out in. */
+const STRIP = 20;
+const AREA = rect(0, STRIP, 390, 844 - STRIP);
+/** The stage: the whole screen. */
+const STAGE = rect(0, 0, 390, 844);
 /** Two tiles where a phone draws them on Home's grid: the second row's second cell, and the first cell. */
 const TIMER_TILE = rect(112, 260, 64, 64);
 const DICE_TILE = rect(24, 140, 64, 64);
@@ -70,7 +73,7 @@ const nodeMock = (element: React.ReactElement) => ({
 function placeOf(node: unknown): Rect | undefined {
   const { props } = (node as { element: React.ReactElement<Record<string, unknown>> }).element;
   const kids = React.Children.toArray(props.children as React.ReactNode) as React.ReactElement<Record<string, unknown>>[];
-  if (props.collapsable === false && kids.some((kid) => React.isValidElement(kid) && kid.props.pointerEvents === 'box-none')) return STAGE;
+  if (props.collapsable === false && kids.some((kid) => React.isValidElement(kid) && kid.props.pointerEvents === 'box-none')) return AREA;
   const plate = kids.find((kid) => React.isValidElement(kid) && kid.type === TilePlate);
   if (props.collapsable === false && typeof props.onLayout === 'function' && plate) return plate.props.tint === 'ocean' ? TIMER_TILE : DICE_TILE;
   return undefined;
@@ -135,9 +138,9 @@ function cutsOf(node: Node): Box[] {
   const around: Node[] = [];
   for (let n: Node | null = node.parent; n; n = n.parent) if (hostType(n) === 'Animated.View' && flat(n).overflow === 'hidden') around.unshift(n);
   let at = { x: 0, y: 0, scale: 1 };
-  return around.map((n) => {
+  return around.map((n, i) => {
     const s = flat(n);
-    if (s.transformOrigin !== 'left top' || s.position !== 'absolute' || [s.top, s.right, s.bottom, s.left].some((v) => v !== 0)) throw new Error('A cut is laid out over the whole stage and moved from its top-left');
+    if (s.transformOrigin !== 'left top' || s.position !== 'absolute' || s.top !== (i === 0 ? -STRIP : 0) || [s.right, s.bottom, s.left].some((v) => v !== 0)) throw new Error('A cut is laid out over the whole stage and moved from its top-left');
     const t = transformOf(n);
     if ('scaleX' in t || 'scaleY' in t) throw new Error('A cut is never scaled unevenly');
     at = { x: at.x + at.scale * (t.translateX ?? 0), y: at.y + at.scale * (t.translateY ?? 0), scale: at.scale * (t.scale ?? 1) };
@@ -207,7 +210,7 @@ function contentSeen(tree: Tree): 'page' | 'icon' | 'both' | string {
   const covers = host.slice(host.indexOf(web) + 1).filter((n) => {
     const s = flat(n) ?? {};
     for (let up: Node | null = n; up; up = up.parent) if (up.type === AppStandIn) return false;
-    return s.backgroundColor !== undefined && s.backgroundColor !== 'transparent' && s.position === 'absolute' && s.top === 0 && s.bottom === 0 && s.left === 0 && s.right === 0 && opacityOf(n) > 0 && !insideModal(n);
+    return s.backgroundColor !== undefined && s.backgroundColor !== 'transparent' && s.position === 'absolute' && Number(s.top) <= 0 && s.bottom === 0 && s.left === 0 && s.right === 0 && opacityOf(n) > 0 && !insideModal(n);
   });
   if (covers.length > 0) return 'something covers the page';
   return over === 0 ? 'page' : 'both';
@@ -316,11 +319,11 @@ function landsOn(node: Node, up: Laid, x: number, y: number): Node | 'home' | nu
   }
   return drawn && takes !== 'box-none' && within(at, x, y) ? node : null;
 }
-/** What a touch at (`x`, `y`) in the stage lands on, of everything drawn there: Home, the WebViews'
+/** What a touch at (`x`, `y`) on the screen lands on, of everything drawn there: Home, the WebViews'
  *  slots, the app's layers and the orb. */
 function touchAt(tree: Tree, x: number, y: number): Node | 'home' {
   const stage = tree.root.findByType(MiniAppStage);
-  const hit = landsOn(stage, { x: 0, y: 0, w: STAGE.width, h: STAGE.height, sx: 1, sy: 1 }, x, y);
+  const hit = landsOn(stage, { x: AREA.pageX, y: AREA.pageY, w: AREA.width, h: AREA.height, sx: 1, sy: 1 }, x, y);
   if (hit === null) throw new Error(`Nothing takes a touch at ${x}, ${y}`);
   return hit;
 }
@@ -393,17 +396,36 @@ function holdSyscalls(): () => void {
 const syscallAt = (generation: number, id: number) => JSON.stringify({ kind: 'syscall', trusted: false, payload: { whim: 'syscall', v: SYSCALL_VERSION, id, gen: generation, method: 'diag.echo', params: { payload: id } } });
 /** Answers relayed into any WebView so far. */
 const relayed = () => injectedScripts.filter((js) => js.includes('__whimRelaySysret(')).length;
+/** How strongly Home is dimmed under the app, in shares of a sheet's `scrim`: the view that does it lies
+ *  over the whole of Home, strip included, under the page, and takes no touch. 0 with no such view. */
+function homeDimmed(tree: Tree): number {
+  const host = tree.root.findAll((n) => typeof n.type === 'string');
+  const dims = host.filter((n) => [COLORS.light.scrim, COLORS.dark.scrim].includes(String(flat(n)?.backgroundColor)) && !insideModal(n));
+  if (dims.length === 0) return 0;
+  const [dim] = dims;
+  const s = flat(dim);
+  if (dims.length > 1 || s.position !== 'absolute' || s.top !== -STRIP || [s.right, s.bottom, s.left].some((v) => v !== 0)) throw new Error('One view dims the whole screen');
+  if (dim.props.pointerEvents !== 'none') throw new Error('The dim takes no touch');
+  const at = host.indexOf(dim);
+  if (at < host.indexOf(tree.root.findByType(HomeScreen).findAll((n) => typeof n.type === 'string').at(-1)!) || at > host.indexOf(boundWebView(tree))) throw new Error('The dim is between Home and the page');
+  return opacityOf(dim);
+}
+/** How strongly the sheet over the app dims all that is under it: its scrim's opacity. */
+const sheetDim = (tree: Tree) => {
+  const scrim = tree.root.findAll((n) => hostType(n) === 'Animated.View' && flat(n).backgroundColor === COLORS.light.scrim && insideModal(n))[0];
+  return scrim === undefined ? 0 : opacityOf(scrim);
+};
 /** Every frame from here until the app has come to rest or is all but on `tile` (animations held, time
  *  moved 16 ms a frame), Home drawn under it on each: how far out of the tile it is, its shape, what is seen in it, how much of the
- *  stand-in is over the page, and where its icon is. */
+ *  stand-in is over the page, where its icon is, and how strongly Home is dimmed. */
 async function watch(tree: Tree, tile: Rect) {
-  const frames: { k: number; shape: ReturnType<typeof shapeOf>; content: string; over: number; icon: ReturnType<typeof iconRect> }[] = [];
+  const frames: { k: number; shape: ReturnType<typeof shapeOf>; content: string; over: number; icon: ReturnType<typeof iconRect>; dim: number }[] = [];
   for (let i = 0; i < 60; i++) {
     await TestRenderer.act(async () => { elapseSprings(16); elapse(16); });
     if (!appOpen(tree) || !homeShown(tree)) break;
     const k = grownFrom(tree, tile);
     if (k >= 1) break;
-    frames.push({ k, shape: shapeOf(tree), content: contentSeen(tree), over: standInShown(tree), icon: iconRect(tree) });
+    frames.push({ k, shape: shapeOf(tree), content: contentSeen(tree), over: standInShown(tree), icon: iconRect(tree), dim: homeDimmed(tree) });
     if (i > 5 && k < 0.01) break;
   }
   return frames;
@@ -503,6 +525,141 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
     } finally {
       setColorScheme('light');
     }
+  });
+
+  await h.test('M2/M3: Home dims under the app by the sheets’ scrim, exactly as far as the app is out of its tile, in and out, light and dark; the app covers the status-bar strip too, and nothing stays dim on the screen or on Home', async () => {
+    try {
+      for (const scheme of ['light', 'dark'] as const) {
+        setColorScheme(scheme);
+        await withLauncher(async ({ tree }) => {
+          const release = holdAnimations();
+          await tapTile(tree, 'Timer');
+          h.eq(homeDimmed(tree), 0, `${scheme}: on the tile, Home is as it was`);
+          const scrims = tree.root.findAll((n) => hostType(n) === 'Animated.View' && flat(n).backgroundColor === COLORS[scheme].scrim && !insideModal(n));
+          h.eq(scrims.length, 1, `${scheme}: what dims it is that scheme’s scrim`);
+          await paint(tree);
+          const opening = await watch(tree, TIMER_TILE);
+          h.eq(opening.filter((f) => Math.abs(f.dim - Math.min(1, f.k)) > 0.001).map((f) => [f.k, f.dim]), [], `${scheme}: opening, the dim is how far out the app is`);
+          h.ok(opening.some((f) => f.dim > 0.9), `${scheme}: all of the scrim by the end`);
+          await TestRenderer.act(async () => release());
+          h.eq([insetsOf(tree), homeShown(tree), homeDimmed(tree)], [FULL, false, 0], `${scheme}: then the app is the whole screen and the dim has gone with Home`);
+          const close = holdAnimations();
+          await TestRenderer.act(async () => { hardwareBack(); });
+          await closeSetsOut();
+          const closing = await watch(tree, TIMER_TILE);
+          h.eq(closing.filter((f) => Math.abs(f.dim - f.k) > 0.001).map((f) => [f.k, f.dim]), [], `${scheme}: closing, it clears as the app shrinks`);
+          h.ok(closing[0].dim > 0.9 && closing.at(-1)!.dim < 0.02, `${scheme}: from all of it to none`);
+          await TestRenderer.act(async () => close());
+          h.eq([homeShown(tree), homeDimmed(tree)], [true, 0], `${scheme}: Home is as it was`);
+        });
+      }
+    } finally {
+      setColorScheme('light');
+    }
+  });
+
+  await h.test('M2/M3: whatever turns or ends the way, the dim goes on from where it is and none is left: back mid-open, the tile tapped mid-close, an app that fails as it opens, one with no tile to go into', async () => {
+    await withLauncher(async ({ tree }) => {
+      const release = holdAnimations();
+      await tapTile(tree, 'Timer');
+      await paint(tree);
+      for (let i = 0; i < 40 && grownFrom(tree, TIMER_TILE) < 0.6; i++) await TestRenderer.act(async () => { elapseSprings(16); elapse(16); });
+      const midOpen = homeDimmed(tree);
+      h.ok(midOpen > 0.55 && midOpen < 0.9, `mid-open Home is half dim (${midOpen.toFixed(2)})`);
+      await TestRenderer.act(async () => { hardwareBack(); });
+      h.eq(homeDimmed(tree), midOpen, 'back changes nothing on its own frame');
+      for (let i = 0; i < 40 && grownFrom(tree, TIMER_TILE) > 0.4; i++) await TestRenderer.act(async () => elapseSprings(16));
+      const midClose = homeDimmed(tree);
+      await tapTile(tree, 'Timer');
+      h.eq(homeDimmed(tree), midClose, 'nor does its tile, tapped as it goes back in');
+      const out = await watch(tree, TIMER_TILE);
+      h.ok(out.every((f, i) => Math.abs(f.dim - (i === 0 ? midClose : out[i - 1].dim)) < 0.25) && out.at(-1)!.dim > 0.9, 'it dims on from there, with no jump');
+      await TestRenderer.act(async () => { hardwareBack(); });
+      await TestRenderer.act(async () => release());
+      h.eq([appOpen(tree), homeShown(tree), homeDimmed(tree)], [false, true, 0], 'and left at last, Home is not dim');
+    });
+    await withLauncher(async ({ tree, clock }) => {
+      const release = holdAnimations();
+      await tapTile(tree, 'Timer');
+      await deliver(tree);
+      await TestRenderer.act(async () => elapseSprings(150));
+      h.ok(homeDimmed(tree) > 0.2, 'an app on its way out dims Home');
+      const hold = holdHops();
+      await TestRenderer.act(async () => clock.fire(STARTUP_DEADLINE_MS));
+      h.ok(crashed(tree), 'it fails there');
+      h.eq(tree.root.findAll((n) => typeof n.type === 'string' && flat(n)?.backgroundColor === COLORS.light.scrim && !insideModal(n)).map(opacityOf), [0], 'and with the crash screen over its area, nothing dims the strip, even before Home is taken away');
+      await TestRenderer.act(async () => hold.release());
+      await TestRenderer.act(async () => release());
+      await TestRenderer.act(async () => { hardwareBack(); });
+      await settle();
+      h.eq([appOpen(tree), homeShown(tree), homeDimmed(tree)], [false, true, 0], 'left, Home is not dim');
+    });
+    await withLauncher(async ({ tree }) => {
+      await tapTile(tree, 'Timer');
+      await paint(tree);
+      const release = holdAnimations();
+      measuring.rectOf = (node) => (placeOf(node) === TIMER_TILE ? rect(0, 0, 0, 0) : placeOf(node));
+      await TestRenderer.act(async () => { hardwareBack(); });
+      const dims: number[] = [];
+      for (let i = 0; i < 60 && appOpen(tree); i++) {
+        await TestRenderer.act(async () => { elapse(16); elapseSprings(16); });
+        if (appOpen(tree) && pageOpacity(tree) < 1) dims.push(homeDimmed(tree));
+      }
+      h.ok(dims.length > 5 && dims.every((d) => d === 0), 'an app that fades where it is lifts nothing off Home, so nothing dims');
+      await TestRenderer.act(async () => release());
+      h.eq(homeDimmed(tree), 0, 'nor after it');
+    });
+  });
+
+  await h.test('M2/M3 under Reduce Motion: the cross-fade never dims Home', async () => {
+    await withLauncher(async ({ tree }) => {
+      const release = holdAnimations();
+      const dims: number[] = [];
+      const fade = async () => {
+        for (let i = 0; i < 12; i++) {
+          await TestRenderer.act(async () => elapse(16));
+          if (appOpen(tree)) dims.push(homeDimmed(tree));
+        }
+      };
+      await tapTile(tree, 'Timer');
+      await paint(tree);
+      await fade();
+      await TestRenderer.act(async () => { hardwareBack(); });
+      await fade();
+      h.ok(dims.length > 12 && dims.every((d) => d === 0), `no frame is dimmed (${dims.length} frames)`);
+      await TestRenderer.act(async () => release());
+    }, true);
+  });
+
+  await h.test('M3: Back to your apps: the Whim sheet’s scrim goes ahead of its card, so the app shrinks in its own colours and Home under it is never dimmed twice over', async () => {
+    await withLauncher(async ({ tree }) => {
+      await tapTile(tree, 'Timer');
+      await paint(tree);
+      await press(button(tree, COPY.orbMenuOpenLabel));
+      h.eq(sheetDim(tree), 1, 'the sheet dims the app');
+      const release = holdAnimations();
+      await press(button(tree, COPY.whimSheetBackToApps));
+      await closeSetsOut();
+      const frames: { k: number; over: number; home: number }[] = [];
+      for (let i = 0; i < 24 && appOpen(tree); i++) {
+        await TestRenderer.act(async () => { elapseSprings(16); elapse(16); });
+        if (appOpen(tree)) frames.push({ k: grownFrom(tree, TIMER_TILE), over: sheetDim(tree), home: homeDimmed(tree) });
+      }
+      h.ok(frames[0].over > 0.6, `the page brightens over several frames, not at once (${frames[0].over.toFixed(2)})`);
+      h.ok(frames.every((f, i) => i === 0 || f.over <= frames[i - 1].over), 'and never darkens again');
+      h.eq(frames.slice(10).map((f) => f.over), frames.slice(10).map(() => 0), 'the sheet’s scrim has gone in 160 ms, its card still on its way');
+      // What the two leave of Home's light, in shares of one scrim at its strongest (the dark one).
+      const alpha = parseFloat(COLORS.dark.scrim.split(',')[3]);
+      const both = frames.map((f) => (1 - (1 - alpha * f.over) * (1 - alpha * f.home)) / alpha);
+      h.ok(both.every((d, i) => round(d) <= 1 || frames[i].k > 0.8), `with more than a rim of Home in sight, it is never darker than under one scrim (${both.map((d) => d.toFixed(2)).join(' ')})`);
+      h.ok(both.every((d, i) => i === 0 || d <= both[i - 1] + 0.001), 'and it only ever clears');
+      await TestRenderer.act(async () => release());
+      h.eq([homeDimmed(tree), sheetDim(tree)], [0, 0], 'nothing is left of either');
+      await tapTile(tree, 'Timer');
+      await paint(tree);
+      await press(button(tree, COPY.orbMenuOpenLabel));
+      h.eq(sheetDim(tree), 1, 'the next Whim sheet dims the app as before');
+    });
   });
 
   await h.test('M2/M3: the WebView is never laid out again while the app grows, shows, and shrinks: it is cut and evenly scaled, its top at the shape’s top, the whole width of it in the shape', async () => {

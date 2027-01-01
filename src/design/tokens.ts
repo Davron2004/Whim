@@ -61,7 +61,7 @@ export const NEUTRAL_ROLES = {
     use: "A shell switch that is on: iOS's track under its `switch-knob`, Android's knob over an `ink` track",
   },
   'switch-knob': { light: '#FFFFFF', dark: '#FFFFFF', use: "iOS's switch knob, on and off: white in both schemes, as the platform draws it" },
-  scrim: { light: 'rgba(26,22,20,0.32)', dark: 'rgba(0,0,0,0.60)', use: 'Behind sheets and menus' },
+  scrim: { light: 'rgba(26,22,20,0.32)', dark: 'rgba(0,0,0,0.60)', use: 'Behind sheets and menus; over Home under a moving app' },
 } as const satisfies Record<string, RoleSpec>;
 
 export type NeutralRole = keyof typeof NEUTRAL_ROLES;

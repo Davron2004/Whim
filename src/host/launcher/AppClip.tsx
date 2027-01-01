@@ -2,13 +2,16 @@
  * AppClip — cuts what it holds to the shape an open app has on this frame (`app-shape`): the page, and
  * the stand-in over it, each in a clip of its own over the same two shared values, so they move as one.
  *
- * What it holds is laid out once, at the size of the stage, and is never resized. Each box is scaled
- * evenly, so its rounded corners stay round. Both platforms cut a WebView to them: iOS masks the box's
- * layer, Android clips the canvas the WebView draws into (`ReactViewGroup`, `canvas.clipPath`).
+ * What it holds is laid out once, at the size of the stage, and is never resized. The stage is the whole
+ * screen: the boxes reach up over the status-bar strip, where what they hold draws the app's `bg`. Each
+ * box is scaled evenly, so its rounded corners stay round. Both platforms cut a WebView to them: iOS
+ * masks the box's layer, Android clips the canvas the WebView draws into (`ReactViewGroup`,
+ * `canvas.clipPath`).
  */
 import React from 'react';
 import { StyleSheet } from 'react-native';
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { clipOf, type TileAt } from './app-shape';
 
 /** Where one launch's app is, for everything that moves with it. */
@@ -50,10 +53,11 @@ export function AppClip({ shape, reduceMotion, page = false, children }: Readonl
     const c = clipOf(grown.value, tileAt.value, reduceMotion);
     return { borderRadius: c.radius, transform: [{ translateX: c.inner.x }, { translateY: c.inner.y }] };
   });
+  const overStrip = { top: -useSafeAreaInsets().top };
   // Faded as one picture: on Android each view in it would fade on its own, and a WebView not at all.
   return (
-    <Animated.View style={[styles.box, outer]} pointerEvents="box-none" collapsable={false} needsOffscreenAlphaCompositing>
-      <Animated.View style={[styles.box, inner]} pointerEvents="box-none" collapsable={false}>
+    <Animated.View style={[styles.box, overStrip, outer]} pointerEvents="box-none" collapsable={false} needsOffscreenAlphaCompositing>
+      <Animated.View style={[styles.box, styles.inner, inner]} pointerEvents="box-none" collapsable={false}>
         {children}
       </Animated.View>
     </Animated.View>
@@ -61,5 +65,6 @@ export function AppClip({ shape, reduceMotion, page = false, children }: Readonl
 }
 
 const styles = StyleSheet.create({
-  box: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, overflow: 'hidden', transformOrigin: 'left top' },
+  box: { position: 'absolute', right: 0, bottom: 0, left: 0, overflow: 'hidden', transformOrigin: 'left top' },
+  inner: { top: 0 },
 });

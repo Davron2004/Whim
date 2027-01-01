@@ -4309,7 +4309,7 @@ function LauncherShell({
           onLeave={exit.back === 'root' ? undefined : goHome}
         >
           {renderStage(content)}
-          <MakingSheet content={sheetPage} onClose={closeSheet} anchor={sheetAnchor()} />
+          <MakingSheet content={sheetPage} onClose={closeSheet} anchor={sheetAnchor()} scrimFirst={morphNow?.leaving === true} />
           {checkingAge !== undefined && <AgeCheckBack onLeave={() => onLegalDecline(checkingAge.returnTo)} />}
           <FirstRunHost
             ask={firstRunAskOf(screen)}

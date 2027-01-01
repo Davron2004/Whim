@@ -270,11 +270,11 @@ function shapeAt({ y, fade, grown, place, ended }: SheetMotion, radius: number):
  *  so a drag fades it with the finger, the Reduce Motion cross-fade `fade`, and how far the sheet has
  *  grown out of its anchor, `grown`; with no place to grow from, the card's own fade, so the two are
  *  gone together when the window goes (`exitLanded`). */
-function scrimOpacity({ y, height, fade, grown, place }: SheetMotion): number {
+function scrimOpacity({ y, height, fade, scrimLeft, grown, place }: SheetMotion): number {
   'worklet';
   const shown = height.value > 0 ? 1 - clamp01(y.value / height.value) : 1;
   const k = clamp01(grown.value);
-  return shown * fade.value * (place.value === null ? unplacedOpacity(k) : k);
+  return shown * fade.value * scrimLeft.value * (place.value === null ? unplacedOpacity(k) : k);
 }
 
 /** Where the page's ember is laid out on the card at rest (`from`), and where the anchor's ember place
@@ -388,6 +388,10 @@ export interface SheetProps {
   /** The place behind it (`useSheetAnchor`) it grows out of as it opens and shrinks back into as it
    *  closes; it rises from the bottom edge as any sheet when that place is not on the screen. */
   anchor?: string;
+  /** What the sheet covers leaves together with it, over something that dims by itself (an app going
+   *  back into its tile on Home, M3): the scrim then goes first, on `color`, rather than with the card,
+   *  so nothing is dimmed twice and the app is seen in its own colours against Home. */
+  scrimFirst?: boolean;
   children: React.ReactNode;
 }
 
@@ -525,6 +529,8 @@ interface SheetMotion {
   y: SharedValue<number>;
   height: SharedValue<number>;
   fade: SharedValue<number>;
+  /** What is left of the scrim beside the card's own way: 1, or on its way to 0 (`scrimFirst`). */
+  scrimLeft: SharedValue<number>;
   /** How far it has grown out of its anchor (1 when it has none). */
   grown: SharedValue<number>;
   /** Where that place is drawn, as last measured on the way; `null` before it has been. */
@@ -551,6 +557,7 @@ const SMOOTH = springConfig('smooth');
 const FLING = springConfig('fling');
 const FADE_OUT = timing('fadeOut', true);
 const FADE_IN = timing('fadeIn', true);
+const UNDIM = timing('color', true);
 
 /** How a sheet moves: cross-faded under Reduce Motion, else out of and back into its anchor when it
  *  has one, else up from and down to the bottom edge. */
@@ -563,13 +570,14 @@ interface SheetMoves {
 
 /** The entrance: from off screen (or, `fresh` false, from wherever a close has got to). `grew` once it
  *  has grown out of its anchor. */
-function playEntrance({ y, height, fade, grown, place, ended, stand }: SheetMotion, { reduced, anchored, from }: SheetMoves, fresh: boolean, grew: () => void): void {
+function playEntrance({ y, height, fade, scrimLeft, grown, place, ended, stand }: SheetMotion, { reduced, anchored, from }: SheetMoves, fresh: boolean, grew: () => void): void {
   'worklet';
   const done = (finished?: boolean) => {
     'worklet';
     if (finished) scheduleOnRN(grew);
   };
   ended.value = false;
+  scrimLeft.value = fresh ? 1 : withTiming(1, FADE_IN);
   if (reduced) {
     y.value = 0;
     grown.value = 1;
@@ -633,13 +641,15 @@ function exitEnded(ended: SharedValue<boolean>, settled: () => void): void {
 }
 
 /** The exit of a tapped close, from where the sheet is; `settled` once it has ended. */
-function playExit(motion: SheetMotion, { reduced, anchored, from }: SheetMoves, settled: () => void): void {
+function playExit(motion: SheetMotion, { reduced, anchored, from }: SheetMoves, scrimFirst: boolean, settled: () => void): void {
   'worklet';
   const { y, height, fade } = motion;
   const done = (finished?: boolean) => {
     'worklet';
     if (finished) exitEnded(motion.ended, settled);
   };
+  // Under Reduce Motion the whole sheet goes on `fade-out`.
+  if (scrimFirst && !reduced) motion.scrimLeft.value = withTiming(0, UNDIM);
   if (reduced) fade.value = withTiming(0, FADE_OUT, done);
   else if (anchored) shrinkInto(motion, from, 0, done);
   else y.value = withSpring(height.value, SMOOTH, done);
@@ -653,7 +663,7 @@ function dropDrag({ y, held }: SheetMotion): void {
   y.value = withSpring(0, FLING);
 }
 
-export function Sheet({ visible, onClose, onClosed, title, detent = 'fit', closeLabel = COPY.sheetClose, anchor, children }: Readonly<SheetProps>) {
+export function Sheet({ visible, onClose, onClosed, title, detent = 'fit', closeLabel = COPY.sheetClose, anchor, scrimFirst = false, children }: Readonly<SheetProps>) {
   const t = useTokens();
   const { height: windowHeight } = useWindowDimensions();
   const gate = useOverlayTurn(visible, { onRefused: onClose, onGone: onClosed });
@@ -671,6 +681,7 @@ export function Sheet({ visible, onClose, onClosed, title, detent = 'fit', close
   const y = useSharedValue(windowHeight);
   const height = useSharedValue(windowHeight);
   const fade = useSharedValue(t.reduceMotion ? 0 : 1);
+  const scrimLeft = useSharedValue(1);
   // How far the sheet has grown out of its anchor: 1 is the card, 0 the place.
   const grown = useSharedValue(1);
   const placed = useSharedValue<Placed | null>(null);
@@ -679,7 +690,7 @@ export function Sheet({ visible, onClose, onClosed, title, detent = 'fit', close
   const held = useSharedValue(false);
   const stand = usePlace();
   const card = usePlace();
-  const motion = useMemo<SheetMotion>(() => ({ y, height, fade, grown, place: placed, leadFrom, ended, held, stand, card }), [y, height, fade, grown, placed, leadFrom, ended, held, stand, card]);
+  const motion = useMemo<SheetMotion>(() => ({ y, height, fade, scrimLeft, grown, place: placed, leadFrom, ended, held, stand, card }), [y, height, fade, scrimLeft, grown, placed, leadFrom, ended, held, stand, card]);
   // The place a growth or shrink is under way out of or into: it stays the sheet's until that ends,
   // whatever page comes meanwhile, and the sheet draws the page's ember until then.
   const [movingBy, setMovingBy] = useState<string | undefined>(undefined);
@@ -738,8 +749,8 @@ export function Sheet({ visible, onClose, onClosed, title, detent = 'fit', close
     // Off screen already (its own drag ended it, or the system refused it), or a drag is carrying it out.
     if (!up || closingRef.current) return;
     if (anchored) setMovingBy(place);
-    scheduleOnUI(playExit, motion, how, settled);
-  }, [open, up, t.reduceMotion, anchored, from, place, motion, grew, settled, exited]);
+    scheduleOnUI(playExit, motion, how, scrimFirst, settled);
+  }, [open, up, t.reduceMotion, anchored, from, place, motion, scrimFirst, grew, settled, exited]);
 
   // A close that starts while the keyboard is still on its way (asked for, not yet risen) cannot
   // take the request back: the show comes after the close began. While leaving, any keyboard that
