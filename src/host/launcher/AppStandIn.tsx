@@ -40,14 +40,15 @@ export function AppStandIn({ app, tokens, shape: { grown, tileAt }, reduceMotion
   });
   return (
     <View style={[styles.root, { backgroundColor: tokens.colors.bg }]}>
-      <Animated.View style={place}>
+      {/* One view for the icon and the words under it, centred on the icon: they move and scale together. */}
+      <Animated.View style={[styles.root, place]}>
         <TilePlate size="hero" state="ready" tint={tint} glyph={icon} tokens={tokens} />
+        {opening ? (
+          <View style={styles.label}>
+            <Text tokens={tokens} type="callout" color="text-2" style={styles.centred}>{COPY.appBootLabel}</Text>
+          </View>
+        ) : null}
       </Animated.View>
-      {opening ? (
-        <View style={styles.label}>
-          <Text tokens={tokens} type="callout" color="text-2" style={styles.centred}>{COPY.appBootLabel}</Text>
-        </View>
-      ) : null}
     </View>
   );
 }
