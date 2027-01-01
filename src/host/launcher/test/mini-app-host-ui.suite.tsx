@@ -23,7 +23,7 @@ import { keyboardWindow, moveKeyboard, resetKeyboard } from './native-keyboard-c
 import RENDER_ERROR_FRAME from './render-error-frame.json';
 import { closedDatabases, resetNativeStorage } from './native-storage';
 import { button, captureTimeouts, press, renderScreen, textOf, unmountScreen, hostType } from './react-screen';
-import { animations, isStep } from './native-reanimated';
+import { animations, holdAnimations, isStep } from './native-reanimated';
 import { TilePlate } from '../../ui/AppTile';
 import { WARM_ANSWER, WARM_PROBE_JS } from '../webview-pool';
 import { RUNTIME_HTML } from '../../../runtime/generated/runtime-html';
@@ -96,16 +96,27 @@ const slotOf = (tree: Tree, web: TestRenderer.ReactTestInstance) => slotsOf(tree
 /** The WebView a touch on the open app lands on: the top-most slot that takes touches. */
 const touchedWebView = (tree: Tree) => slotsOf(tree).filter(takesTouches).at(-1)?.findAll(isWebView)[0];
 
-/** Whether the page shows: no layer drawn after the WebView in its container spans the whole
- *  container with an opaque background at a visible opacity (the orb, a small control, does not). */
+/** How much of `node` shows: its opacity times that of every view around it, up to `within`. */
+function shownOf(node: TestRenderer.ReactTestInstance, within: TestRenderer.ReactTestInstance): number {
+  let shown = 1;
+  for (let n: TestRenderer.ReactTestInstance | null = node; n !== null && n !== within; n = n.parent) {
+    if (typeof n.type === 'string') shown *= flat(n)?.opacity ?? 1;
+  }
+  return shown;
+}
+
+/** Whether the page shows: the WebView is fully seen itself, and no layer drawn after it in its container
+ *  holds a view with a background that spans the container and is seen at all (the orb, a small
+ *  control, does not). */
 function pageIsShown(tree: Tree): boolean {
-  const layers = layersOf(containerOf(tree));
+  const container = containerOf(tree);
+  const layers = layersOf(container);
   const web = touchedWebView(tree);
   const after = layers.slice(layers.findIndex((layer) => web !== undefined && layer.findAll((n) => n === web).length > 0) + 1);
-  return !after.some((layer) => {
-    const s = flat(layer);
-    return spansContainer(layer) && s.backgroundColor !== undefined && s.backgroundColor !== 'transparent' && s.opacity !== 0;
-  });
+  return web !== undefined && shownOf(web, container) === 1 && !after.some((layer) => layer.findAll((n) => typeof n.type === 'string').some((n) => {
+    const s: Style = flat(n) ?? {};
+    return spansContainer(n) && s.backgroundColor !== undefined && s.backgroundColor !== 'transparent' && shownOf(n, container) > 0;
+  }));
 }
 
 /** Where the orb's target is drawn: its left edge and bottom (from its positioned frame and that
@@ -140,12 +151,15 @@ const measuredAsContainer = (node: React.ReactElement<{ collapsable?: boolean }>
 
 const isWebView = (n: TestRenderer.ReactTestInstance) => hostType(n) === 'WebView';
 
-/** How far above the container's bottom edge the page (the WebView) ends. */
+/** How far above the container's bottom edge the page (the WebView) ends: the paddings around it. */
 function pageInset(tree: Tree): number {
   const container = containerOf(tree);
   const web = touchedWebView(tree)!;
-  const pad = (StyleSheet.flatten(container.props.style) as { paddingBottom?: number }).paddingBottom ?? 0;
-  return pad + ((StyleSheet.flatten(web.props.style) as { marginBottom?: number }).marginBottom ?? 0);
+  let inset = (StyleSheet.flatten(web.props.style) as { marginBottom?: number }).marginBottom ?? 0;
+  for (let n = web.parent; n !== null; n = n === container ? null : n.parent) {
+    if (typeof n.type === 'string') inset += (StyleSheet.flatten(n.props.style) as { paddingBottom?: number } | undefined)?.paddingBottom ?? 0;
+  }
+  return inset;
 }
 
 /** The launch of `record` as the launcher hands it over (installed with `tile`, tapped at `tappedAt`). */
@@ -437,14 +451,14 @@ export async function runMiniAppHostUiTests(h: Harness): Promise<void> {
     await withMiniApp(TIP, async ({ loadEnd, frame, opening, pageShown, clock, tree }) => {
       await loadEnd();
       const old = boundGeneration();
-      await TestRenderer.act(async () => clock.fire(600));
-      h.ok(pageShown(), 'the first realm’s page was shown at the cap');
+      await frame(firstPaint());
+      h.ok(pageShown(), 'the first realm’s page was shown');
       await frame({ kind: 'error', trusted: true, payload: { where: 'mount', name: 'TypeError' } });
       await press(button(tree, COPY.actionReload));
       await loadEnd();
       h.ok(boundGeneration() !== old, 'the recreated realm is bound at a new generation');
       await frame(firstPaint(old));
-      h.ok(opening() && !pageShown(), 'the old realm’s paint, arriving late, leaves the new launch hidden, its cap restarted');
+      h.ok(opening() && !pageShown(), 'the old realm’s paint, arriving late, leaves the new launch hidden');
       h.eq(clock.count(STARTUP_DEADLINE_MS), 1, 'with its startup deadline armed');
       await frame(firstPaint());
       h.ok(!opening() && pageShown(), 'the new realm’s own paint opens it');
@@ -724,7 +738,7 @@ export async function runMiniAppHostUiTests(h: Harness): Promise<void> {
     });
   });
 
-  await h.test('pool: a touch on the open app lands on its own WebView — the one warming beside it is drawn below it, in a slot that takes no touch and no space — and a hand-over only restyles that slot', async () => {
+  await h.test('pool: a touch on the open app lands on its own WebView — the one warming beside it is drawn below it, in a slot that takes no touch — and a hand-over only restyles that slot', async () => {
     await withStage(async ({ tree, show, webViews, send }) => {
       const [first] = webViews();
       await TestRenderer.act(async () => first.props.onLoadEnd());
@@ -737,8 +751,7 @@ export async function runMiniAppHostUiTests(h: Harness): Promise<void> {
       h.eq(slotsOf(tree).map((slot) => slot.findAll(isWebView)[0] === web), [false, true], 'the waiting WebView is drawn below the app’s');
       h.ok(!takesTouches(slotOf(tree, next)), 'its slot takes no touch, so nothing reaches it even where it would be on top');
       h.ok(touchedWebView(tree) === web, 'a touch on the app lands on the app’s own WebView');
-      h.eq(slotsOf(tree).filter((slot) => flat(nativeOf(slot)).position !== 'absolute').map((slot) => slot.findAll(isWebView)[0] === web), [true],
-        'and the app’s slot is the only one in the layout, so its page has the whole container');
+      h.eq(slotsOf(tree).map((slot) => spansContainer(nativeOf(slot))), [true, true], 'and every slot spans the container, so the page has the whole of it');
       const waiting = nativeOf(slotOf(tree, next));
       h.ok(waiting.props.collapsable === false, 'the slot is a native view of its own, never flattened away');
 
@@ -748,7 +761,7 @@ export async function runMiniAppHostUiTests(h: Harness): Promise<void> {
       h.ok(again === next, 'the next launch takes the WebView that waited');
       const bound = nativeOf(slotOf(tree, again));
       h.ok(bound === waiting, 'in the very slot it waited in: the hand-over restyled it, nothing was remounted');
-      h.ok(touchedWebView(tree) === again && flat(bound).position !== 'absolute' && flat(bound).opacity !== 0, 'which now takes touches, space and is seen');
+      h.ok(touchedWebView(tree) === again && flat(bound).opacity !== 0 && spansContainer(bound), 'which now takes touches and is seen, over the whole container');
       h.eq([bound.props.accessibilityElementsHidden, bound.props.importantForAccessibility], [false, 'auto'], 'and is back in the accessibility tree');
     });
   });
@@ -810,38 +823,44 @@ export async function runMiniAppHostUiTests(h: Harness): Promise<void> {
     }
   });
 
-  await h.test('mini-app: with no paint the page is shown at 600 ms anyway, the plate stays, and "Opening…" appears only after 1.5 s', async () => {
-    await withMiniApp(TIP, async ({ loadEnd, frame, shown, opening, pageShown, clock }) => {
+  await h.test('mini-app: with no paint the page is never shown, however long it takes — the stand-in stays, says "Opening…" after 1.5 s, and the startup deadline ends the wait', async () => {
+    await withMiniApp(TIP, async ({ tree, loadEnd, shown, opening, pageShown, clock }) => {
       await loadEnd();
-      await TestRenderer.act(async () => { clock.fireWithin(599); });
-      h.ok(!pageShown() && !shown().includes(COPY.appBootLabel), 'before 600 ms the page is hidden and nothing is said');
-      await TestRenderer.act(async () => clock.fire(600));
-      h.ok(pageShown(), 'at 600 ms the page is shown without a signal');
-      h.ok(opening() && !shown().includes(COPY.appBootLabel), 'the plate stays, still without words');
       await TestRenderer.act(async () => { clock.fireWithin(1_499); });
-      h.ok(!shown().includes(COPY.appBootLabel), 'no words before 1.5 s');
+      h.ok(!pageShown() && opening() && !shown().includes(COPY.appBootLabel), 'before 1.5 s the page is hidden and nothing is said');
       await TestRenderer.act(async () => clock.fire(1_500));
       h.ok(shown().includes(COPY.appBootLabel), '"Opening…" appears at 1.5 s');
+      await TestRenderer.act(async () => { clock.fireWithin(STARTUP_DEADLINE_MS - 1); });
+      h.ok(!pageShown() && opening(), 'up to the startup deadline an unpainted page stays under the stand-in: shown, it would be an empty screen');
+      await TestRenderer.act(async () => clock.fire(STARTUP_DEADLINE_MS));
+      h.ok(textOf(tree.root).includes(COPY.appCrashedBody), 'and the deadline ends the wait on the crash screen');
+    });
+    await withMiniApp(TIP, async ({ loadEnd, frame, shown, opening, pageShown, clock }) => {
+      await loadEnd();
+      await TestRenderer.act(async () => { clock.fireWithin(3_000); });
+      const release = holdAnimations();
       await frame(firstPaint());
-      h.ok(!opening() && !shown().includes(COPY.appBootLabel), 'the paint ends the opening state, words and all');
+      h.ok(!opening() && shown().includes(COPY.appBootLabel), 'painted, the words fade away with the icon they stand under, rather than going ahead of it');
+      await TestRenderer.act(async () => release());
+      h.ok(!opening() && pageShown() && !shown().includes(COPY.appBootLabel), 'a late paint shows the page and ends the opening state, words and all');
     });
   });
 
-  await h.test('mini-app: a page still loading is never shown before it has the theme: the 600 ms cap counts from the delivery, "Opening…" from the tap', async () => {
-    await withMiniApp(TIP, async ({ loadEnd, shown, opening, pageShown, clock }) => {
+  await h.test('mini-app: a page still loading is never shown before it has the theme; "Opening…" counts from the tap', async () => {
+    await withMiniApp(TIP, async ({ loadEnd, frame, shown, opening, pageShown, clock }) => {
       await TestRenderer.act(async () => { clock.fireWithin(1_500); });
       h.ok(!pageShown(), 'a WebView still loading its page 1.5 s after the tap stays covered: its page would paint the default light canvas first');
-      h.ok(opening() && shown().includes(COPY.appBootLabel), 'while the plate says "Opening…" on time');
+      h.ok(opening() && shown().includes(COPY.appBootLabel), 'while the stand-in says "Opening…" on time');
       await loadEnd();
       h.eq(injectedScripts.length, 1, 'the page loads and gets the bundle and the theme');
-      await TestRenderer.act(async () => { clock.fireWithin(599); });
-      h.ok(!pageShown(), 'still covered until 600 ms after that delivery');
-      await TestRenderer.act(async () => clock.fire(600));
-      h.ok(pageShown(), 'then shown, paint or not');
+      await TestRenderer.act(async () => { clock.fireWithin(1_500); });
+      h.ok(!pageShown(), 'still covered: delivered is not painted');
+      await frame(firstPaint());
+      h.ok(pageShown(), 'then shown, on its paint');
     });
   });
 
-  await h.test('mini-app: the page fades in over 160 ms on its paint or at the cap; under Reduce Motion that fade is the replacement and is not skipped', async () => {
+  await h.test('mini-app: the page fades in over 160 ms on its paint; under Reduce Motion that fade is the replacement and is not skipped', async () => {
     const fadesOut = () => animations.filter(isStep).filter((a) => a.kind === 'timing' && a.to === 0).map((a) => a.config);
     try {
       for (const reduceMotion of [false, true]) {
@@ -857,26 +876,19 @@ export async function runMiniAppHostUiTests(h: Harness): Promise<void> {
           h.ok(fades.length > 0 && fades.every((c) => c?.duration === 160 && c.reduceMotion === expected),
             `reduceMotion ${reduceMotion}: the paint fades the page in over 160 ms${reduceMotion ? ', played even though the OS reduces motion' : ''}`);
         });
-        await withMiniApp(TIP, async ({ loadEnd, clock }) => {
-          await loadEnd();
-          animations.splice(0);
-          await TestRenderer.act(async () => clock.fire(600));
-          const fades = fadesOut();
-          h.ok(fades.length > 0 && fades.every((c) => c?.duration === 160 && c.reduceMotion === expected), `reduceMotion ${reduceMotion}: so does the cap`);
-        });
       }
     } finally {
       accessibilitySettings.reduceMotion = false;
     }
   });
 
-  await h.test('mini-app: the opening is the app’s tile-sized plate with its glyph on bg; in dark mode nothing behind or over the page is light or tinted full-screen', async () => {
+  await h.test('mini-app: the opening is the app’s icon, its tile’s plate and glyph, on bg; in dark mode nothing behind or over the page is light or tinted full-screen', async () => {
     try {
       setColorScheme('dark');
       await withMiniApp(TIP, async ({ tree, webView, loadEnd, frame }) => {
         const plate = tree.root.findByType(TilePlate);
-        h.eq([plate.props.size, plate.props.state, plate.props.tint, plate.props.glyph], ['grid', 'ready', 'ocean', 'glass-water'],
-          'the Home grid’s ready plate, with the app’s tint and glyph');
+        h.eq([plate.props.size, plate.props.state, plate.props.tint, plate.props.glyph], ['hero', 'ready', 'ocean', 'glass-water'],
+          'the ready plate, drawn at its hero size, with the app’s tint and glyph');
         h.eq(plate.findAll((n) => hostType(n) === 'Path' && n.props.fill === TINTS.ocean.light).length, 1, 'drawn in the app’s tint');
         const container = containerOf(tree);
         h.eq(flat(container).backgroundColor, COLORS.dark.bg, 'the container behind the page is the dark bg');

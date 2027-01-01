@@ -422,7 +422,6 @@ const cellStyles = makeStyles((t) => ({
   touchGrid: { justifyContent: 'flex-start' as const },
   touchList: { justifyContent: 'center' as const },
   lifted: { boxShadow: t.shadows.floating },
-  busy: { opacity: BUSY_OPACITY },
 }));
 
 /** M17: how far a tile has risen with the grid's first appearance (`AppTileProps.entrance`). */
@@ -545,8 +544,14 @@ export function AppTile({
 
   const rise = useEntrance(entrance, t.reduceMotion, onRisen);
   const shown = usePresence(presence, t.reduceMotion, onPresenceSettled);
+  // A busy tile dims with `fade-in`, from the tap on: an app opening at once grows out of it a few frames
+  // later, and a tile that had jumped to its full dim would flash under it.
+  const dim = useSharedValue(busy ? BUSY_OPACITY : 1);
+  useEffect(() => {
+    dim.value = withTiming(busy ? BUSY_OPACITY : 1, timing('fadeIn', t.reduceMotion));
+  }, [busy, dim, t.reduceMotion]);
   const cellMotion = useAnimatedStyle(() => ({
-    opacity: rise.value * shown.value,
+    opacity: rise.value * shown.value * dim.value,
     transform: [{ translateY: (1 - rise.value) * RISE }, { scale: lift.value * (LEAVE_SCALE + (1 - LEAVE_SCALE) * shown.value) }],
   }));
 
@@ -608,8 +613,7 @@ export function AppTile({
         onAccessibilityAction={(event) => {
           if (event.nativeEvent.actionName === 'longpress') openMenu();
         }}
-        // The busy dim is on this layer: the press style writes the opacity of the one inside it.
-        style={[inList ? s.touchList : s.touchGrid, { minHeight: frame.minHeight }, busy ? s.busy : null]}
+        style={[inList ? s.touchList : s.touchGrid, { minHeight: frame.minHeight }]}
       >
         <Animated.View style={press.style}>
           {inList ? (

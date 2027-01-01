@@ -39,17 +39,19 @@ export function hostType(node: TestRenderer.ReactTestInstance): string | undefin
 }
 /** A `find`/`findAll` predicate for the host component named `name`. */
 export const isHost = (name: string) => (node: TestRenderer.ReactTestInstance): boolean => hostType(node) === name;
-/** The WebView the open app runs in. A WebView slot's `pointerEvents` lives on the wrapper `View`
- *  around the WebView, never on the WebView (react-native-webview ignores it), so the waiting
- *  WebView beside the app's is the one with a `pointerEvents="none"` ancestor. Throws unless exactly
- *  one WebView takes touches. */
+/** The WebView the open app runs in. A WebView slot's visibility and `pointerEvents` live on the wrapper
+ *  `View` around the WebView, never on the WebView (react-native-webview ignores `pointerEvents`), so the
+ *  waiting WebView beside the app's is the one in an unseen (`opacity` 0), untouchable `View`; the app's
+ *  own is untouchable, but seen, while the app moves over Home. Throws unless exactly one is the app's. */
 export function boundWebView(tree: TestRenderer.ReactTestRenderer): TestRenderer.ReactTestInstance {
-  const touchable = tree.root.findAll(isHost('WebView')).filter((web) => {
-    for (let up = web.parent; up; up = up.parent) if (hostType(up) === 'View' && up.props.pointerEvents === 'none') return false;
+  const waits = (up: TestRenderer.ReactTestInstance) =>
+    hostType(up) === 'View' && up.props.pointerEvents === 'none' && (StyleSheet.flatten(up.props.style) as { opacity?: number } | undefined)?.opacity === 0;
+  const bound = tree.root.findAll(isHost('WebView')).filter((web) => {
+    for (let up = web.parent; up; up = up.parent) if (waits(up)) return false;
     return true;
   });
-  if (touchable.length !== 1) throw new Error(`Expected one WebView that takes touches, got ${touchable.length}`);
-  return touchable[0];
+  if (bound.length !== 1) throw new Error(`Expected one WebView bound to an app, got ${bound.length}`);
+  return bound[0];
 }
 /** What a sheet is drawn with (`Sheet`), or `null` with none up: the `stand`, the card's place, which its
  *  detent sizes and which never moves; in it the `paint`, the leaf that is the sheet's colour and shadow;
