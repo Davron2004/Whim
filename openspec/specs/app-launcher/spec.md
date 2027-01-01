@@ -614,6 +614,8 @@ Opening a ready tile SHALL grow the app out of the tile to the screen and closin
 
 Opening, the page SHALL stay unseen under the stand-in until the opening signal for that launch has arrived (the generation-stamped `paint` of `sandbox-rendering`), however long that takes, then show at once, also while the app still grows; "Opening…" SHALL join the icon only after 1.5 s, and a launch failure SHALL replace the opening state. Closing, the page SHALL keep running and showing what was on screen, never covered, reset or resized, until the icon takes its place over the last of the way; its realm SHALL end once the app is in its tile. Every state in which an app's area would otherwise be empty SHALL show the same stand-in. One WebView SHALL be kept warm in a pool, and opening SHALL NOT regress tap-to-first-paint.
 
+While the app moves, a touch on it SHALL never reach Home, and one beside it SHALL reach Home. Opening, the painted page SHALL take its touches as soon as every side of the app is within a tap's slop of the screen, without waiting for Home to go.
+
 #### Scenario: A stale paint does not release the opening
 
 - **WHEN** a `paint` from a previous launch reaches the host after a new launch has bound
@@ -628,6 +630,11 @@ Opening, the page SHALL stay unseen under the stand-in until the opening signal 
 
 - **WHEN** an app has not painted by the time it covers the screen
 - **THEN** its icon stays on its `bg`, "Opening…" joining it after 1.5 s, until the page paints or the launch fails
+
+#### Scenario: A tap as the app settles
+
+- **WHEN** a page has painted and the person taps it while the app covers the last few points of the screen
+- **THEN** the page gets the tap, though Home is still drawn under it
 
 #### Scenario: Leaving a running app
 

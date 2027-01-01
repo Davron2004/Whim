@@ -45,7 +45,7 @@ import { COPY } from './copy';
 import { miniAppSurface, OPENING_LABEL_AFTER_MS } from './boot-state';
 import { AppClip, type AppShape } from './AppClip';
 import { AppStandIn } from './AppStandIn';
-import { closeLanded, closeWithin, handOver, shapeOf, type TileAt } from './app-shape';
+import { closeLanded, closeWithin, handOver, openWithin, shapeOf, type TileAt } from './app-shape';
 import {
   EMPTY_POOL,
   launchFailed,
@@ -116,7 +116,8 @@ export interface MiniAppLaunch {
  * launcher draws Home under the app while either runs (`homeUnder`), and takes it away once the app
  * covers the screen.
  * Meanwhile the app takes every touch inside its shape and Home only those outside it (§4.3 rule 2): one
- * inside it does nothing while the app comes out, and turns it back out while it goes back in.
+ * inside it does nothing while the app comes out, until the page takes it (`TOUCH_TURNS_OVER`), and turns
+ * it back out while it goes back in.
  * Under Reduce Motion the app keeps the screen's size and cross-fades over Home instead.
  */
 export interface AppMorph {
@@ -315,7 +316,6 @@ export function MiniAppStage({ launch, onFrame, covered = false, children }: Rea
             key={slot.key}
             waiting={waiting}
             shape={waiting ? null : shape}
-            moving={!waiting && homeUnder}
             leaving={!waiting && leaving}
             reduceMotion={(pinned ?? tokens).reduceMotion}
             bottom={waiting ? 0 : bottom.current}
@@ -373,8 +373,6 @@ interface SlotViewProps {
   waiting: boolean;
   /** Where the launch's app is; `null` while the WebView waits. */
   shape: AppShape | null;
-  /** Home is under the app: its touches are `ShapeTouches`'s. */
-  moving: boolean;
   /** The app is going back into its tile: Home is what is read. */
   leaving: boolean;
   reduceMotion: boolean;
@@ -388,7 +386,7 @@ interface SlotViewProps {
  *  once a launch has it (`AppClip`). While it waits it is unseen, takes no touch, is out of the
  *  accessibility tree and, on Android, takes no focus from a hardware keyboard or D-pad, which stops at
  *  any visible or invisible view (#198). */
-function SlotView({ waiting, shape, moving, leaving, reduceMotion, bottom, background, children }: Readonly<SlotViewProps>) {
+function SlotView({ waiting, shape, leaving, reduceMotion, bottom, background, children }: Readonly<SlotViewProps>) {
   const view = useRef<ViewInstance>(null);
   useLayoutEffect(() => {
     const tag = waiting ? findNodeHandle(view.current) : null;
@@ -402,7 +400,9 @@ function SlotView({ waiting, shape, moving, leaving, reduceMotion, bottom, backg
       ref={view}
       collapsable={false}
       style={waiting ? styles.waitingSlot : styles.layer}
-      pointerEvents={waiting || moving ? 'none' : 'auto'}
+      // It spans the stage over Home: a touch beside the app goes on to Home, one on the app to
+      // `ShapeTouches` over it while that is there, else to the page.
+      pointerEvents={unread ? 'none' : 'box-none'}
       accessibilityElementsHidden={unread}
       importantForAccessibility={unread ? 'no-hide-descendants' : 'auto'}
     >
@@ -626,9 +626,11 @@ const reachOf = (on: boolean) =>
  *  lifted after a swipe, the system took the touch, or the view went). */
 type ShapeTouch = 'down' | 'tapped' | 'lost';
 
-/** How near its tile a closing app is, or how faint under Reduce Motion, when Home takes the touches
- *  inside it: ~0.15 s before the close ends. */
-const TILE_TAKES_TOUCH = { points: 8, opacity: 0.1 };
+/** How far from the end of its way the moving app gives up the touches inside it, in points on its
+ *  farthest side, or in opacity under Reduce Motion: closing, to Home, ~0.15 s before the close ends;
+ *  opening, to its painted page, ~0.1 s before it covers the screen. Less than a tap's slop, so the page
+ *  never slides out from under a tap. */
+const TOUCH_TURNS_OVER = { points: 8, opacity: 0.1 };
 
 /** Farther than any screen is wide. */
 const OFF_STAGE = 100_000;
@@ -645,13 +647,16 @@ interface ShapeTouchesProps {
  *  untinted, moved and scaled over the stage as the shape is, so a touch lands on it wherever the app is
  *  drawn on that frame and on Home everywhere else. Its corners are square: the app's rounded ones
  *  are at most a tile's. It stays until a finger on it has lifted, though Home has gone from under it
- *  (`on` false): see `closed` in `useAppMorph`. A close all but over (`TILE_TAKES_TOUCH`) leaves the
- *  touches to Home: the tile does the same with a tap (`openFromHome`), and is still there after the
+ *  (`on` false): see `closed` in `useAppMorph`. It steps aside on the UI thread: for the page, once that
+ *  shows and the app all but covers the screen (`TOUCH_TURNS_OVER`), without waiting for Home to go; and a
+ *  close all but over leaves the touches to Home: the tile does the same with a tap (`openFromHome`), and is still there after the
  *  close has ended, when a touch on its way to this view would find it gone. A finger that moved past the
  *  drag slop from where it was put down is a swipe, no tap, but it is still waited for. */
-function ShapeTouches({ shape: { grown, tileAt }, reduceMotion, on, leaving, onTouch }: Readonly<ShapeTouchesProps>) {
+function ShapeTouches({ shape: { grown, tileAt, revealed }, reduceMotion, on, leaving, onTouch }: Readonly<ShapeTouchesProps>) {
   const place = useAnimatedStyle(() => {
-    if (leaving && closeWithin(grown.value, tileAt.value, reduceMotion, TILE_TAKES_TOUCH.points, TILE_TAKES_TOUCH.opacity)) return { transform: [{ translateX: OFF_STAGE }, { translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] };
+    const { points, opacity } = TOUCH_TURNS_OVER;
+    const over = leaving ? closeWithin(grown.value, tileAt.value, reduceMotion, points, opacity) : revealed.value && openWithin(grown.value, tileAt.value, reduceMotion, points, opacity);
+    if (over) return { transform: [{ translateX: OFF_STAGE }, { translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] };
     const s = shapeOf(grown.value, tileAt.value, reduceMotion);
     return { transform: [{ translateX: s.x }, { translateY: s.y }, { scaleX: s.w / s.fw }, { scaleY: s.h / s.fh }] };
   });

@@ -478,6 +478,8 @@ Reanimated's `duration`/`dampingRatio` mode.
    velocity. Never restart from a stored value; never disable input while something moves.
    One exception: a sheet's native `Modal` takes every touch until its exit is visibly done (~0.66 s plain,
    ~0.9 s anchored), so input comes back the frame the sheet is seen gone, never at the spring's end.
+   An app on its way between its tile and the screen takes the touches on it, Home those beside it; opening,
+   its painted page has them once every side is within 8 pt of the screen (~0.4 s), before Home has gone.
    A sheet that is up always comes to rest with its card seen whole, or gone, whatever page, place, close
    or drag came while it moved; one still growing keeps the place it grows from when its page is replaced.
 3. **Same path out as in**, faster out: a morph opens with `morph`, closes with `smooth`.
