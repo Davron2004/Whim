@@ -273,14 +273,16 @@ function drawnRect(node: Node) {
   const t = transformOf(node);
   return { x: t.translateX ?? 0, y: t.translateY ?? 0, w: (t.scaleX ?? 1) * STAGE.width, h: (t.scaleY ?? 1) * STAGE.height };
 }
-/** Where a view is drawn in the stage, and how much its own points are scaled there. */
-interface Laid { x: number; y: number; w: number; h: number; sx: number; sy: number }
-/** Where `node` is drawn inside `up`: placed by its insets if it has any, else filling it, then moved and
- *  scaled from its top-left. */
+/** Where a view is drawn in the stage, how much its own points are scaled there, and how far in from its
+ *  top and bottom it lays out what it holds. */
+interface Laid { x: number; y: number; w: number; h: number; sx: number; sy: number; padTop?: number; padBottom?: number }
+/** Where `node` is drawn inside `up`: placed by its insets if it is absolute, else filling what `up`'s
+ *  padding leaves, then moved and scaled from its top-left. */
 function laidIn(up: Laid, node: Node): Laid {
   const s = flat(node) ?? {};
   const t = transformOf(node);
-  const inset = (side: string) => (s.position === 'absolute' && typeof s[side] === 'number' ? s[side] as number : 0);
+  const padding: Record<string, number | undefined> = { top: up.padTop, bottom: up.padBottom };
+  const inset = (side: string) => (s.position === 'absolute' ? (typeof s[side] === 'number' ? s[side] as number : 0) : padding[side] ?? 0);
   const sx = up.sx * (t.scaleX ?? t.scale ?? 1);
   const sy = up.sy * (t.scaleY ?? t.scale ?? 1);
   return {
@@ -290,8 +292,14 @@ function laidIn(up: Laid, node: Node): Laid {
     h: (up.h / up.sy - inset('top') - inset('bottom')) * sy,
     sx,
     sy,
+    padTop: (s.paddingTop as number | undefined) ?? 0,
+    padBottom: (s.paddingBottom as number | undefined) ?? 0,
   };
 }
+/** The stage's own view, under the status-bar strip. */
+const STAGE_LAID: Laid = { x: AREA.pageX, y: AREA.pageY, w: AREA.width, h: AREA.height, sx: 1, sy: 1 };
+/** Where the page itself is drawn in the stage. */
+const pageLaid = (tree: Tree): Laid => webViewLine(tree).reverse().reduce(laidIn, STAGE_LAID);
 const within = (r: { x: number; y: number; w: number; h: number }, x: number, y: number) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 /** The orb, if a touch at (`x`, `y`) is on its target. */
 function orbAt(orb: Node, x: number, y: number): Node | null {
@@ -323,7 +331,7 @@ function landsOn(node: Node, up: Laid, x: number, y: number): Node | 'home' | nu
  *  slots, the app's layers and the orb. */
 function touchAt(tree: Tree, x: number, y: number): Node | 'home' {
   const stage = tree.root.findByType(MiniAppStage);
-  const hit = landsOn(stage, { x: AREA.pageX, y: AREA.pageY, w: AREA.width, h: AREA.height, sx: 1, sy: 1 }, x, y);
+  const hit = landsOn(stage, STAGE_LAID, x, y);
   if (hit === null) throw new Error(`Nothing takes a touch at ${x}, ${y}`);
   return hit;
 }
@@ -723,6 +731,37 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
       h.ok(homeShown(tree) && appOpen(tree) && boundWebView(tree) === web, 'shrinking, the same WebView is still drawn over Home');
       h.ok(seen.every((frame) => frame === still), `its layout, and that of the views holding it, is the same on every frame: ${still}`);
       h.eq(misfits, [], 'and the page is as wide as the shape and starts at its top');
+      await TestRenderer.act(async () => hold());
+    });
+  });
+
+  await h.test('M2/M3: the page starts right under the status-bar strip, which the app covers too: at rest, and by as much of the app’s own points on every frame of the way out of the tile and back', async () => {
+    await withLauncher(async ({ tree }) => {
+      const tops: number[] = [];
+      /** How far under the top of the app, as drawn, its page starts, in the app's own points. */
+      const look = () => {
+        const page = pageLaid(tree);
+        tops.push(round((page.y - shapeOf(tree).y) / page.sy));
+      };
+      const release = holdAnimations();
+      await tapTile(tree, 'Timer');
+      for (let i = 0; i < 8; i++) {
+        await TestRenderer.act(async () => elapseSprings(30));
+        look();
+      }
+      await TestRenderer.act(async () => release());
+      await paint(tree);
+      const { x, y, w, h: tall } = pageLaid(tree);
+      h.eq([x, y, w, tall], [AREA.pageX, AREA.pageY, AREA.width, AREA.height], 'at rest the page is the screen under the strip, no more and no less');
+      look();
+      const hold = holdAnimations();
+      await shrinkTo(tree, 0.9);
+      for (let i = 0; i < 8 && appOpen(tree); i++) {
+        look();
+        await TestRenderer.act(async () => elapseSprings(30));
+      }
+      h.ok(tops.length >= 15, `looked at on the way out, at rest and on the way back (${tops.length} frames)`);
+      h.eq([...new Set(tops)], [STRIP], 'the strip’s height on every frame');
       await TestRenderer.act(async () => hold());
     });
   });
