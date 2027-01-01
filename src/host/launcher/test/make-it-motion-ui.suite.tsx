@@ -122,7 +122,7 @@ const embers = (tree: Tree) => tree.root.findAll((n) => hostType(n) === 'RadialG
 const seenEmbers = (tree: Tree) => embers(tree).filter((ember) => seen(ember).opacity > 0);
 /** The travelling element as the layer draws it. */
 function flying(tree: Tree) {
-  const views = tree.root.findAll((n) => hostType(n) === 'Animated.View' && ((flat(n).transform as Style[] | undefined) ?? []).some((step) => 'translateX' in step));
+  const views = tree.root.findAll((n) => hostType(n) === 'Animated.View' && flat(n).overflow !== 'hidden' && ((flat(n).transform as Style[] | undefined) ?? []).some((step) => 'translateX' in step));
   if (views.length === 0) return null;
   const style = flat(views[0]);
   const at = Object.assign({}, ...(style.transform as Record<string, number>[])) as Record<string, number>;

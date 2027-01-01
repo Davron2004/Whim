@@ -716,17 +716,22 @@ Shell copy SHALL use the glossary of `system.md` §8 (app, make, change, History
 
 ### Requirement: Shell motion runs on Reanimated with the named springs
 
-Shell motion SHALL use Reanimated with the named springs and timings of the token module and the moments of `system.md` §4.4; RN `Animated`, `LayoutAnimation`, `useNativeDriver` and literal spring configs SHALL NOT appear in `src/host/`, enforced by a static check. Every animation SHALL start from the presentation value and SHALL NOT block input, except a sheet's native `Modal` while its exit is visible. A sheet that is up SHALL come to rest with its card seen whole or be gone, whatever pages, places, closes and drags came while it moved. With the OS Reduce Motion setting on, every moment SHALL show its reduced form.
+Shell motion SHALL use Reanimated with the named springs and timings of the token module and the moments of `system.md` §4.4; RN `Animated`, `LayoutAnimation`, `useNativeDriver` and literal spring configs SHALL NOT appear in `src/host/`, enforced by a static check. Every animation SHALL start from the presentation value and SHALL NOT block input, except a sheet's native `Modal` while its exit is visible. What moves SHALL show its content the whole way, in and out: no blank surface grows, shrinks, rises or falls. A sheet that is up SHALL come to rest with its card seen whole or be gone, whatever pages, places, closes and drags came while it moved. With the OS Reduce Motion setting on, every moment SHALL show its reduced form.
 
 #### Scenario: A sheet's visible exit is the one exception
 
-- **WHEN** the user taps while a closing sheet is still visible (the M5 and M6 morphs across its boundary included): up to about 0.66 s after the tap that closed a plain sheet, about 1.02 s for an anchored close
+- **WHEN** the user taps while a closing sheet is still visible (the M5 and M6 morphs across its boundary included): up to about 0.66 s after the tap that closed a plain sheet, about 0.9 s for an anchored close
 - **THEN** the sheet's native window takes the tap and nothing under it responds
 
 #### Scenario: A tap right after a sheet is gone reaches what is under it
 
 - **WHEN** a sheet closes (tapped close, drag release or Reduce Motion fade) and the user taps the screen under it on the first frame the sheet is seen to be gone
 - **THEN** the tap reaches what is under it: the sheet's window was dismissed on the frame the card came within half a point of off-screen (or faded past its last opacity step), not at the spring's later formal end
+
+#### Scenario: The Describe sheet carries its page out of the composer and back
+
+- **WHEN** the user taps `Make an app…`, and later closes the sheet by any route, or turns it round mid-way
+- **THEN** from a tenth of the way on, and until a tenth of the way is left, the page is seen in full on the moving card, scaled with the card's width, cut to its shape and never laid out again, and nearer the composer it cross-fades with the composer's own face
 
 #### Scenario: A page is replaced while its sheet still grows
 

@@ -30,7 +30,7 @@ import {
 import { animations, elapse, elapseSprings, holdAnimations, isStep, runningAnimations, type Animation, type Step } from './native-reanimated';
 import { pan, type PanConfig } from './native-gesture-handler';
 import { dismissals, keyboardWindow, moveKeyboard, resetKeyboard } from './native-keyboard-controller';
-import { button, captureTimeouts, freshApp, hostType, press, screenReaderElement, textOf } from './react-screen';
+import { button, captureTimeouts, freshApp, hostType, press, screenReaderElement, sheetParts, textOf } from './react-screen';
 import ReportScreen, { ReportPage } from '../ReportScreen';
 import { reportClientOptions } from '../transport-shared';
 import { testAppInfo } from './client-fixtures';
@@ -165,13 +165,18 @@ function inside(node: Node, ancestor: Node): boolean {
 const SHEET_HEIGHT = 400;
 /** The part of the sheet a screen reader is held in: the card, and the Done bar while it shows. */
 const sheetModal = (tree: Tree) => tree.root.find((n) => hostType(n) === 'View' && n.props.accessibilityViewIsModal === true);
-/** The sheet's card: the first animated view in that part. */
-const card = (tree: Tree) => sheetModal(tree).findAll((n) => hostType(n) === 'Animated.View')[0];
-const cardY = (tree: Tree) => ((flat(card(tree)).transform as { translateY: number }[] | undefined)?.[0]?.translateY ?? 0);
+const paint = (tree: Tree) => sheetParts(tree)!.paint;
+const card = (tree: Tree) => sheetParts(tree)!.card;
+const downBy = (node: Node) => (flat(node).transform as { translateY?: number }[]).reduce((sum, step) => sum + (step.translateY ?? 0), 0);
+/** How far down the card is drawn, its paint and its page together. */
+const cardY = (tree: Tree) => {
+  const [painted, page] = [downBy(paint(tree)), downBy(sheetParts(tree)!.cut)];
+  return painted === page ? page : NaN;
+};
 const scrimOpacity = (tree: Tree) => flat(tree.root.find((n) => hostType(n) === 'Animated.View' && flat(n).backgroundColor === LIGHT.scrim)).opacity;
 const dragOf = (tree: Tree) => all(tree, 'GestureDetector')[0].props.gesture as PanConfig;
 async function layoutCard(tree: Tree, height = SHEET_HEIGHT): Promise<void> {
-  await act(() => card(tree).props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height } } }));
+  await act(() => sheetParts(tree)!.stand.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height } } }));
 }
 const modalShown = (tree: Tree) => all(tree, 'Modal').length === 1;
 /** Makes every entry of a motion token table throw when read, and returns what puts them back. To a
@@ -442,9 +447,9 @@ export async function runShellSurfacesUiTests(h: Harness): Promise<void> {
     await resetPhone();
     await act(() => setColorScheme('dark'));
     const tree = await render(<HeldSheet onCloseCount={{ n: 0 }} />);
-    const style = flat(card(tree));
+    const style = flat(paint(tree));
     const borders = Object.entries(style).filter(([key, value]) => /^border\w*Width$/.test(key) && typeof value === 'number' && value > 0);
-    h.eq([style.backgroundColor, borders], [COLORS.dark.sheet, []], 'the sheet-coloured card has no border width on any side');
+    h.eq([style.backgroundColor, borders], [COLORS.dark.sheet, []], 'the sheet-coloured surface has no border width on any side');
     const highlight = card(tree).findAll((n) => hostType(n) === 'View' && flat(n).borderTopWidth === 1);
     h.eq(
       highlight.map((n) => [flat(n).position, flat(n).top, flat(n).left, flat(n).right, flat(n).borderColor, flat(n).borderTopLeftRadius, n.props.pointerEvents]),
@@ -572,7 +577,7 @@ export async function runShellSurfacesUiTests(h: Harness): Promise<void> {
     const cases: [string, boolean, (tree: Tree) => Promise<void>, (tree: Tree) => boolean][] = [
       ['a tapped close', false, (tree) => press(rowButtons(tree).find((n) => n.props.accessibilityLabel === COPY.sheetClose)!), (tree) => cardY(tree) >= SHEET_HEIGHT - 0.5],
       ['a drag let go past half', false, (tree) => act(() => pan(dragOf(tree), [100, 220, 330], 600)), (tree) => cardY(tree) >= SHEET_HEIGHT - 0.5],
-      ['a tapped close under Reduce Motion', true, (tree) => press(rowButtons(tree).find((n) => n.props.accessibilityLabel === COPY.sheetClose)!), (tree) => (flat(card(tree)).opacity as number) <= 1 / 255],
+      ['a tapped close under Reduce Motion', true, (tree) => press(rowButtons(tree).find((n) => n.props.accessibilityLabel === COPY.sheetClose)!), (tree) => [paint(tree), sheetParts(tree)!.cut].every((n) => (flat(n).opacity as number) <= 1 / 255)],
     ];
     for (const [name, reduced, close, gone] of cases) {
       await resetPhone();
@@ -865,7 +870,7 @@ export async function runShellSurfacesUiTests(h: Harness): Promise<void> {
     await resetPhone();
     for (const [detent, key] of [['fit', 'maxHeight'], ['large', 'height']] as const) {
       const tree = await render(<HeldSheet detent={detent} onCloseCount={{ n: 0 }} />);
-      h.eq(flat(card(tree))[key], '92%', `${detent}: ${key} 92%`);
+      h.eq(flat(sheetParts(tree)!.stand)[key], '92%', `${detent}: ${key} 92%`);
       await act(() => tree.unmount());
     }
   });
@@ -1971,11 +1976,11 @@ export async function runShellSurfacesUiTests(h: Harness): Promise<void> {
         await settle();
         await press(button(tree, COPY.reportReasonBroken));
         h.eq(button(tree, COPY.reportSend).props.disabled, false, `${scheme} ${host.name}: setup: with a reason chosen Send is ready`);
-        // The surface is read from what is drawn: the Sheet's card for the page (the plate behind the
-        // page), the root View carrying the screen's `s.bg` (the frame `KeyboardShell` gives `style`) for
+        // The surface is read from what is drawn: the Sheet's surface for the page (the paint behind
+        // it), the root View carrying the screen's `s.bg` (the frame `KeyboardShell` gives `style`) for
         // the screen; the token is the cross-check that the rendered colour is the scheme's.
         const drawnSurface = host.surface === 'sheet'
-          ? flat(card(tree)).backgroundColor
+          ? flat(paint(tree)).backgroundColor
           : flat(tree.root.findAll((n) => hostType(n) === 'View' && n.props.collapsable === false && flat(n).backgroundColor !== undefined)[0]).backgroundColor;
         const surface = String(drawnSurface);
         h.eq(surface, tokens.colors[host.surface], `${scheme} ${host.name}: the surface drawn behind the text is the scheme's ${host.surface} colour`);

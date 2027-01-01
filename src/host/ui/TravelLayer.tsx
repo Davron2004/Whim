@@ -94,9 +94,9 @@ function placesOf(layer: PlaceRef, source: PlaceRef, target: PlaceRef) {
 
 /** The travelling element at progress `progress` between what `source` and `target` measure now, both
  *  read against the layer's own place. It is drawn at the target's size, so only its transform and
- *  opacity move (§4.3). Hidden on a frame the places cannot be measured, when the source shows its
- *  own element instead (`useTravelSource`). */
-function Flying({ flight, layer }: Readonly<{ flight: Flight; layer: PlaceRef }>) {
+ *  opacity move (§4.3), times the scale the places are drawn at (`scaleOf`). Hidden on a frame the
+ *  places cannot be measured, when the source shows its own element instead (`useTravelSource`). */
+function Flying({ flight, layer, scaleOf }: Readonly<{ flight: Flight; layer: PlaceRef; scaleOf: () => number }>) {
   // Only the refs and the progress go to the UI thread, never the element drawn.
   const { progress, source, target } = flight;
   const style = useAnimatedStyle(() => {
@@ -105,7 +105,7 @@ function Flying({ flight, layer }: Readonly<{ flight: Flight; layer: PlaceRef }>
     if (places === null) return { opacity: 0 };
     const { origin, from, to } = places;
     const between = (a: number, b: number) => a + (b - a) * p;
-    const scale = between(from.width / to.width, 1);
+    const scale = between(from.width / to.width, 1) * scaleOf();
     return {
       opacity: 1,
       transform: [
@@ -126,8 +126,14 @@ const without = (ref: PlaceRef) => (set: ReadonlySet<PlaceRef>): ReadonlySet<Pla
   return next;
 };
 
-/** Hosts travels between the places inside it, drawing each above them. */
-export function TravelLayer({ children }: Readonly<{ children: React.ReactNode }>) {
+const unscaled = () => {
+  'worklet';
+  return 1;
+};
+
+/** Hosts travels between the places inside it, drawing each above them. `scaleOf`, a worklet, is the
+ *  scale the places are drawn at now, when what holds them is itself drawn scaled (a sheet on its way). */
+export function TravelLayer({ scaleOf = unscaled, children }: Readonly<{ scaleOf?: () => number; children: React.ReactNode }>) {
   const layer = usePlace();
   const [flight, setFlight] = useState<Flight | null>(null);
   const [left, setLeft] = useState<ReadonlySet<PlaceRef>>(new Set());
@@ -205,7 +211,7 @@ export function TravelLayer({ children }: Readonly<{ children: React.ReactNode }
       <DrawnContext.Provider value={drawn}>
         {children}
         <View ref={layer.attach} style={StyleSheet.absoluteFill} pointerEvents="none" collapsable={false}>
-          {flight ? <Flying key={flight.id} flight={flight} layer={layer} /> : null}
+          {flight ? <Flying key={flight.id} flight={flight} layer={layer} scaleOf={scaleOf} /> : null}
         </View>
       </DrawnContext.Provider>
     </TravelContext.Provider>

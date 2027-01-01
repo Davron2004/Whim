@@ -477,7 +477,7 @@ Reanimated's `duration`/`dampingRatio` mode.
 2. **Start from what's on screen.** Read the presentation value, retarget the running spring with its
    velocity. Never restart from a stored value; never disable input while something moves.
    One exception: a sheet's native `Modal` takes every touch until its exit is visibly done (~0.66 s plain,
-   ~1.02 s anchored), so input comes back the frame the sheet is seen gone, never at the spring's end.
+   ~0.9 s anchored), so input comes back the frame the sheet is seen gone, never at the spring's end.
    A sheet that is up always comes to rest with its card seen whole, or gone, whatever page, place, close
    or drag came while it moved; one still growing keeps the place it grows from when its page is replaced.
 3. **Same path out as in**, faster out: a morph opens with `morph`, closes with `smooth`.
@@ -485,10 +485,15 @@ Reanimated's `duration`/`dampingRatio` mode.
    layout transitions. M2 and M3 move by transforms only: two straight bars stretched to the shape's
    width and height, and four uniformly scaled corner discs, because a per-frame size animation
    commits the shadow tree on every frame and delayed the app's first paint by ~2 frames. M5 and M6
-   may animate one leaf plate's width, height and radius on the UI thread. The SDK uses FLIP. No
-   non-uniform scale on a rounded shape.
-   A container's content never draws outside the growing shape: it fades in with `fade-in` once the
-   shape covers it, and out with `fade-out` before the shape shrinks inside it, mid-flight turns included.
+   may animate one leaf's insets and radii on the UI thread (the sheet's paint and shadow); its card moves
+   by transforms and corner radii. The SDK uses FLIP. No non-uniform scale on a rounded shape or on text.
+   **What moves shows its content the whole way, in and out: no blank surface ever grows, shrinks, rises
+   or falls.** A container that grows out of a place carries its real content, laid out once at its final
+   size, scaled uniformly with the shape's width, top first, and cut to the shape, so nothing draws outside
+   it and no text rewraps. It is whole from a tenth of the way on; before that it cross-fades with the
+   place's own face, which is whole while the container is not. Closing plays the same picture back, and a
+   turn mid-way goes on from the frame it is on. Content cleared as its container closes stays on it until
+   it has gone.
 5. **Press:** scale 0.97 (buttons, rows), 0.96 (tiles, cards, chips), 0.92 (icon buttons) on touch-down
    with `instant`, release with `snappy`; 10 pt off the control cancels, back re-presses.
 6. **Drags** track 1:1 after 10 pt slop. Release projects `current + (v/1000)·0.998/(1−0.998)`, snaps to
@@ -515,12 +520,12 @@ Numbers are stable; R-numbers are the animation research's (`docs/research/anima
 | M2 (R3) Open an app | Tap a ready tile | A `bg` container grows from the tile rect to the screen (transforms only, §4.3 rule 4: two stretched straight bars and four uniformly scaled corner discs); the tint stays a tile-sized plate with its glyph and fades as the app paints. The pooled warm WebView stays hidden until this launch's generation-stamped `paint` (decision #75), cap 600 ms, then fades in over 160 ms. "Opening…" only after 1.5 s | `morph` | Back reverses from the current frame | 160 ms cross-fade |
 | M3 (R4) Close an app | Orb → "Back to your apps"; Android back at depth 0 | The reverse into the tile; not finger-tracked | `smooth` | Reopening retargets | Cross-fade |
 | M20 (R9) Honest light | Stream activity | Glow and flicker on the making mark, ambient lights, ghost tile, changing ring, orb (§4.6) | Smoothing spring 0.6 s | Continuous | Still intensity per state, cross-faded |
-| M6 Composer → Describe | Tap the composer | The capsule grows into the sheet; the placeholder stays in place; the keyboard rises on its own curve | `morph` | Swipe down returns into the bar | Cross-fade |
+| M6 Composer → Describe | Tap the composer | The capsule grows into the sheet, its page on it all the way (§4.3 rule 4); the placeholder stays in place and fades; the keyboard rises on its own curve | `morph` | Swipe down returns into the bar | Cross-fade |
 | M7 (R10) Describe → Plan | Continue | Plan pushes in from the trailing edge; the description travels to the top as the quote | `smooth` | Back reverses | Cross-fade |
 | M8 (R7) Plan arrives | Questions (~1.8 s), then rows (~2.3 s more) | Skeletons swap with `fade-in`; rows rise 8 px with `stagger` the first time; answered questions collapse when scrolled past | `fade-in` + `smooth` | Reopen retargets | Cross-fade; a question collapses at once |
 | M25 Edit a plan row | Tap a row | The row grows into a text area; Save and Cancel fade in | `smooth` | Cancel reverses | Instant |
 | M9 Make it | Tap Make it | The ember sets out from Make it at 48 (or the button's height, if less) and travels and scales to the making 128; plan fades out; words and steps fade in; the marker moves to a repair row with `snappy` | `morph` | Closing leaves for home (M5) | Cross-fade |
-| M5 Leave it running | Close X, back, swipe down, scrim | The sheet shrinks into its ghost tile, ember first | `smooth` | Tapping the tile reverses | Cross-fade |
+| M5 Leave it running | Close X, back, swipe down, scrim | The sheet shrinks into its ghost tile, its page on it all the way (§4.3 rule 4), ember first | `smooth` | Tapping the tile reverses | Cross-fade |
 | M10 Ready | Delivery with the sheet open | Ember flares (1 → 1.18 → 1) and settles into the 96 tile rising 0.6 → 1; name, words, buttons fade in 80 ms apart | `spark` | Done jumps to the end | Cross-fade, no flare |
 | M4 (R1) Ghost → tile | Delivery with the grid visible | Glow flares; a circle mask fills the squircle with the tint from the centre; glyph fades in from 0.9 | `morph`, glow `spark` | Opening finishes it | Cross-fade |
 | M22 (R11) Making fails | Terminal failure | Glow fades (`fade-out`), outline remains; content fades in; no shake | `fade-out` + `fade-in` | | Cross-fade |

@@ -9,7 +9,7 @@
  * moment has ended: a place registers its view here (`useSheetAnchor`), the sheet measures it on the
  * UI thread on every frame (a `Modal`'s content measures from its own top-left, Home from the app
  * root's; both fill the window on both platforms, so the two agree), draws a copy of what the place
- * shows (`face`) where it is, never moving, and grows its plate from there (`Sheet`).
+ * shows (`face`) where it is, never moving, and grows its card from there (`Sheet`).
  */
 import React, { createContext, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import type { LayoutChangeEvent, View, ViewInstance } from 'react-native';
