@@ -460,17 +460,21 @@ interface MorphInputs {
   /** This launch has not painted, nor failed. */
   booting: boolean;
   failed: boolean;
+  /** It failed on its way back into its tile, over Home: nothing of it is drawn any more. */
+  lost: boolean;
 }
 
 /** M2 and M3 (`AppMorph`) over the opening state (task 18.3): drives the app's `shape`, which its page
  *  and the stand-in over it are drawn in, how much of the stand-in shows (`standInStyle`), and the orb,
  *  which comes and goes with the app. */
-function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed }: MorphInputs) {
+function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed, lost }: MorphInputs) {
   const fromTile = morph?.fromTile === true;
   const leaving = morph?.leaving === true;
   const homeUnder = morph?.homeUnder === true;
   const latest = useRef(morph);
   latest.current = morph;
+  const lostNow = useRef(lost);
+  lostNow.current = lost;
   // The stage reaches up over the status-bar strip; `frame` is the app's area under it.
   const strip = useSafeAreaInsets().top;
   const tile = useAnchorEntry(morph === undefined ? undefined : appAnchor(appId))?.ref ?? null;
@@ -495,7 +499,8 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
   }, []);
   // The close waits for a finger that is on the app (`ShapeTouches`): a view that goes away under one
   // never hears it lift, and React Native then gives the next tap, wherever it lands, to no one. Lifting,
-  // it turns the app back out like any other tap there; a touch the system takes away lets the close end.
+  // it turns the app back out like any other tap there, unless the app has died meanwhile; a touch the
+  // system takes away lets the close end.
   const [touch] = useState(() => ({ down: false, closeDue: false }));
   const closed = useCallback(() => {
     if (touch.down) touch.closeDue = true;
@@ -506,7 +511,7 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
     if (touch.down) return;
     const due = touch.closeDue;
     touch.closeDue = false;
-    if (phase === 'tapped' && latest.current?.leaving === true) latest.current.onReopen();
+    if (phase === 'tapped' && latest.current?.leaving === true && !lostNow.current) latest.current.onReopen();
     else if (due) latest.current?.onClosed();
   }, [touch]);
 
@@ -566,6 +571,11 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
     waited.value = withTiming(1, { duration: TILE_WAIT_MS });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // A lost app has nothing left to bring back into its tile: the close ends at once.
+  useLayoutEffect(() => {
+    if (lost) closed();
+  }, [lost, closed]);
 
   // A failure surface replaces the opening at once, over the whole screen; leaving it goes at once.
   useEffect(() => {
@@ -664,6 +674,8 @@ interface ShapeTouchesProps {
   reduceMotion: boolean;
   on: boolean;
   leaving: boolean;
+  /** The app is no longer drawn: it takes no new touch, and stays only for the finger it has. */
+  lost: boolean;
   onTouch: (phase: ShapeTouch) => void;
 }
 
@@ -676,10 +688,10 @@ interface ShapeTouchesProps {
  *  close all but over leaves the touches to Home: the tile does the same with a tap (`openFromHome`), and is still there after the
  *  close has ended, when a touch on its way to this view would find it gone. A finger that moved past the
  *  drag slop from where it was put down is a swipe, no tap, but it is still waited for. */
-function ShapeTouches({ shape: { grown, tileAt, revealed }, reduceMotion, on, leaving, onTouch }: Readonly<ShapeTouchesProps>) {
+function ShapeTouches({ shape: { grown, tileAt, revealed }, reduceMotion, on, leaving, lost, onTouch }: Readonly<ShapeTouchesProps>) {
   const place = useAnimatedStyle(() => {
     const { points, opacity } = TOUCH_TURNS_OVER;
-    const over = leaving ? closeWithin(grown.value, tileAt.value, reduceMotion, points, opacity) : revealed.value && openWithin(grown.value, tileAt.value, reduceMotion, points, opacity);
+    const over = lost || (leaving ? closeWithin(grown.value, tileAt.value, reduceMotion, points, opacity) : revealed.value && openWithin(grown.value, tileAt.value, reduceMotion, points, opacity));
     if (over) return { transform: [{ translateX: OFF_STAGE }, { translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] };
     const s = shapeOf(grown.value, tileAt.value, reduceMotion);
     return { transform: [{ translateX: s.x }, { translateY: s.y }, { scaleX: s.w / s.fw }, { scaleY: s.h / s.fh }] };
@@ -693,7 +705,7 @@ function ShapeTouches({ shape: { grown, tileAt, revealed }, reduceMotion, on, le
     onTouch(phase);
   };
   useEffect(() => () => onTouch('lost'), [onTouch]);
-  if (!on && !down) return null;
+  if ((!on || lost) && !down) return null;
   return (
     <Animated.View
       style={[styles.shapeTouches, { top: -strip }, place]}
@@ -832,13 +844,9 @@ export default function MiniAppView({
     if (failed) onFailed();
   }, [failed, onFailed]);
   // An app that fails on its way back into its tile has nothing left to show: the close ends there, on
-  // the Home already drawn under it, and no failure screen is ever drawn over that.
+  // the Home already drawn under it, and no failure screen is ever drawn over that. Only a finger still
+  // on it is waited for (`closed`), with nothing drawn meanwhile.
   const lost = failed && morph?.leaving === true && morph.homeUnder;
-  const endLostClose = useRef(morph?.onClosed);
-  endLostClose.current = morph?.onClosed;
-  useLayoutEffect(() => {
-    if (lost) endLostClose.current?.();
-  }, [lost]);
 
   // The opening state (M2, design-system-v1 task 18.3). The WebView stays mounted and drawn from the
   // start, under the opaque stand-in, so the page keeps loading and its double-rAF `paint` is never
@@ -863,6 +871,7 @@ export default function MiniAppView({
     reduceMotion,
     booting,
     failed: failed && !lost,
+    lost,
   });
 
   // Tap to first paint (task 18.4): logged once per launch, at the first accepted paint of its realm
@@ -879,7 +888,10 @@ export default function MiniAppView({
   useEffect(() => {
     if (paintedAt !== null) onOpened();
   }, [paintedAt, onOpened]);
-  if (lost) return null;
+  // One element in both places it is drawn, by its key: a finger on it stays on the same view.
+  const touches = <ShapeTouches key="touches" shape={shape} reduceMotion={reduceMotion} on={morph?.homeUnder === true} leaving={morph?.leaving === true} lost={lost} onTouch={onTouch} />;
+  const back = moving ? <BackWhileMoving key="back" onBack={onExit} /> : null;
+  if (lost) return <>{touches}{back}</>;
   // A launch refused at its delivery (#41 D7, structured `launchApp` failure) never runs a bundle --
   // show honest product copy instead of a blank realm, with a way back to Home. The refusal came at
   // the delivery, which already pinned the frame, so the `Button` takes the frame's tokens like the
@@ -942,11 +954,11 @@ export default function MiniAppView({
           </Animated.View>
         </AppClip>
       </View>
-      <ShapeTouches shape={shape} reduceMotion={reduceMotion} on={morph?.homeUnder === true} leaving={morph?.leaving === true} onTouch={onTouch} />
+      {touches}
       <Animated.View style={[styles.layer, orbStyle]} {...reachOf(orbOn)}>
         <Orb appId={installedApp.id} {...orb} onOpen={onOpenSheet} />
       </Animated.View>
-      {moving ? <BackWhileMoving onBack={onExit} /> : null}
+      {back}
     </>
   );
 }
