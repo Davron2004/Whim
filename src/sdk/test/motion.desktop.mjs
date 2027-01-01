@@ -170,6 +170,10 @@ const SHORT_SCREEN = await bundleSource(`import { defineApp, Screen, Text } from
 function Home() { return <Screen title="Log"><Text>Books</Text></Screen>; }
 export default defineApp({ name: 'Log', initial: 'Home', screens: { Home }, capabilities: [] });
 `);
+const SHEET = await bundleSource(`import { defineApp, Screen, Modal, Text } from 'vc-sdk';
+function Home() { return <Screen title="Log"><Modal visible title="Book" onClose={() => undefined}><Text>Inside</Text><Text>About it</Text></Modal></Screen>; }
+export default defineApp({ name: 'Log', initial: 'Home', screens: { Home }, capabilities: [] });
+`);
 /** A calculator's 4 × 4 keypad, and a 3-column one whose keys come from a component of the app's own
  *  with a pair of buttons under it, in a two-column Grid of the same screen. */
 const KEYS = ['7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '−', 'AC', '0', '=', '+'];
@@ -875,6 +879,37 @@ async function dragsTheSheet(browser) {
   }
 }
 
+/** A finger drags a sheet from anywhere on its top strip: the grabber itself, beside it, and the title. */
+async function dragsTheSheetByItsTop(browser) {
+  const theme = { platform: 'android', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale: 1, increaseContrast: false };
+  const { page, realm, errors } = await openRealm(browser, theme, { app: SHEET, ready: 'Inside', viewport: { width: 360, height: 760 }, touch: true });
+  const finger = await page.context().newCDPSession(page);
+  await settle(realm);
+  const sheet = () => realm.evaluate(() => {
+    const at = document.querySelector('[role="dialog"]').getBoundingClientRect();
+    return { left: at.left, top: at.top, width: at.width, height: at.height };
+  });
+  const rest = await sheet();
+  const middle = rest.left + rest.width / 2;
+  const spots = { 'the grabber': [middle, 8], 'the grabber’s end': [middle + 16, 9], 'above the grabber': [middle, 2], 'beside the grabber': [middle - 60, 8], 'under the grabber': [middle, 16], 'the title': [rest.left + 40, 30] };
+  for (const [name, [x, down]] of Object.entries(spots)) {
+    const y = rest.top + down;
+    const touch = (type, by) => finger.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + by }] });
+    await touch('touchStart', 0);
+    for (let by = 5; by <= 50; by += 5) {
+      await touch('touchMove', by);
+      await sleep(8);
+    }
+    await sleep(250); // at rest before it lifts, so the sheet goes back
+    const moved = (await sheet()).top - rest.top;
+    await touch('touchEnd');
+    check(`sheet: a finger on ${name} drags it (${moved.toFixed(1)} px for 50, less the slop)`, moved > 30 && moved <= 45, String(moved));
+    await sleep(700);
+  }
+  check('sheet: dragged by its top, no page error', errors.length === 0, errors.join('; '));
+  await page.close();
+}
+
 /** iOS's keyboard covers the page without resizing it, and the page is panned to what is under the
  *  keyboard. Chromium has no such keyboard; here the phone's window gets shorter while the app keeps its
  *  height, which leaves the page around it the same way to go. */
@@ -1140,6 +1175,7 @@ try {
   for (const fontScale of [1, 2]) await clearsTheOrb(browser, fontScale);
   await dragsTheApp(browser);
   await dragsTheSheet(browser);
+  await dragsTheSheetByItsTop(browser);
   await yieldsUnderTheKeyboard(browser);
   await helloTellsThePan(browser);
   await fitsExactly(browser);
