@@ -42,7 +42,8 @@
  *   itself with its page on it, both ways (§4.3 rule 4): laid out at its place and final size, it is
  *   drawn scaled with the width of the shape between the place's rect and its own, from its top, and
  *   cut to that shape, corners and all (`shapeAt`, `Surface`, the two clips in `SheetFrame`). It fades
- *   in over the first tenth of the way, under the place's own face, which stays where it is and fades;
+ *   in under the place's own face, in the place's own rect, and leaves that rect only as the face, which
+ *   stays where it is, starts to fade (`IN_PLACE`), so nothing of the page is seen around a whole face;
  *   closing plays the same picture back. Every part of a frame is a function of `grown`, so a turn
  *   mid-way needs nothing of its own. A page's ember (`useSheetLead`) travels between its own place and
  *   the place's ember ahead of the card, one ember on every frame. The `Modal` stays up until the card
@@ -173,12 +174,15 @@ export function dragPosition(start: number, translation: number, dimension: numb
 
 // ── Growing out of a place (M6, M5) ───────────────────────────────────────────
 
-/** How far along the way from the place to the card (0 → 1) the card is drawn at full strength: it
- *  fades in over the first stretch and out over the last, so its corners never show beside the place's
- *  own shape. */
-export const CARD_WHOLE = 0.1;
-/** The place's face is whole for as long as the card is not, and has faded out by this far along: the
- *  two hand over to each other, and nothing behind them is seen through both. */
+/** Up to here along the way from the place to the card (0 → 1) the sheet is in the place: its shape is the
+ *  place's own rect, under the place's whole face, and its card fades in and out there, unseen. */
+export const IN_PLACE = 0.05;
+/** From `IN_PLACE` to here the page fades in on the card's paint, and the shape's bottom edge is the place's
+ *  own (while a drag has not left the card lower than that), so no lines of the page stand cut off along the
+ *  edges of a face that is mostly there. */
+export const PAGE_WHOLE = 0.15;
+/** From `IN_PLACE` to here the face fades as the shape sets out from the place, and from here on the shape
+ *  keeps up with the way. */
 export const FACE_GONE = 0.3;
 /** A page's ember has reached the place once the sheet is this share of its way back into it: it leads. */
 export const LEAD_SHARE = 0.6;
@@ -196,6 +200,18 @@ const lerp = (a: number, b: number, p: number) => {
 const within = (c: number, size: number, start: number, end: number) => {
   'worklet';
   return end - start <= size ? (start + end) / 2 : Math.min(end - size / 2, Math.max(start + size / 2, c));
+};
+
+/** How far an edge of the shape is from the place's (0) to the card's (1), `k` of the way, for one that
+ *  rests on the place's up to `rest`: eased from there up to `k` and its pace at `FACE_GONE`. A spring
+ *  spends its longest stretch on its last twentieth: edges that went by `k` itself stood around the place,
+ *  under a face already whole, for all of it. */
+const edgeAt = (k: number, rest: number) => {
+  'worklet';
+  if (k >= FACE_GONE) return k;
+  const span = FACE_GONE - rest;
+  const s = clamp01((k - rest) / span);
+  return s * s * (3 * FACE_GONE - span - s * (2 * FACE_GONE - span));
 };
 
 /** How much of a card whose place was never measured shows, `k` of the way: it fades in and out where it
@@ -217,8 +233,9 @@ function placeFrom(stand: PlaceRef, place: PlaceRef | null): Placed | null {
 }
 
 /** The sheet as drawn on one frame, from the card at rest: the rect it fills (its `top` without the
- *  drag, which is `dy`), its corners, how much of it shows, and the card in it: its scale, and how much
- *  of its bottom, at its own size, the rect cuts off (`crop`, 0 or less). `k` is how far it has grown. */
+ *  drag, which is `dy`), its corners, how much of it shows and how much of its page shows on it (`page`),
+ *  and the card in it: its scale, and how much of its bottom, at its own size, the rect cuts off (`crop`, 0
+ *  or less). `k` is how far it has grown; the rect, and the drag with it, go by `edgeAt`. */
 interface SheetShape {
   readonly k: number;
   readonly left: number;
@@ -229,6 +246,7 @@ interface SheetShape {
   readonly topRadius: number;
   readonly bottomRadius: number;
   readonly opacity: number;
+  readonly page: number;
   readonly scale: number;
   readonly crop: number;
 }
@@ -241,15 +259,18 @@ function shapeAt({ y, fade, grown, place, ended }: SheetMotion, radius: number):
   'worklet';
   const k = clamp01(grown.value);
   const at = place.value;
-  const whole = { k, left: 0, top: 0, right: 0, bottom: 0, dy: y.value, topRadius: RADII.xl.radius, bottomRadius: 0, scale: 1, crop: 0 };
+  const whole = { k, left: 0, top: 0, right: 0, bottom: 0, dy: y.value, topRadius: RADII.xl.radius, bottomRadius: 0, page: 1, scale: 1, crop: 0 };
   if (ended.value) return { ...whole, opacity: 0 };
   if (k >= 1) return { ...whole, opacity: fade.value };
   if (at === null) return { ...whole, opacity: fade.value * unplacedOpacity(k) };
   const r = Math.min(radius, at.height / 2, at.width / 2);
-  const width = lerp(at.width, at.frameWidth, k);
-  const height = lerp(at.height, at.frameHeight, k);
-  const left = lerp(at.x, 0, k);
-  const top = lerp(at.y, 0, k);
+  const way = edgeAt(k, IN_PLACE);
+  const low = edgeAt(k, PAGE_WHOLE);
+  const width = lerp(at.width, at.frameWidth, way);
+  const left = lerp(at.x, 0, way);
+  const top = lerp(at.y, 0, way);
+  const dy = y.value * way;
+  const height = Math.max(at.height, lerp(at.y + at.height, at.frameHeight + y.value, low) - dy - top);
   const scale = width / at.frameWidth;
   return {
     k,
@@ -257,10 +278,11 @@ function shapeAt({ y, fade, grown, place, ended }: SheetMotion, radius: number):
     top,
     right: at.frameWidth - left - width,
     bottom: at.frameHeight - top - height,
-    dy: y.value * k,
-    topRadius: lerp(r, RADII.xl.radius, k),
-    bottomRadius: lerp(r, 0, k),
-    opacity: fade.value * clamp01(k / CARD_WHOLE),
+    dy,
+    topRadius: lerp(r, RADII.xl.radius, way),
+    bottomRadius: lerp(r, 0, way),
+    opacity: fade.value * clamp01(k / IN_PLACE),
+    page: clamp01((k - IN_PLACE) / (PAGE_WHOLE - IN_PLACE)),
     scale,
     crop: Math.min(0, height / scale - at.frameHeight),
   };
@@ -614,19 +636,18 @@ function shrinkInto({ grown, place, stand }: SheetMotion, from: PlaceRef | null,
 const LANDED = 0.5;
 /** The last step of 8-bit opacity: faded further, nothing of the sheet is drawn. */
 const FADED = 1 / 255;
+/** The sheet is in its place and its card, under the face, is down to this: what is left of its shadow and
+ *  of the scrim is less than a step of 8-bit colour. */
+const SUNK = 0.02;
 
 /** Whether a leaving sheet is drawn where its exit lands, however long its animation has still to
  *  run: faded out (Reduce Motion, or a place that was never measured), within `LANDED` of off-screen,
- *  or every edge within `LANDED` of its place (an anchor). */
+ *  or in its place (an anchor) with nothing left to see around the face (`SUNK`). */
 function exitLanded({ y, height, fade, grown, place }: SheetMotion): boolean {
   'worklet';
   if (fade.value <= FADED || y.value >= height.value - LANDED) return true;
-  const k = Math.max(0, grown.value);
-  if (k >= 1) return false;
-  const at = place.value;
-  if (at === null) return unplacedOpacity(k) <= 0;
-  const span = Math.max(Math.abs(at.x), Math.abs(at.frameWidth - at.x - at.width), Math.abs(y.value - at.y), Math.abs(y.value + at.frameHeight - at.y - at.height));
-  return k * span <= LANDED;
+  if (grown.value >= 1) return false;
+  return place.value === null ? unplacedOpacity(grown.value) <= 0 : grown.value <= IN_PLACE * SUNK;
 }
 
 /** The exit has ended, on the UI thread: from this frame on nothing in the window is measured, and only
@@ -950,9 +971,10 @@ function SheetFrame({ closing, motion, anchored, anchor, moving, lead, reduceMot
     };
   });
   const cardMotion = useAnimatedStyle(() => {
-    const { k, scale, crop, topRadius } = shapeAt(motion, radius);
+    const { k, page, scale, crop, topRadius } = shapeAt(motion, radius);
     const corner = k < 1 ? topRadius / scale : 0;
     return {
+      opacity: page,
       borderTopLeftRadius: corner,
       borderTopRightRadius: corner,
       transform: [{ translateY: -crop }],
@@ -1064,7 +1086,7 @@ function Face({ motion, ember, width, height, closing, onPress, children }: Read
     const at = place.value;
     if (k >= 1 || at === null || ended.value || (leadFrom.value === null && ember.on.getDirty() > 0)) return { opacity: 0 };
     const scale = width > 0 ? at.width / width : 1;
-    return { opacity: clamp01((FACE_GONE - k) / (FACE_GONE - CARD_WHOLE)), transform: [{ translateX: at.x }, { translateY: at.y }, { scale }] };
+    return { opacity: clamp01((FACE_GONE - k) / (FACE_GONE - IN_PLACE)), transform: [{ translateX: at.x }, { translateY: at.y }, { scale }] };
   });
   return (
     <Animated.View style={[morphStyles.at, morphStyles.fromCorner, { width, height }, style]} pointerEvents={closing ? 'auto' : 'none'}>

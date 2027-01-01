@@ -494,9 +494,12 @@ Reanimated's `duration`/`dampingRatio` mode.
    or falls.** A container that grows out of a place carries its real content (an app with no page yet, its
    stand-in), laid out at its final size (again only as a keyboard moves), scaled uniformly with the
    shape's width, top first, and cut to the shape, so nothing draws outside it and no text rewraps. A sheet
-   is whole from a tenth of the way on; before that it cross-fades with the place's own face, which is
-   whole while the sheet is not. Closing plays the same picture back, and a turn mid-way goes on from the
-   frame it is on. Content cleared as its container closes stays on it until it has gone.
+   leaves its place, and lands in it, as the place's own shape under the place's own face: the face is whole
+   over the nearest twentieth of the way and fades out over the next quarter, the page fades in on the
+   sheet's paint within a tenth, and the shape's bottom edge is the last to leave and the first to land.
+   **While the face is whole, nothing of the page shows around it,** however the sheet was closed. Closing
+   plays the same picture back, and a turn mid-way goes on from the frame it is on. Content cleared as its
+   container closes stays on it until it has gone.
 5. **Press:** scale 0.97 (buttons, rows), 0.96 (tiles, cards, chips), 0.92 (icon buttons) on touch-down
    with `instant`, release with `snappy`; 10 pt off the control cancels, back re-presses.
 6. **Drags** track 1:1 after 10 pt slop. Release projects `current + (v/1000)·0.998/(1−0.998)`, snaps to

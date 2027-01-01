@@ -770,7 +770,12 @@ Shell motion SHALL use Reanimated with the named springs and timings of the toke
 #### Scenario: The Describe sheet carries its page out of the composer and back
 
 - **WHEN** the user taps `Make an app…`, and later closes the sheet by any route, or turns it round mid-way
-- **THEN** from a tenth of the way on, and until a tenth of the way is left, the page is seen in full on the moving card, scaled with the card's width and cut to its shape, laid out again only to end above a keyboard that is moving, and nearer the composer it cross-fades with the composer's own face
+- **THEN** from a tenth of the way on, and until a tenth of the way is left, the page is seen in full on the moving card, scaled with the card's width and cut to its shape, laid out again only to end above a keyboard that is moving, and near the composer it cross-fades with the composer's own face
+
+#### Scenario: The sheet lands in its place like a card going into it
+
+- **WHEN** a sheet closes into the composer or a tile, or sets out from it, by the close control, the scrim, Android back or a drag let go anywhere
+- **THEN** on every frame that shows the place's own face whole, the sheet's shape is exactly the place's, and nothing of its page is seen around it
 
 #### Scenario: A page is replaced while its sheet still grows
 

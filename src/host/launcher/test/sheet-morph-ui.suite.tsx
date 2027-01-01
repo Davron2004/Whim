@@ -242,13 +242,13 @@ async function frames(tree: Tree, count: number, each: (f: ReturnType<typeof fra
 }
 
 /** Checks a frame of a sheet on its way between `place` and its card (§4.3 rule 4): wherever its surface
- *  is seen its page is seen as much, whole from a tenth of the way on, through exactly the surface's
- *  shape, scaled with its width and no other way. Tells the frames on the way in `seenOn`. */
+ *  is seen its page is seen on it, whole but for the last few points next to the place, through exactly the
+ *  surface's shape, scaled with its width and no other way. Tells the frames on the way in `seenOn`. */
 const carried = (h: Harness, where: string, tree: Tree, place: Rect, seenOn: { count: number }) => (f: ReturnType<typeof frameOf>) => {
   const k = grownOf(tree, place);
   const at = `${where}, ${(k * 100).toFixed(0)}% of the way`;
   if (k > 0 && k < 1 && f.surface > 0) seenOn.count += 1;
-  h.ok(f.page === f.surface && (k < 0.1 || f.page === 1), `${at}: the page is seen with its surface (${f.page.toFixed(2)} of ${f.surface.toFixed(2)})`);
+  h.ok(f.page <= f.surface && (k < 0.1 || (f.page === 1 && f.surface === 1)), `${at}: the page is seen with its surface (${f.page.toFixed(2)} of ${f.surface.toFixed(2)})`);
   h.ok(f.fits && near(f.scale, f.width / STAND.width), `${at}: through exactly its shape, scaled with its width`);
   h.ok(uniform(tree) && clips(tree).every((n) => !['width', 'height', 'left', 'right', 'top', 'bottom'].some((key) => key in flat(n))), `${at}: nothing is stretched, and the card keeps its size`);
 };
@@ -485,9 +485,10 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
             await cardLaidOut(s.tree);
             await s.pass(after);
             const was = shapeOf(s.tree);
+            const shown = pageSeen(s.tree);
             await s.show(FAILURE_PAGE);
             h.eq(shapeOf(s.tree), was, `${os}, ${after} frames in: the sheet does not jump with the page it grew for`);
-            h.ok(pageSeen(s.tree) === was.opacity && frameOf(s.tree).fits, `${os}, ${after} frames in: and carries the page that replaced it`);
+            h.ok(pageSeen(s.tree) === shown && frameOf(s.tree).fits, `${os}, ${after} frames in: and carries the page that replaced it`);
             const check = carried(h, `${os}, replaced ${after} frames in`, s.tree, TILE, { count: 0 });
             for (let i = 0; i < 60 && grownOf(s.tree, TILE) < 1; i++) {
               await s.pass(1);
@@ -703,6 +704,8 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
       h.eq([x, y, width, height], [CAPSULE.pageX, CAPSULE.pageY, CAPSULE.width, CAPSULE.height], 'the sheet sets out on the capsule’s measured rect');
       h.eq(flat(surface(tree)!).borderBottomLeftRadius, CAPSULE.height / 2, 'with the capsule’s round ends');
       h.ok(textOf(face(tree)!).includes(COPY.homeComposerPlaceholder) && seen(face(tree)!).opacity === 1, 'the capsule’s face, placeholder and all, is drawn over it');
+      const shadows = (node: Node) => node.findAll((n) => typeof n.type === 'string' && flat(n).boxShadow !== undefined).length;
+      h.eq([shadows(composerButton(tree)) > 0, shadows(face(tree)!)], [true, 0], 'and casts no shadow of its own over the capsule’s: two would darken it until the sheet’s window goes');
       const still = [transformOf(face(tree)!).translateX, transformOf(face(tree)!).translateY];
       h.eq(still, [CAPSULE.pageX - STAND.pageX, CAPSULE.pageY - STAND.pageY], 'the face sits on the capsule');
       const hidden = faceTap(tree)!.props;
@@ -851,6 +854,43 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
     }
   });
 
+  await h.test('M6 and M5: on every frame the place’s face is whole the sheet’s shape is the place’s own, so nothing of the page is seen around it: opening, and closing by X, the scrim, back and a drag let go high or low, slow or flung', async () => {
+    const dragBy = (ys: number[], velocity: number) => (tree: Tree) => TestRenderer.act(async () => pan(headerGesture(tree), ys, velocity));
+    const ways: [string, (tree: Tree) => Promise<unknown>][] = [
+      ['X', (tree) => press(button(tree, COPY.sheetClose))],
+      ['the scrim', (tree) => press(tree.root.findAll((n) => hostType(n) === 'Pressable' && n.props.importantForAccessibility === 'no')[0])],
+      ['back', androidBack],
+      ['a flick', dragBy([40, 120, 200], 1500)],
+      ['a drag let go low', dragBy([40, 300, 600], 100)],
+      ['a fling from low', dragBy([40, 300, 600], 4000)],
+    ];
+    for (const [name, opener, place] of [['M6', composerButton, CAPSULE], ['M5', tileButton, TILE]] as const) {
+      for (const [way, closeIt] of ways) {
+        const { tree, release } = await rig(null);
+        try {
+          let whole = 0;
+          const check = (when: string) => () => {
+            const at = shapeOf(tree);
+            const past = Math.max(place.pageX - at.x, place.pageY - at.y, at.x + at.width - place.pageX - place.width, at.y + at.height - place.pageY - place.height);
+            if (past > 0 && past < 3) h.ok(pageSeen(tree) < 0.55, `${name} ${when}: ${past.toFixed(1)} past the place, no more than a faint sliver of the page shows along the face (${pageSeen(tree).toFixed(2)})`);
+            const under = at.y + at.height - place.pageY - place.height;
+            if (seen(face(tree)!).opacity > 0.61 && at.y <= place.pageY) h.ok(under < 1e-6, `${name} ${when}: the face mostly there, the sheet reaches ${under.toFixed(1)} under it`);
+            if (seen(face(tree)!).opacity < 1) return;
+            whole += 1;
+            h.ok(past < 1e-6, `${name} ${when}: the face whole, the sheet reaches ${past.toFixed(1)} past it`);
+          };
+          await press(opener(tree));
+          await cardLaidOut(tree);
+          await frames(tree, 120, check('opening'), () => runningAnimations() === 0);
+          await closeIt(tree);
+          const opened = whole;
+          await frames(tree, 120, check(`closing by ${way}`));
+          h.ok(opened > 0 && whole > opened + 4 && modal(tree) === undefined, `${name} by ${way}: the face seen whole on ${opened} frames opening, ${whole - opened} closing, and the sheet has left`);
+        } finally { await leave(tree, release); }
+      }
+    }
+  });
+
   await h.test('M6 under Reduce Motion: the composer cross-fades the sheet in, nothing grows (the pair: without it, it grows on morph)', async () => {
     for (const reduced of [false, true]) {
       const { tree, release } = await rig(null, reduced);
@@ -896,7 +936,7 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
     }
   });
 
-  await h.test('M5 and M6: the sheet’s window hides on the frame the sheet is seen back in its place (every edge within half a point), not ~0.35 s later when the smooth spring formally ends: a presented window takes every touch on the screen (by X into the tile, by a drag into the capsule)', async () => {
+  await h.test('M5 and M6: the sheet’s window hides on the frame the sheet is seen back in its place (its shape the place’s, its card under the face faded to less than a step of colour), not ~0.35 s later when the smooth spring formally ends: a presented window takes every touch on the screen (by X into the tile, by a drag into the capsule)', async () => {
     const cases: [string, 'making' | 'describe', Rect, (tree: Tree) => Promise<void>][] = [
       ['M5 by X', 'making', TILE, (tree) => press(button(tree, COPY.sheetClose))],
       ['M6 by a drag', 'describe', CAPSULE, (tree) => TestRenderer.act(async () => pan(sheetDrag(tree), [40, 120, 200], 1500))],
@@ -909,32 +949,35 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
         await cardLaidOut(tree);
         const hold = holdAnimations();
         await closeIt(tree);
-        // How far the sheet as drawn is from the place, at its furthest edge; null while none is drawn.
-        const gap = () => {
+        // What is left to see of the sheet: how far it reaches past the place at its furthest edge, and how
+        // much of its card shows; null while none is drawn.
+        const left = () => {
           if (modal(tree) === undefined || surface(tree) === null) return null;
           const at = shapeOf(tree);
           if (at.opacity <= 0) return null;
-          return Math.max(...[at.x - place.pageX, at.y - place.pageY, at.x + at.width - place.pageX - place.width, at.y + at.height - place.pageY - place.height].map(Math.abs));
+          const gap = Math.max(...[at.x - place.pageX, at.y - place.pageY, at.x + at.width - place.pageX - place.width, at.y + at.height - place.pageY - place.height].map(Math.abs));
+          return { gap, card: at.opacity };
         };
-        const steps: { visible: boolean; gap: number | null; still: boolean }[] = [];
+        const steps: { visible: boolean; left: ReturnType<typeof left>; still: boolean }[] = [];
         for (let i = 0; i < 120 && steps.at(-1)?.visible !== false; i++) {
           await run(() => { elapseSprings(16); elapse(16); });
-          steps.push({ visible: modal(tree)?.props.visible === true, gap: gap(), still: runningAnimations() > 0 });
+          steps.push({ visible: modal(tree)?.props.visible === true, left: left(), still: runningAnimations() > 0 });
         }
         const hidden = steps.findIndex((f) => !f.visible);
-        h.ok(hidden > 5 && steps.slice(0, hidden).every((f) => f.gap === null || f.gap > 0.5), `${name}: the window stays up on every frame the sheet is still on its way (${hidden} frames)`);
+        const GONE = 0.02;
+        h.ok(hidden > 5 && steps.slice(0, hidden).every((f) => f.left === null || f.left.gap > 0.5 || f.left.card > GONE), `${name}: the window stays up on every frame something of the sheet is still seen (${hidden} frames)`);
         // The frame the exit ends on draws no sheet (nothing in the window is measured from then on), so
-        // where it got to is carried on from the frames drawn before it: the gap follows the smooth
-        // spring, critically damped, so on equal frames it is (a + b·n)·qⁿ, and four drawn frames give
-        // the next one. Carried onto the last drawn frame it must hit it; onto the hidden one, it is
-        // within half a point, short only of rounding (one frame early it is more than half a point).
-        const drawn = steps.slice(Math.max(0, hidden - 5), Math.max(0, hidden)).map((f) => f.gap);
-        const tail = drawn.length === 5 && drawn.every((g): g is number => g !== null) ? drawn : null;
+        // where it got to is carried on from the frames drawn before it: in the place, the card fades with
+        // the smooth spring, critically damped, so on equal frames it is (a + b·n)·qⁿ, and four drawn frames
+        // give the next one. Carried onto the last drawn frame it must hit it; onto the hidden one, the card
+        // is gone to the eye, short only of rounding (one frame early it is not).
+        const drawn = steps.slice(Math.max(0, hidden - 5), Math.max(0, hidden)).map((f) => f.left);
+        const tail = drawn.length === 5 && drawn.every((f) => f !== null && f.gap < 1e-6 && f.card < 1) ? drawn.map((f) => f!.card) : null;
         const check = tail && carriedOn(tail.slice(0, 4));
         const next = tail && carriedOn(tail.slice(1));
         const rounding = 1e-9;
-        h.ok(tail !== null && check !== null && Math.abs(check - tail[4]) <= rounding, `${name}: the drawn gaps follow the spring, carried on to the last drawn one (${JSON.stringify(tail)}, carried on: ${check})`);
-        h.ok(hidden >= 0 && steps[hidden].still && next !== null && next <= 0.5 + rounding, `${name}: and hides on the first frame it is in its place, its spring still formally running (${JSON.stringify(steps.slice(Math.max(0, hidden - 2), hidden + 1))}, carried on: ${next})`);
+        h.ok(tail !== null && check !== null && Math.abs(check - tail[4]) <= rounding, `${name}: in its place, the card fades with the spring, carried on to the last drawn frame (${JSON.stringify(tail)}, carried on: ${check})`);
+        h.ok(hidden >= 0 && steps[hidden].still && next !== null && next <= GONE + rounding, `${name}: and the window hides on the first frame nothing is left to see, its spring still formally running (${JSON.stringify(steps.slice(Math.max(0, hidden - 2), hidden + 1))}, carried on: ${next})`);
         await run(hold);
       } finally {
         await run(reported);

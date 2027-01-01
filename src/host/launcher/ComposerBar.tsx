@@ -48,10 +48,12 @@ const styles = makeStyles((t) => ({
     borderRadius: RADII.full.radius,
     borderCurve: 'continuous' as const,
     backgroundColor: t.colors.raised,
-    boxShadow: t.shadows.raised,
     // 1 px of room for the top highlight (`TopHighlight`), which is not a border on the capsule.
     paddingTop: 1,
   },
+  // The bar's own only: the sheet draws its copy of the bar right over it, and two shadows would show as
+  // one dark one that lightens as the sheet's window goes.
+  raised: { boxShadow: t.shadows.raised },
   words: { flex: 1 },
   face: { flex: 1 },
 }));
@@ -97,7 +99,7 @@ export function ComposerBar({ draft, onPress }: Readonly<ComposerBarProps>) {
         accessibilityLabel={drafting ? `${COPY.homeComposerDraftLabel}: ${draft}` : COPY.homeComposerPlaceholder}
         accessibilityHint={COPY.homeComposerHint}
       >
-        <Animated.View ref={anchor.ref} collapsable={false} onLayout={anchor.onLayout} style={[s.capsule, press.style]}>
+        <Animated.View ref={anchor.ref} collapsable={false} onLayout={anchor.onLayout} style={[s.capsule, s.raised, press.style]}>
           <CapsuleContent draft={draft} drafting={drafting} />
         </Animated.View>
       </Pressable>
