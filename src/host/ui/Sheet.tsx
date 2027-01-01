@@ -170,15 +170,6 @@ export function dragPosition(start: number, translation: number, dimension: numb
   return raw >= 0 ? raw : -rubberBand(-raw, dimension);
 }
 
-/** The scrim's opacity under a card `y` below its open position, `height` tall: it follows the card,
- *  so a drag fades it with the finger, the Reduce Motion cross-fade `fade`, and how far the sheet has
- *  grown out of its anchor, `grown`. */
-function scrimOpacity(y: number, height: number, fade: number, grown: number): number {
-  'worklet';
-  const shown = height > 0 ? 1 - Math.min(1, Math.max(0, y / height)) : 1;
-  return shown * fade * Math.min(1, Math.max(0, grown));
-}
-
 // ── Growing out of a place (M6, M5) ───────────────────────────────────────────
 
 /** How far along the way from the place to the card (0 → 1) the card is drawn at full strength: it
@@ -204,6 +195,13 @@ const lerp = (a: number, b: number, p: number) => {
 const within = (c: number, size: number, start: number, end: number) => {
   'worklet';
   return end - start <= size ? (start + end) / 2 : Math.min(end - size / 2, Math.max(start + size / 2, c));
+};
+
+/** How much of a card whose place was never measured shows, `k` of the way: it fades in and out where it
+ *  rests, over the half of the way next to it. */
+const unplacedOpacity = (k: number) => {
+  'worklet';
+  return clamp01(2 * k - 1);
 };
 
 /** A place, as last measured from the top-left of the card at rest, and the card's size (`placeIn`). */
@@ -236,8 +234,8 @@ interface SheetShape {
 
 /** The sheet's shape now: the card at its place, `y` down; or, growing out of a place of corner radius
  *  `radius`, between the two. A place that was never measured gives no shape to grow from: the card
- *  then fades in and out at its place over the half of the way next to it. Nothing once the exit has
- *  ended: the window is going. */
+ *  then fades in and out at its place (`unplacedOpacity`). Nothing once the exit has ended: the window
+ *  is going. */
 function shapeAt({ y, fade, grown, place, ended }: SheetMotion, radius: number): SheetShape {
   'worklet';
   const k = clamp01(grown.value);
@@ -245,7 +243,7 @@ function shapeAt({ y, fade, grown, place, ended }: SheetMotion, radius: number):
   const whole = { k, left: 0, top: 0, right: 0, bottom: 0, dy: y.value, topRadius: RADII.xl.radius, bottomRadius: 0, scale: 1, crop: 0 };
   if (ended.value) return { ...whole, opacity: 0 };
   if (k >= 1) return { ...whole, opacity: fade.value };
-  if (at === null) return { ...whole, opacity: fade.value * clamp01(2 * k - 1) };
+  if (at === null) return { ...whole, opacity: fade.value * unplacedOpacity(k) };
   const r = Math.min(radius, at.height / 2, at.width / 2);
   const width = lerp(at.width, at.frameWidth, k);
   const height = lerp(at.height, at.frameHeight, k);
@@ -265,6 +263,17 @@ function shapeAt({ y, fade, grown, place, ended }: SheetMotion, radius: number):
     scale,
     crop: Math.min(0, height / scale - at.frameHeight),
   };
+}
+
+/** The scrim's opacity under a card `y` below its open position, `height` tall: it follows the card,
+ *  so a drag fades it with the finger, the Reduce Motion cross-fade `fade`, and how far the sheet has
+ *  grown out of its anchor, `grown`; with no place to grow from, the card's own fade, so the two are
+ *  gone together when the window goes (`exitLanded`). */
+function scrimOpacity({ y, height, fade, grown, place }: SheetMotion): number {
+  'worklet';
+  const shown = height.value > 0 ? 1 - clamp01(y.value / height.value) : 1;
+  const k = clamp01(grown.value);
+  return shown * fade.value * (place.value === null ? unplacedOpacity(k) : k);
 }
 
 /** Where the page's ember is laid out on the card at rest (`from`), and where the anchor's ember place
@@ -605,7 +614,7 @@ function exitLanded({ y, height, fade, grown, place }: SheetMotion): boolean {
   const k = Math.max(0, grown.value);
   if (k >= 1) return false;
   const at = place.value;
-  if (at === null) return 2 * k <= 1;
+  if (at === null) return unplacedOpacity(k) <= 0;
   const span = Math.max(Math.abs(at.x), Math.abs(at.frameWidth - at.x - at.width), Math.abs(y.value - at.y), Math.abs(y.value + at.frameHeight - at.y - at.height));
   return k * span <= LANDED;
 }
@@ -683,7 +692,7 @@ export function Sheet({ visible, onClose, onClosed, title, detent = 'fit', close
   }, [motion]);
   useScrimCount(turn, () => {
     'worklet';
-    return scrimOpacity(y.value, height.value, fade.value, grown.value);
+    return scrimOpacity(motion);
   });
 
   const grew = useCallback(() => {
@@ -937,7 +946,7 @@ function SheetFrame({ closing, motion, anchored, anchor, moving, lead, reduceMot
       paddingBottom: sheetBottomPadding(overlap.value, safeBottom),
     };
   });
-  const scrimMotion = useAnimatedStyle(() => ({ opacity: scrimOpacity(y.value, height.value, fade.value, grown.value) }));
+  const scrimMotion = useAnimatedStyle(() => ({ opacity: scrimOpacity(motion) }));
   const target = anchor?.ember ?? null;
   const morph = useMemo<SheetMorph>(() => ({ motion, target, lead }), [motion, target, lead]);
   const onStandLayout = (event: LayoutChangeEvent) => {

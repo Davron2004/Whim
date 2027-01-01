@@ -397,11 +397,17 @@ async function steered(reduced = false) {
 type Steering = Awaited<ReturnType<typeof steered>>;
 
 /** What a person sees of the sheet at rest: its card whole at its place under a full scrim, or no
+/** How strongly the sheet dims the screen behind it: not at all once its window has gone. */
+function dimOf(tree: Tree): number {
+  if (modal(tree) === undefined) return 0;
+  const scrims = tree.root.findAll((n) => hostType(n) === 'Animated.View' && flat(n).backgroundColor !== undefined && flat(n).position === 'absolute' && flat(n).top === 0 && flat(n).right === 0);
+  return seen(scrims[0]).opacity;
+}
+
  *  window at all. Anything else is a dimmed screen nobody can use. */
 function restOf(tree: Tree): 'open' | 'gone' | string {
   if (modal(tree) === undefined) return 'gone';
-  const scrims = tree.root.findAll((n) => hostType(n) === 'Animated.View' && flat(n).backgroundColor !== undefined && flat(n).position === 'absolute' && flat(n).top === 0 && flat(n).right === 0);
-  const [shape, page, scrim] = [shapeOf(tree), frameOf(tree), seen(scrims[0]).opacity];
+  const [shape, page, scrim] = [shapeOf(tree), frameOf(tree), dimOf(tree)];
   const whole = near(shape.y, STAND.pageY) && near(shape.width, STAND.width) && near(shape.height, STAND.height) && page.fits && page.scale === 1;
   return page.page === 1 && page.surface === 1 && whole && scrim === 1 ? 'open' : `up with its page at opacity ${page.page}, ${JSON.stringify(shape)}, the scrim at ${scrim}`;
 }
@@ -557,6 +563,13 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
   });
 
   await h.test('a sheet closed and reopened in quick turns, on a page with no place and then on one with a place, stays open, whatever the frame of each turn', async () => {
+      const dims = [dimOf(s.tree)];
+      for (let i = 0; i < SETTLED && dims.at(-1)! > 0; i++) {
+        await s.pass(1);
+        dims.push(dimOf(s.tree));
+      }
+      const steps = dims.slice(1).map((dim, i) => dims[i] - dim);
+      h.ok(dims[0] === 1 && steps.every((by) => by >= 0 && by < 0.25), `never measured: closing, the dim fades out with the card, and none of it is left to snap off with the window (${dims.map((v) => v.toFixed(2)).join(', ')})`);
     for (const closed of [6, 7, 8, 9]) {
       for (const open of [12, 18, 25]) {
         for (const again of [2, 4, 6]) {
