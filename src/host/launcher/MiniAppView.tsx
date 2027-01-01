@@ -306,6 +306,11 @@ export function MiniAppStage({ launch, onFrame, covered = false, children }: Rea
               // sizes text by the theme's `fontScale` (system.md §6), so text is scaled once. iOS
               // has no such zoom and ignores the prop.
               textZoom={100}
+              // The app's own page does the scrolling, inside this view. The view itself never moves
+              // past its content: bouncing, it dragged an app that fits the phone and took a tall one's
+              // drag for itself (#342). It still pans a zoomed page. iOS, then Android.
+              bounces={false}
+              overScrollMode="never"
               onError={(ev) => {
                 logWebViewError(log, ev.nativeEvent, waiting ? { surface: 'waiting' } : { appId: launch?.record.appId });
                 onSlotGone(slot.key);

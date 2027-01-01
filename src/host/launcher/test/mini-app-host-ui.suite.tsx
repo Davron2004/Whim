@@ -517,6 +517,32 @@ export async function runMiniAppHostUiTests(h: Harness): Promise<void> {
     });
   });
 
+  // Issue #342: the app's page scrolls inside the WebView; the WebView's own scroller, bouncing with
+  // nothing to scroll, dragged an app that fits the phone. Scrolling itself stays on: a zoomed page is
+  // panned by it, and so is one under iOS's keyboard.
+  await h.test('pool: no WebView — cold, waiting, bound or the next one warming — bounces or stretches past its page, and each can still be panned', async () => {
+    const still = (web: TestRenderer.ReactTestInstance, what: string) => {
+      h.eq(web.props.bounces, false, `${what}: no bounce on iOS`);
+      h.eq(web.props.overScrollMode, 'never', `${what}: no stretch on Android`);
+      h.ok(web.props.scrollEnabled !== false, `${what}: still scrolls`);
+    };
+    await withMiniApp(TIP, async ({ webView }) => still(webView()!, 'a WebView a launch creates cold'));
+    await withStage(async ({ show, webViews, send }) => {
+      const [waiting] = webViews();
+      still(waiting, 'the WebView waiting unseen');
+      await TestRenderer.act(async () => waiting.props.onLoadEnd());
+      await send(waiting, WARM_ANSWER);
+      await show(launchOf(TIP));
+      const [web] = webViews();
+      h.ok(web === waiting, 'precondition: the app takes the waiting WebView');
+      still(web, 'the WebView bound to the app');
+      await send(web, firstPaint(generationIn(web)));
+      const next = webViews().find((w) => w !== web);
+      h.ok(next !== undefined, 'precondition: a WebView warms beside the open app');
+      still(next!, 'the one warming beside it');
+    });
+  });
+
   // Issue #198: Android moves a hardware keyboard's focus into an invisible WebView all the same.
   await h.test('pool: focus is kept out of the WebView that waits, and let in from the handover on; none is left blocked at the end', async () => {
     focusBlocked.clear();

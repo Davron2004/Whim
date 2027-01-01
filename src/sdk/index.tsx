@@ -427,9 +427,7 @@ export function Screen({ padding = 'lg', title, action, children }: ScreenProps)
         background: color('bg'),
         color: color('text'),
         font: `${body.size}/${body.line} ${FONT}`,
-        // An app, not a document: no rubber-band or pull-to-refresh past the content. Text stays
-        // selectable; controls opt out of selection themselves (CONTROL_RESET).
-        overscrollBehavior: 'none',
+        // Text stays selectable; controls opt out of selection themselves (CONTROL_RESET).
         ...layerStyle(layer),
       },
     },

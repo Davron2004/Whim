@@ -17,12 +17,12 @@
 // up to 200% text on a 360-wide phone, one option per line from 135% (issues #200, #208), and that paired buttons
 // stack from there in a Row and in a two-column Grid (issue #250) while a keypad keeps its columns, that a bar
 // chart's labels are never cut (issue #251), that an icon stays beside its words and a stepper's value inside its
-// capsule, and that the last row of anything an app renders scrolls
-// clear of the orb (issue #327). Not part of `invariants/` (owner-authored); the invariant it
+// capsule, that the last row of anything an app renders scrolls
+// clear of the orb (issue #327), and that a finger's drag moves the app, or nothing (issue #342). Not part of `invariants/` (owner-authored); the invariant it
 // motivates is drafted in openspec/changes/design-system-v1/invariant-proposal.md.
 //
 //   npm run build && node src/sdk/test/motion.desktop.mjs
-/* global getComputedStyle, PointerEvent, DOMMatrix, NodeFilter -- used inside the browser frame through evaluate() */
+/* global getComputedStyle, Event, EventTarget, PointerEvent, DOMMatrix, NodeFilter -- used inside the browser frame through evaluate() */
 import { chromium } from 'playwright';
 import { build as esbuild } from 'esbuild';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
@@ -358,8 +358,9 @@ function check(name, ok, detail) {
   if (!ok) failures.push(name);
 }
 
-async function openRealm(browser, theme, { app = APP, ready = 'Press me', viewport = { width: 420, height: 2400 } } = {}) {
-  const page = await browser.newPage({ viewport });
+async function openRealm(browser, theme, { app = APP, ready = 'Press me', viewport = { width: 420, height: 2400 }, touch = false, height, prepare } = {}) {
+  const page = await browser.newPage({ viewport, ...(touch ? { hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : {}) });
+  if (prepare) await page.addInitScript(prepare);
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e?.message || e)));
   // The outer page relays every realm frame to RN; keep them, to know when the runtime's own
@@ -371,6 +372,7 @@ async function openRealm(browser, theme, { app = APP, ready = 'Press me', viewpo
     window.ReactNativeWebView = { postMessage: (s) => frames.push(JSON.parse(s)) };
   });
   await page.goto(pathToFileURL(pageFile).href, { waitUntil: 'load', timeout: 20000 });
+  if (height !== undefined) await page.addStyleTag({ content: `#app{bottom:auto!important;height:${height}px}` });
   await page.evaluate(({ src, th }) => globalThis.__whimControl.reinject({
     reset: true, bundle: 'motion-check', bundleSource: src, generation: 2, theme: th,
   }), { src: app, th: theme });
@@ -685,6 +687,14 @@ async function chartLabelsAtScale(browser, { fontScale, width, shown, resizedFro
 }
 
 const ORB_FOOTPRINT = 76;
+/** Fixture, what it shows once up, and the text sizes at which its first screen is shorter than the phone. */
+const FITTING = [
+  ['water-counter', 'Water Counter', [1, 2]],
+  ['style-gallery', 'Style Gallery', [1]],
+  ['tip-splitter', 'Tip Splitter', [1]],
+  ['reading-list', 'Reading List', [1, 2]],
+  ['pour-over-timer', 'Pour', [1, 2]],
+];
 
 /** Whatever an app renders, scrolled to its end its last row is whole and clear of the orb, with no
  *  more room under it than its own container keeps (issue #327; sandbox-rendering). */
@@ -718,6 +728,129 @@ async function clearsTheOrb(browser, fontScale) {
   const height = await realm.evaluate(() => document.scrollingElement.scrollHeight);
   check(`android/light/${Math.round(fontScale * 100)}% orb: a short Screen doesn't scroll`, height === viewport.height, String(height));
   await page.close();
+}
+
+/** One finger on the page, through the browser's own gesture recognition, so it picks what the drag
+ *  scrolls as it does for a person: down at the first y, along the others, and up. Answers with where
+ *  the app and the page around it were just before the finger lifted. */
+async function drag(finger, page, realm, ...ys) {
+  const touch = (type, y) => finger.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 20, y }] });
+  await touch('touchStart', ys[0]);
+  for (let i = 1; i < ys.length; i++) {
+    for (let step = 1; step <= 15; step++) {
+      await touch('touchMove', ys[i - 1] + ((ys[i] - ys[i - 1]) * step) / 15);
+      await sleep(8); // a finger's pace: sent all at once, the moves are merged and the first direction is lost
+    }
+  }
+  await sleep(60);
+  const at = {
+    app: await realm.evaluate(() => Math.round(globalThis.scrollY)),
+    page: await page.evaluate(() => Math.round(globalThis.scrollY + globalThis.visualViewport.offsetTop)),
+  };
+  await touch('touchEnd');
+  await sleep(60);
+  return at;
+}
+
+/** A drag moves the app, whichever way it began, and never the page around it; a person who zoomed in
+ *  still reaches every edge of it, since then the page takes over where the app ends (issue #342). */
+async function dragsTheApp(browser) {
+  const theme = { platform: 'android', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale: 1, increaseContrast: false, chromeInsetBottom: ORB_FOOTPRINT };
+  const viewport = { width: 360, height: 760 };
+  const app = await longList(LONG_LISTS[0].home);
+  const { page, realm, errors } = await openRealm(browser, theme, { app, ready: 'Book 14', viewport, touch: true });
+  const finger = await page.context().newCDPSession(page);
+  const end = await realm.evaluate(() => document.scrollingElement.scrollHeight - globalThis.innerHeight);
+  const top = async (frame) => {
+    await frame.evaluate(() => globalThis.scrollTo(0, 0));
+    await sleep(100); // the compositor, which routes the touch, hears of it a frame later
+  };
+
+  const turned = await drag(finger, page, realm, 300, 500, 200);
+  check('drag: one that first goes down scrolls a tall app as soon as it turns back up, without lifting', turned.app > 250 && turned.page === 0, JSON.stringify(turned));
+  await top(realm);
+  const up = await drag(finger, page, realm, 500, 300);
+  check('drag: a finger moving up scrolls it', up.app > 150 && up.page === 0, JSON.stringify(up));
+
+  // Zoomed, the visual viewport shows 1/2.5 of the page: touches below are in page px, inside that part.
+  const zoom = async (scaleFactor) => {
+    await finger.send('Input.synthesizePinchGesture', { x: 100, y: 200, scaleFactor, relativeSpeed: 1600, gestureSourceType: 'touch' });
+    await sleep(150);
+    return page.evaluate(() => globalThis.visualViewport.scale);
+  };
+  const toEdge = async (from, to) => {
+    let at;
+    for (let i = 0; i < 12; i++) at = await drag(finger, page, realm, from, to);
+    return at;
+  };
+  await top(realm);
+  const scale = await zoom(2.5);
+  check('zoom: a pinch zooms the page', scale > 2, String(scale));
+  const hidden = await page.evaluate(() => Math.round(globalThis.innerHeight - globalThis.visualViewport.height));
+  const bottom = await toEdge(280, 20);
+  check('zoom: dragging up reaches the end of the app and of the page around it', bottom.app >= end - 1 && Math.abs(bottom.page - hidden) <= 1, JSON.stringify({ bottom, end, hidden }));
+  const start = await toEdge(20, 280);
+  check('zoom: dragging down reaches the top of both', start.app === 0 && start.page === 0, JSON.stringify(start));
+
+  // An app put in the frame while the page is zoomed (a change in use) is told so too.
+  await page.evaluate(({ src, th }) => globalThis.__whimControl.reinject({ reset: true, bundle: 'motion-check', bundleSource: src, generation: 3, theme: th }), { src: app, th: theme });
+  const next = () => page.frames().find((f) => f !== page.mainFrame());
+  await until(async () => (await next()?.evaluate(() => document.body.textContent.includes('Book 14')).catch(() => false)) === true);
+  let replaced;
+  for (let i = 0; i < 12; i++) replaced = await drag(finger, page, next(), 280, 20);
+  check('zoom: an app opened while zoomed reaches the end of both too', replaced.app >= end - 1 && Math.abs(replaced.page - hidden) <= 1, JSON.stringify({ replaced, end, hidden }));
+
+  const out = await zoom(0.2);
+  await top(next());
+  const again = await drag(finger, page, next(), 300, 500, 200);
+  check('zoom: zoomed back out, a drag that turns scrolls the app again', out === 1 && again.app > 250 && again.page === 0, JSON.stringify({ out, again }));
+  check('drag: no page error', errors.length === 0, errors.join('; '));
+  await page.close();
+}
+
+/** iOS's keyboard covers the page without resizing it: only the visual viewport gets shorter, and the
+ *  page is panned to what is under the keyboard. Chromium has no such keyboard, so the page is handed a
+ *  visual viewport that does what iOS's does. */
+async function yieldsUnderTheKeyboard(browser) {
+  const theme = { platform: 'ios', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale: 1, increaseContrast: false };
+  const { page, realm } = await openRealm(browser, theme, {
+    app: SHORT_SCREEN, ready: 'Books', viewport: { width: 360, height: 760 },
+    prepare: () => {
+      if (window.top !== window) return;
+      const viewport = Object.assign(new EventTarget(), { width: 360, height: 760, scale: 1, offsetTop: 0 });
+      Object.defineProperty(window, 'visualViewport', { value: viewport });
+    },
+  });
+  const behaviour = async (height) => {
+    await page.evaluate((h) => { Object.assign(window.visualViewport, { height: h }); window.visualViewport.dispatchEvent(new Event('resize')); }, height);
+    await sleep(50);
+    return realm.evaluate(() => getComputedStyle(document.documentElement).overscrollBehaviorY);
+  };
+  const seen = [await behaviour(760), await behaviour(424), await behaviour(759.5)];
+  check('keyboard: a drag past the app goes on to the page while the keyboard covers it, and only then', seen.join(' ') === 'none auto none', seen.join(' '));
+  await page.close();
+}
+
+/** An app shorter than the phone has nowhere to scroll, not by a pixel: the examples and two more
+ *  apps, on a whole-pixel phone and on one whose height is a fraction of a CSS pixel. */
+async function fitsExactly(browser) {
+  for (const [file, ready, scales] of FITTING) {
+    const app = await bundleSource(await readFile(join(ROOT, `fixtures/${file}.app.tsx`), 'utf8'));
+    for (const fontScale of scales) {
+      for (const height of [812, 811.43]) {
+        const theme = { platform: 'ios', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale, increaseContrast: false, chromeInsetBottom: ORB_FOOTPRINT };
+        const { page, realm } = await openRealm(browser, theme, { app, ready, viewport: { width: 402, height: 812 }, height });
+        await settle(realm);
+        const room = async (frame) => frame.evaluate(() => {
+          const el = document.scrollingElement;
+          return [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight];
+        });
+        const rooms = { app: await room(realm), page: await room(page) };
+        check(`fits: ${file} at ${Math.round(fontScale * 100)}% on a ${height} px tall phone has nothing to scroll`, [...rooms.app, ...rooms.page].every((px) => px === 0), JSON.stringify(rooms));
+        await page.close();
+      }
+    }
+  }
 }
 
 /** Buttons in a Grid of three or more columns are a keypad: they keep its columns at every text size,
@@ -905,6 +1038,9 @@ try {
   for (const fontScale of [1, 1.35, 2]) await largeTextAtScale(browser, fontScale);
   for (const fontScale of [1, 1.35, 2]) await longWordsAtScale(browser, fontScale);
   for (const fontScale of [1, 2]) await clearsTheOrb(browser, fontScale);
+  await dragsTheApp(browser);
+  await yieldsUnderTheKeyboard(browser);
+  await fitsExactly(browser);
   const all = (name) => CHART_LABELS[name].map((_, i) => i);
   const narrow = { short: all('short'), phrases: all('phrases'), words: [0, 2, 4] };
   const phone = await chartLabelsAtScale(browser, { fontScale: 1, width: 360, shown: narrow });

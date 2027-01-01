@@ -671,7 +671,9 @@ Every component renders from the theme init frame (§2.5), takes no style, class
 works with no optional props. Type tokens multiply by `fontScale`; layouts grow with it. Controls reach
 44 (iOS) / 48 (Android) with real padding and set `user-select: none` and
 `-webkit-tap-highlight-color: transparent`; text stays selectable. The runtime page sets
-`color-scheme: light dark`; `Screen` sets `overscroll-behavior: none`; `Modal` content `contain`.
+`color-scheme: light dark` and, for the app's page, `overscroll-behavior: none` (`auto` while the page around it
+can be panned: zoomed, or under iOS's keyboard); the host's WebView never bounces, so an app that fits never
+moves. `Modal` content sets `contain`.
 
 | Change | What |
 |---|---|
