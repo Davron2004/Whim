@@ -1092,6 +1092,13 @@ export function Modal({ visible, title, onClose, children }: ModalProps) {
           ...TAP_RESET,
         },
       },
+      // The sheet's paint goes on under it, off the screen while it is at its place: pulled above it, or
+      // springing back past it, it shows no strip of the screen behind.
+      React.createElement('div', {
+        key: 'skirt',
+        'aria-hidden': true,
+        style: { position: 'absolute', top: 'calc(100% - 1px)', left: 0, right: 0, height: '100%', background: color('sheet') },
+      }),
       React.createElement('div', {
         key: 'grabber',
         'aria-hidden': true,

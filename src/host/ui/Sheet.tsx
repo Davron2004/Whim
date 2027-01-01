@@ -1040,9 +1040,9 @@ function SheetFrame({ closing, motion, anchored, anchor, moving, lead, reduceMot
 }
 
 /** The sheet's paint and shadow under the card: the one leaf whose insets and corners move (§4.3
- *  rule 4). At rest it fills the card's place, so it follows the card's height. A memoised view of its
- *  own, as the face and the ember are, so a render of the sheet or of Home never recomputes its style
- *  mid-way off the UI thread. */
+ *  rule 4). At rest it fills the card's place, so it follows the card's height; under a card above its
+ *  place it goes on down to the bottom edge. A memoised view of its own, as the face and the ember are, so
+ *  a render of the sheet or of Home never recomputes its style mid-way off the UI thread. */
 const Surface = React.memo(function SurfaceView({ motion, radius, paint }: Readonly<{ motion: SheetMotion; radius: number; paint: StyleProp<ViewStyle> }>) {
   const style = useAnimatedStyle(() => {
     const { left, top, right, bottom, dy, topRadius, bottomRadius, opacity } = shapeAt(motion, radius);
@@ -1051,7 +1051,9 @@ const Surface = React.memo(function SurfaceView({ motion, radius, paint }: Reado
       left,
       top,
       right,
-      bottom,
+      // Above its place (a pull up, the overshoot as it springs back) the card leaves no gap under it: a
+      // point more than the gap, or rounding to the phone's pixels leaves a hairline.
+      bottom: bottom + (dy < 0 ? dy - 1 : 0),
       borderTopLeftRadius: topRadius,
       borderTopRightRadius: topRadius,
       borderBottomLeftRadius: bottomRadius,

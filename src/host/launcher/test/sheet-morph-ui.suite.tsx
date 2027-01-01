@@ -891,6 +891,36 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
     }
   });
 
+  await h.test('a sheet pulled above its place, or springing back past it after a short drag, is painted down to the bottom of the screen: no strip of the screen behind shows under it, a sheet with a place to grow from and one without', async () => {
+    for (const [name, showing] of [['anchored', MAKING_PAGE], ['plain', FAILURE_PAGE]] as const) {
+      const s = await steered();
+      try {
+        await s.show(showing);
+        await cardLaidOut(s.tree);
+        await s.pass(SETTLED);
+        const reaches = () => {
+          const at = shapeOf(s.tree);
+          return { above: STAND.pageY - at.y, short: FRAME.height - at.y - at.height };
+        };
+        await TestRenderer.act(async () => pan(headerGesture(s.tree), [15, 60], 0));
+        let highest = 0;
+        for (let i = 0; i < SETTLED; i++) {
+          await s.pass(1);
+          const { above, short } = reaches();
+          highest = Math.max(highest, above);
+          h.ok(short <= 1e-6, `${name}, springing back: ${short.toFixed(2)} short of the bottom, ${above.toFixed(2)} above its place`);
+        }
+        h.ok(highest > 0.5, `${name}: it did spring past its place (${highest.toFixed(1)})`);
+        await heldAt(headerGesture(s.tree), -200);
+        const { above, short } = reaches();
+        h.ok(above > 50 && short <= 0 && short >= -1, `${name}, pulled up ${above.toFixed(0)}: ${short.toFixed(2)} short of the bottom`);
+        await run(() => headerGesture(s.tree).onDeactivate!({ ...dragAt(DRAG_SLOP - 200), canceled: false }));
+        await s.pass(SETTLED);
+        h.eq(restOf(s.tree), 'open', `${name}: let go, it rests at its place`);
+      } finally { await s.leave(); }
+    }
+  });
+
   await h.test('M6 under Reduce Motion: the composer cross-fades the sheet in, nothing grows (the pair: without it, it grows on morph)', async () => {
     for (const reduced of [false, true]) {
       const { tree, release } = await rig(null, reduced);
