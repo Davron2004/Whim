@@ -282,7 +282,8 @@ function laidIn(up: Laid, node: Node): Laid {
   const s = flat(node) ?? {};
   const t = transformOf(node);
   const padding: Record<string, number | undefined> = { top: up.padTop, bottom: up.padBottom };
-  const inset = (side: string) => (s.position === 'absolute' ? (typeof s[side] === 'number' ? s[side] as number : 0) : padding[side] ?? 0);
+  const from: Record<string, unknown> = s.position === 'absolute' ? s : padding;
+  const inset = (side: string) => (typeof from[side] === 'number' ? from[side] : 0);
   const sx = up.sx * (t.scaleX ?? t.scale ?? 1);
   const sy = up.sy * (t.scaleY ?? t.scale ?? 1);
   return {
@@ -1540,7 +1541,8 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
       for (const painted of [true, false]) {
         for (const finger of [null, 'lifts', 'lifts late', 'is taken away'] as const) {
           await withLauncher(async ({ tree }) => {
-            const name = `${how}, ${painted ? 'painted' : 'unpainted'}${finger ? `, a finger on it that ${finger}` : ''}`;
+            const touch = finger ? `, a finger on it that ${finger}` : '';
+            const name = `${how}, ${painted ? 'painted' : 'unpainted'}${touch}`;
             await tapTile(tree, 'Timer');
             if (painted) await paint(tree);
             else await deliver(tree);

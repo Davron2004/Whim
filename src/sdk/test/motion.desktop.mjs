@@ -910,8 +910,8 @@ async function overAScrolledApp(browser) {
   check('sheet hold: the app is scrolled some way before the sheet opens', was > 100 && was < await appEnd(realm) - 100, String(was));
   const sheetTop = () => realm.evaluate(() => Math.round(document.querySelector('[role="dialog"]')?.getBoundingClientRect().top ?? -1));
   /** Opens the short sheet from a row, or swaps it for the tall one; answers with the sheet's top. */
-  const open = async (sheet) => {
-    await realm.evaluate((words) => [...document.querySelectorAll('*')].filter((el) => el.textContent === words).pop().click(), sheet === 'tall' ? 'More' : 'Book 7');
+  const open = async (size) => {
+    await realm.evaluate((words) => [...document.querySelectorAll('*')].filter((el) => el.textContent === words).pop().click(), size === 'tall' ? 'More' : 'Book 7');
     await sleep(100);
     await settle(realm);
     return sheetTop();
@@ -924,8 +924,8 @@ async function overAScrolledApp(browser) {
  *  then the app scrolls on from there. */
 async function holdsTheAppUnderTheSheet(browser) {
   const { page, realm, errors, finger, was, scrolled, sheetTop, open } = await overAScrolledApp(browser);
-  for (const sheet of ['short', 'tall']) {
-    const top = await open(sheet);
+  for (const size of ['short', 'tall']) {
+    const top = await open(size);
     const body = top + 90;
     const drags = {
       'up on the scrim': [top - 15, 0],
@@ -939,7 +939,7 @@ async function holdsTheAppUnderTheSheet(browser) {
       const at = await drag(finger, page, realm, ...ys);
       if (at.app !== was || at.page !== 0 || await sheetTop() !== top) moved[way] = at;
     }
-    check(`${sheet} sheet hold: no drag on it or its scrim moves the app, the page or the sheet`, Object.keys(moved).length === 0, JSON.stringify({ was, moved }));
+    check(`${size} sheet hold: no drag on it or its scrim moves the app, the page or the sheet`, Object.keys(moved).length === 0, JSON.stringify({ was, moved }));
   }
 
   const field = await realm.evaluate(async () => {
@@ -971,8 +971,8 @@ async function pansAroundTheHeldApp(browser) {
   const { page, realm, finger, was, open } = await overAScrolledApp(browser);
   const scale = await zoom(finger, page, 2.5);
   const hidden = await page.evaluate(() => Math.round(globalThis.innerHeight - globalThis.visualViewport.height));
-  for (const sheet of ['short', 'tall']) {
-    const top = await open(sheet);
+  for (const size of ['short', 'tall']) {
+    const top = await open(size);
     /** Drags by `by` until nothing is left to pan that way, never from the sheet's top, which drags the sheet. */
     const panned = async (by, spots) => {
       let at;
@@ -985,7 +985,7 @@ async function pansAroundTheHeldApp(browser) {
     };
     const low = await panned(-180, [280, 200]);
     const high = await panned(180, [20, 100]);
-    check(`${sheet} sheet hold: zoomed, the drags pan the page to its end and back to its top, and the app stays`,
+    check(`${size} sheet hold: zoomed, the drags pan the page to its end and back to its top, and the app stays`,
       scale > 2 && Math.abs(low.page - hidden) <= 1 && high.page === 0 && low.app === was && high.app === was, JSON.stringify({ scale, was, hidden, low, high }));
   }
   await page.close();
