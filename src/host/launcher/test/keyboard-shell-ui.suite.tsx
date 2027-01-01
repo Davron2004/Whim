@@ -18,7 +18,7 @@ import { OlderAttemptsSheet } from '../OlderAttemptsSheet';
 import { OlderVersionPage } from '../OlderVersionPage';
 import type { OlderVersionScreen } from '../prompt-flow';
 import { WhimReportPage } from '../WhimSheet';
-import KeyboardShell, { KeyboardTextInput } from '../KeyboardShell';
+import KeyboardShell, { KEYBOARD_WAIT_FRAMES, KeyboardTextInput } from '../KeyboardShell';
 import AdvancedScreen from '../AdvancedScreen';
 import { FirstRunSheet } from '../FirstRunSheet';
 import { LEGAL_COPY } from '../copy';
@@ -461,6 +461,8 @@ const report = (onClose = noop) => (
 );
 const editFourthRow = (tree: Tree) => press(tree.root.find((n) => String(n.type) === 'Pressable' && n.props.accessibilityRole === 'button' && textOf(n).includes('A soft chime')));
 
+const IDEAS = [COPY.homeIdeaTimer, COPY.homeIdeaTracker, COPY.homeIdeaDice];
+
 /** Describe in a large sheet that `close.current()` closes, as a person's close does. */
 function closableSheet(close: { current: () => void }) {
   return function Closable() {
@@ -477,9 +479,47 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
         await TestRenderer.act(async () => flushRevealFrames());
         h.ok(focused() >= 1, `${device.name}: the description field is focused on open`);
         const shown = textOf(tree.root);
-        h.ok([COPY.homeIdeaTimer, COPY.homeIdeaTracker, COPY.homeIdeaDice].every((chip) => shown.includes(chip)), `${device.name}: with no keyboard up yet, the suggestions show`);
+        h.ok(!IDEAS.some((chip) => shown.includes(chip)), `${device.name}: with the keyboard on its way, no suggestion shows only to go again`);
         await keyboard(device, true);
-        h.ok(![COPY.homeIdeaTimer, COPY.homeIdeaTracker, COPY.homeIdeaDice].some((chip) => textOf(tree.root).includes(chip)), `${device.name}: with the keyboard up they step aside`);
+        h.ok(!IDEAS.some((chip) => textOf(tree.root).includes(chip)), `${device.name}: nor with the keyboard up`);
+        await keyboard(device, false);
+        h.ok(IDEAS.every((chip) => textOf(tree.root).includes(chip)), `${device.name}: with the keyboard put away, the suggestions show`);
+        await keyboard(device, true);
+        h.ok(!IDEAS.some((chip) => textOf(tree.root).includes(chip)), `${device.name}: and step aside as it comes back`);
+      });
+    }
+  });
+
+  await h.test('the idea chips never flash on the way in or out: a keyboard show Android cuts short brings none, a keyboard going down with its sheet brings none, and a phone that shows no keyboard gets them after a moment', async () => {
+    const ideas = (tree: Tree) => IDEAS.filter((chip) => textOf(tree.root).includes(chip)).length;
+    await on(ANDROID_17, <DescribePage text="" onChangeText={noop} onContinue={noop} />, async ({ tree }) => {
+      await TestRenderer.act(async () => { emitKeyboardEvent('keyboardWillShow', KEYBOARD_HEIGHT); emitKeyboardEvent('keyboardDidHide', 0); });
+      h.eq(ideas(tree), 0, 'a show cut short: the keyboard is still asked for, no chips');
+      await keyboard(ANDROID_17, true);
+      await keyboard(ANDROID_17, false);
+      h.eq(ideas(tree), 3, 'it came and was put away: the chips');
+    });
+    const close = { current: noop };
+    const Closable = closableSheet(close);
+    const hold = holdAnimations();
+    try {
+      for (const device of [IOS, ANDROID_17]) {
+        await on(device, <Closable />, async ({ tree }) => {
+          await animateFrames(60);
+          await keyboard(device, true);
+          await TestRenderer.act(async () => close.current());
+          await keyboard(device, false);
+          h.ok(tree.root.findAll(isType('Modal')).length === 1 && textOf(tree.root).includes(COPY.composeHeadline), `setup, ${device.name}: the sheet is still on its way out`);
+          h.eq(ideas(tree), 0, `${device.name}: the keyboard goes down with the sheet, and no chip appears on it`);
+        });
+      }
+    } finally { hold(); }
+    for (const device of [IOS, ANDROID_17]) {
+      await on(device, <DescribePage text="" onChangeText={noop} onContinue={noop} />, async ({ tree }) => {
+        await playFrames(KEYBOARD_WAIT_FRAMES - 1);
+        h.eq(ideas(tree), 0, `${device.name}, a hardware keyboard: none while the field may still get a keyboard`);
+        await playFrames(2);
+        h.eq(ideas(tree), 3, `${device.name}: no keyboard came: the chips`);
       });
     }
   });

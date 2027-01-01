@@ -26,6 +26,7 @@ import { COLORS } from '../../../design/tokens';
 import type { InstalledApp } from '../app-index';
 import { androidBack, button, press, renderScreen, screenReaderElement, textOf, unmountScreen, hostType } from './react-screen';
 import { Keyboard, windowMetrics } from './native-host';
+import { moveKeyboard } from './native-keyboard-controller';
 
 type Tree = TestRenderer.ReactTestRenderer;
 type Node = TestRenderer.ReactTestInstance;
@@ -176,11 +177,13 @@ export async function runFlowScreensUiTests(h: Harness): Promise<void> {
   await h.test('describe: an idea chip fills the field and does not continue; changing an app shows no chips and says which app', async () => {
     const s = spies();
     await rendered(<DescribePage text="" onChangeText={s.fn('change')} onContinue={s.fn('continue')} />, async (tree) => {
+      await TestRenderer.act(async () => { moveKeyboard(300); moveKeyboard(0); });
       await press(button(tree, COPY.homeIdeaTimer));
       h.eq(s.calls.change, [[COPY.homeIdeaTimer]], 'the chip’s words go into the field');
       h.eq(s.count('continue'), 0, 'and the flow does not move on');
     });
     await rendered(<DescribePage text="" editing={APP} onChangeText={noop} onContinue={noop} />, async (tree) => {
+      await TestRenderer.act(async () => { moveKeyboard(300); moveKeyboard(0); });
       h.ok(!textOf(tree.root).includes(COPY.homeIdeaTimer), 'no idea chips while changing an existing app');
       h.ok(textOf(tree.root).includes(COPY.composeHeadlineEdit) && textOf(tree.root).includes('Changing Timer'), 'the header names the app and asks what should change');
     });
