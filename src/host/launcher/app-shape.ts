@@ -106,6 +106,13 @@ export function closeWithin(k: number, at: TileAt | null, reduced: boolean, poin
   return clamp01(k) * span <= points;
 }
 
+/** Whether an opening app's shape is within `points` of the whole stage on every side, or, with no tile to
+ *  come out of or under Reduce Motion, shows but for `opacity`: the way out, measured as the way in is. */
+export function openWithin(k: number, at: TileAt | null, reduced: boolean, points: number, opacity: number): boolean {
+  'worklet';
+  return closeWithin(1 - k, at, reduced, points, opacity);
+}
+
 /** Whether the app going back in is drawn where it lands: every edge within half a point of the tile's,
  *  or faded out. */
 export function closeLanded(k: number, at: TileAt | null, reduced: boolean): boolean {

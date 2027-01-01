@@ -12,7 +12,8 @@ import { Harness } from './harness';
 import HomeScreen from '../HomeScreen';
 import HistoryScreen from '../HistoryScreen';
 import LauncherRoot from '../LauncherRoot';
-import MiniAppView from '../MiniAppView';
+import MiniAppView, { MiniAppStage } from '../MiniAppView';
+import Orb from '../Orb';
 import { AppStandIn } from '../AppStandIn';
 import { clipOf, shapeOf as shapeAt } from '../app-shape';
 import { StoreAccess } from '../store-access';
@@ -58,7 +59,9 @@ const timer: InstalledApp = { id: 'timer', name: 'Timer', createdAt: 2, lineageI
 const dice: InstalledApp = { id: 'dice', name: 'Dice', createdAt: 1, lineageId: 'main', tint: 'rose', icon: 'dice-5', record: { appId: 'dice', name: 'Dice', manifest: { capabilities: [] } } };
 
 /** Every host view's ref holds its element, so `measure` can tell the stage and each tile apart. */
-const nodeMock = (element: React.ReactElement) => ({ element });
+const nodeMock = (element: React.ReactElement) => ({
+  element,
+});
 function placeOf(node: unknown): Rect | undefined {
   const { props } = (node as { element: React.ReactElement<Record<string, unknown>> }).element;
   const kids = React.Children.toArray(props.children as React.ReactNode) as React.ReactElement<Record<string, unknown>>[];
@@ -204,13 +207,13 @@ const insideModal = (n: Node) => {
   for (let up: Node | null = n; up; up = up.parent) if (hostType(up) === 'Modal') return true;
   return false;
 };
-/** Every view between the bound WebView and the stage that holds it, the WebView included. */
+/** Every view between the bound WebView and the stage that holds it, the WebView first, its slot last. */
 function webViewLine(tree: Tree): Node[] {
   const line: Node[] = [];
-  for (let n: Node | null = boundWebView(tree); n && !(typeof n.type === 'string' && placeOf({ element: { props: n.props } }) === STAGE); n = n.parent) {
+  for (let n: Node | null = boundWebView(tree); n && n.type !== MiniAppStage; n = n.parent) {
     if (typeof n.type === 'string') line.push(n);
   }
-  return line;
+  return line.slice(0, -1);
 }
 /** The layout of the WebView and every view holding it: what would resize the page if it changed. */
 const LAYOUT_KEYS = ['width', 'height', 'top', 'left', 'right', 'bottom', 'flex', 'display', 'position', 'padding', 'paddingBottom', 'margin', 'borderWidth'];
@@ -258,21 +261,74 @@ function drawnRect(node: Node) {
   const t = transformOf(node);
   return { x: t.translateX ?? 0, y: t.translateY ?? 0, w: (t.scaleX ?? 1) * STAGE.width, h: (t.scaleY ?? 1) * STAGE.height };
 }
-/** What a touch at (`x`, `y`) in the stage lands on while Home is drawn under the app (the app's
- *  layers are drawn over it): the topmost view of the app's layers that takes touches and is drawn
- *  there, else Home. */
-function touchAt(tree: Tree, x: number, y: number): Node | 'home' {
-  const app = tree.root.findByType(MiniAppView);
-  const untouchable = (n: Node) => {
-    for (let up: Node | null = n; up && up !== app; up = up.parent) if (up.props.pointerEvents === 'none') return true;
-    return false;
+/** Where a view is drawn in the stage, and how much its own points are scaled there. */
+interface Laid { x: number; y: number; w: number; h: number; sx: number; sy: number }
+/** Where `node` is drawn inside `up`: placed by its insets if it has any, else filling it, then moved and
+ *  scaled from its top-left. */
+function laidIn(up: Laid, node: Node): Laid {
+  const s = flat(node) ?? {};
+  const t = transformOf(node);
+  const inset = (side: string) => (s.position === 'absolute' && typeof s[side] === 'number' ? s[side] as number : 0);
+  const sx = up.sx * (t.scaleX ?? t.scale ?? 1);
+  const sy = up.sy * (t.scaleY ?? t.scale ?? 1);
+  return {
+    x: up.x + up.sx * (inset('left') + (t.translateX ?? 0)),
+    y: up.y + up.sy * (inset('top') + (t.translateY ?? 0)),
+    w: (up.w / up.sx - inset('left') - inset('right')) * sx,
+    h: (up.h / up.sy - inset('top') - inset('bottom')) * sy,
+    sx,
+    sy,
   };
-  const takers = app.findAll((n) => typeof n.type === 'string' && n.props.onStartShouldSetResponder?.() === true && !untouchable(n));
-  for (const n of takers.reverse()) {
-    const r = drawnRect(n);
-    if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return n;
+}
+const within = (r: { x: number; y: number; w: number; h: number }, x: number, y: number) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+/** The orb, if a touch at (`x`, `y`) is on its target. */
+function orbAt(orb: Node, x: number, y: number): Node | null {
+  const frame = orb.findAll((n) => hostType(n) === 'Animated.View')[0];
+  const s = flat(frame);
+  const size = s.width as number;
+  const at = { x: transformOf(frame).translateX ?? 0, y: STAGE.height - (s.bottom as number) - size, w: size, h: size };
+  return frame.props.pointerEvents !== 'none' && within(at, x, y) ? orb.findAll((n) => hostType(n) === 'Pressable')[0] : null;
+}
+/** What a touch at (`x`, `y`) lands on in `node`, drawn in `up`, or `null` when it goes on to what is
+ *  under it: both platforms' rule (`RCTViewComponentView.hitTest`, `TouchTargetHelper`). The view drawn
+ *  last is asked first; `none` takes nothing, `box-none` only through its children, and a view that
+ *  cuts its content takes no touch outside itself. */
+function landsOn(node: Node, up: Laid, x: number, y: number): Node | 'home' | null {
+  if (node.type === HomeScreen) return 'home';
+  if (node.type === Orb) return orbAt(node, x, y);
+  const drawn = typeof node.type === 'string';
+  const at = drawn ? laidIn(up, node) : up;
+  const takes = node.props.pointerEvents ?? 'auto';
+  if (takes === 'box-only') throw new Error('No view here takes its children’s touches');
+  if (drawn && (takes === 'none' || (flat(node)?.overflow === 'hidden' && !within(at, x, y)))) return null;
+  for (const kid of [...node.children].reverse()) {
+    const hit = typeof kid === 'string' ? null : landsOn(kid, at, x, y);
+    if (hit !== null) return hit;
   }
-  return 'home';
+  return drawn && takes !== 'box-none' && within(at, x, y) ? node : null;
+}
+/** What a touch at (`x`, `y`) in the stage lands on, of everything drawn there: Home, the WebViews'
+ *  slots, the app's layers and the orb. */
+function touchAt(tree: Tree, x: number, y: number): Node | 'home' {
+  const stage = tree.root.findByType(MiniAppStage);
+  const hit = landsOn(stage, { x: 0, y: 0, w: STAGE.width, h: STAGE.height, sx: 1, sy: 1 }, x, y);
+  if (hit === null) throw new Error(`Nothing takes a touch at ${x}, ${y}`);
+  return hit;
+}
+/** The same by name: Home, the app's page, or the moving app's own shape (`ShapeTouches`). */
+function touched(tree: Tree, x: number, y: number): string {
+  const hit = touchAt(tree, x, y);
+  if (hit === 'home') return 'home';
+  if (webViewLine(tree).includes(hit)) return 'page';
+  return hit.props.onStartShouldSetResponder?.() === true ? 'shape' : `a ${hostType(hit)}`;
+}
+/** Points all over the app as drawn (its middle, and 3 pt inside each corner), and, where there is room,
+ *  one just outside each of its sides. */
+function pointsAround(tree: Tree): { inside: [number, number][]; outside: [number, number][] } {
+  const { x, y, w, h } = shapeOf(tree);
+  const inside: [number, number][] = [[x + w / 2, y + h / 2], [x + 3, y + 3], [x + w - 3, y + 3], [x + 3, y + h - 3], [x + w - 3, y + h - 3]];
+  const outside: [number, number][] = [[x - 2, y + h / 2], [x + w + 2, y + h / 2], [x + w / 2, y - 2], [x + w / 2, y + h + 2]];
+  return { inside, outside: outside.filter(([px, py]) => px >= 0 && px <= STAGE.width && py >= 0 && py <= STAGE.height) };
 }
 /** Whether the view with tag `viewTag`, which a finger was put down on, is still drawn. */
 const holdsTouch = (tree: Tree, viewTag: number): boolean => tree.root.findAll((n) => typeof n.type === 'string' && n.props.viewTag === viewTag).length > 0;
@@ -1146,4 +1202,47 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
       h.eq(tree.root.findByType(MiniAppView).props.installedApp.id, 'timer', 'the later read, landing once Home has gone, opens nothing');
     });
   });
+
+  await h.test('M2: a painted page takes the touches from where the app is within a tap’s slop of the screen, before Home has gone; until then, and for as long as it has not painted, the app’s shape does; no touch on the app ever reaches Home, nor one beside it the app; back still turns it round', async () => {
+    const SLOP = 10;
+    for (const painted of [true, false]) {
+      await withLauncher(async ({ tree }) => {
+        const release = holdAnimations();
+        await tapTile(tree, 'Timer');
+        if (painted) await paint(tree);
+        const frames: { left: number; inside: string[]; outside: string[] }[] = [];
+        for (let i = 0; i < 400; i++) {
+          await TestRenderer.act(async () => { elapseSprings(4); elapse(4); });
+          if (!homeShown(tree)) break;
+          const { inside, outside } = pointsAround(tree);
+          frames.push({ left: Math.max(...Object.values(insetsOf(tree))), inside: inside.map((at) => touched(tree, ...at)), outside: outside.map((at) => touched(tree, ...at)) });
+        }
+        const name = painted ? 'painted' : 'unpainted';
+        h.ok(frames.length > 60 && !homeShown(tree), `${name}: watched until Home went (${frames.length} frames)`);
+        h.eq(frames.filter((f) => f.outside.some((at) => at !== 'home')).slice(0, 3), [], `${name}: a touch beside the app always lands on Home`);
+        h.eq(frames.filter((f) => f.left > SLOP && f.inside.some((at) => at !== 'shape')).slice(0, 3), [], `${name}: one on the app, still on its way, lands on its shape`);
+        const near = frames.filter((f) => f.left <= 8);
+        h.ok(near.length > 5, `${name}: it is all but the screen for ${near.length} frames with Home still there`);
+        h.eq(near.filter((f) => f.inside.some((at) => at !== (painted ? 'page' : 'shape'))).slice(0, 3), [], painted ? 'painted: from there on one lands on the page' : 'unpainted: and goes on doing so');
+        await TestRenderer.act(async () => release());
+        h.eq(touched(tree, STAGE.width / 2, STAGE.height / 2), 'page', `${name}: open, the page has the screen`);
+      });
+    }
+    await withLauncher(async ({ tree }) => {
+      const release = holdAnimations();
+      await tapTile(tree, 'Timer');
+      await paint(tree);
+      const middle = () => touched(tree, STAGE.width / 2, STAGE.height / 2);
+      for (let i = 0; i < 200 && middle() !== 'page'; i++) await TestRenderer.act(async () => elapseSprings(4));
+      h.ok(homeShown(tree) && middle() === 'page', 'the page has the touches, Home still under it');
+      await TestRenderer.act(async () => { hardwareBack(); });
+      h.eq(middle(), 'shape', 'back: the app takes them again, for a tap that turns it back out');
+      await closeSetsOut();
+      await TestRenderer.act(async () => elapseSprings(150));
+      h.ok(homeShown(tree) && grownFrom(tree, TIMER_TILE) < 0.9, 'and is on its way into its tile');
+      await TestRenderer.act(async () => release());
+      h.ok(!appOpen(tree) && homeShown(tree), 'where it ends');
+    });
+  });
+
 }
