@@ -590,11 +590,12 @@
     // delivered, so a later (untrusted) bundle cannot re-set or read this nonce.
     if (handleHostInit(msg)) return;
 
-    // The page around this one can, or can no longer, be panned: while it can, a drag past this
-    // document's edge goes on to it (build/assemble.mjs, `overscroll-behavior`). Layout only.
+    // The page around this one can, or can no longer, be panned: while it can, a drag past the edge
+    // of this document or of a sheet goes on to it (build/assemble.mjs, `overscroll-behavior`).
+    // Layout only.
     const pannable = own(msg, '__whimPan');
     if (typeof pannable === 'boolean') {
-      pageStyle.overscrollBehavior = pannable ? 'auto' : '';
+      pageStyle.setProperty('--whim-page-pan', pannable ? 'auto' : '');
       return;
     }
 

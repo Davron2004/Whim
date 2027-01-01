@@ -22,7 +22,9 @@
 // motivates is drafted in openspec/changes/design-system-v1/invariant-proposal.md.
 //
 //   npm run build && node src/sdk/test/motion.desktop.mjs
-/* global getComputedStyle, Event, EventTarget, PointerEvent, DOMMatrix, NodeFilter -- used inside the browser frame through evaluate() */
+// WHIM_MOTION_CHROMIUM=<path to a Chromium binary> runs it on that engine instead: what a drag scrolls
+// differs between Chromium versions, and the app supports WebViews as old as MIN_WEBVIEW_CHROMIUM.
+/* global getComputedStyle, PointerEvent, DOMMatrix, NodeFilter -- used inside the browser frame through evaluate() */
 import { chromium } from 'playwright';
 import { build as esbuild } from 'esbuild';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
@@ -162,6 +164,8 @@ function Home() { return ${home}; }
 void [Screen, Stack, Modal, Text];
 export default defineApp({ name: 'Log', initial: 'Home', screens: { Home }, capabilities: [] });
 `);
+/** A sheet taller than the phone, over an app that fits it and over a tall one. */
+const sheetOver = (under) => longList(`<Screen title="Log">${under}<Modal visible title="Books" onClose={() => undefined}><Rows /></Modal></Screen>`);
 const SHORT_SCREEN = await bundleSource(`import { defineApp, Screen, Text } from 'vc-sdk';
 function Home() { return <Screen title="Log"><Text>Books</Text></Screen>; }
 export default defineApp({ name: 'Log', initial: 'Home', screens: { Home }, capabilities: [] });
@@ -758,6 +762,7 @@ async function drag(finger, page, realm, ...ys) {
   await sleep(60);
   const at = {
     app: await realm.evaluate(() => Math.round(globalThis.scrollY)),
+    sheet: await realm.evaluate(() => Math.round(document.querySelector('[role="dialog"]')?.lastElementChild.scrollTop ?? 0)),
     page: await page.evaluate(() => Math.round(globalThis.scrollY + globalThis.visualViewport.offsetTop)),
   };
   await touch('touchEnd');
@@ -765,87 +770,155 @@ async function drag(finger, page, realm, ...ys) {
   return at;
 }
 
+const DRAG_THEME = { platform: 'android', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale: 1, increaseContrast: false, chromeInsetBottom: ORB_FOOTPRINT };
+const DRAG_PHONE = { width: 360, height: 760 };
+
+/** A two-finger pinch; answers with the page's scale. Zoomed 2.5 times, the page shows 1/2.5 of itself,
+ *  and a drag's points are in page px inside that part. */
+async function zoom(finger, page, scaleFactor) {
+  await finger.send('Input.synthesizePinchGesture', { x: 100, y: 200, scaleFactor, relativeSpeed: 1600, gestureSourceType: 'touch' });
+  await sleep(400); // a pinch that ends near the page's own size is then animated the rest of the way
+  return page.evaluate(() => globalThis.visualViewport.scale);
+}
+
+/** The same drag until there is surely nothing left to scroll that way. */
+async function toEdge(finger, page, realm, from, to) {
+  let at;
+  for (let i = 0; i < 12; i++) at = await drag(finger, page, realm, from, to);
+  return at;
+}
+
+const toTop = async (realm) => {
+  await realm.evaluate(() => globalThis.scrollTo(0, 0));
+  await sleep(100); // the compositor, which routes the touch, hears of it a frame later
+};
+const appEnd = (realm) => realm.evaluate(() => document.scrollingElement.scrollHeight - globalThis.innerHeight);
+
+/** The rule on both elements the viewport may take it from: `html`, or, before Chromium 140, `body`.
+ *  Read with the app's own styles on both, which must not undo it. One engine only ever shows half of a
+ *  mistake here, so this is checked besides the drags. */
+async function ruleOnBoth(realm, want) {
+  const seen = await realm.evaluate(() => [document.documentElement, document.body].map((el) => {
+    const own = el.style.cssText;
+    el.style.overscrollBehavior = 'contain';
+    const { overscrollBehaviorX, overscrollBehaviorY } = getComputedStyle(el);
+    el.style.cssText = own;
+    return `${overscrollBehaviorX} ${overscrollBehaviorY}`;
+  }));
+  check(`drag: overscroll-behavior is ${want} on html and on body alike, whatever the app sets`, seen.every((v) => v === `${want} ${want}`), JSON.stringify(seen));
+}
+
 /** A drag moves the app, whichever way it began, and never the page around it; a person who zoomed in
  *  still reaches every edge of it, since then the page takes over where the app ends (issue #342). */
 async function dragsTheApp(browser) {
-  const theme = { platform: 'android', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale: 1, increaseContrast: false, chromeInsetBottom: ORB_FOOTPRINT };
-  const viewport = { width: 360, height: 760 };
+  const theme = DRAG_THEME;
   const app = await longList(LONG_LISTS[0].home);
-  const { page, realm, errors } = await openRealm(browser, theme, { app, ready: 'Book 14', viewport, touch: true });
+  const { page, realm, errors } = await openRealm(browser, theme, { app, ready: 'Book 14', viewport: DRAG_PHONE, touch: true });
   const finger = await page.context().newCDPSession(page);
-  const end = await realm.evaluate(() => document.scrollingElement.scrollHeight - globalThis.innerHeight);
-  const top = async (frame) => {
-    await frame.evaluate(() => globalThis.scrollTo(0, 0));
-    await sleep(100); // the compositor, which routes the touch, hears of it a frame later
-  };
+  const end = await appEnd(realm);
 
+  await ruleOnBoth(realm, 'none');
   const turned = await drag(finger, page, realm, 300, 500, 200);
   check('drag: one that first goes down scrolls a tall app as soon as it turns back up, without lifting', turned.app > 250 && turned.page === 0, JSON.stringify(turned));
-  await top(realm);
+  await toTop(realm);
   const up = await drag(finger, page, realm, 500, 300);
   check('drag: a finger moving up scrolls it', up.app > 150 && up.page === 0, JSON.stringify(up));
 
-  // Zoomed, the visual viewport shows 1/2.5 of the page: touches below are in page px, inside that part.
-  const zoom = async (scaleFactor) => {
-    await finger.send('Input.synthesizePinchGesture', { x: 100, y: 200, scaleFactor, relativeSpeed: 1600, gestureSourceType: 'touch' });
-    await sleep(150);
-    return page.evaluate(() => globalThis.visualViewport.scale);
-  };
-  const toEdge = async (from, to) => {
-    let at;
-    for (let i = 0; i < 12; i++) at = await drag(finger, page, realm, from, to);
-    return at;
-  };
-  await top(realm);
-  const scale = await zoom(2.5);
+  await toTop(realm);
+  const scale = await zoom(finger, page, 2.5);
   check('zoom: a pinch zooms the page', scale > 2, String(scale));
+  await ruleOnBoth(realm, 'auto');
   const hidden = await page.evaluate(() => Math.round(globalThis.innerHeight - globalThis.visualViewport.height));
-  const bottom = await toEdge(280, 20);
+  const bottom = await toEdge(finger, page, realm, 280, 20);
   check('zoom: dragging up reaches the end of the app and of the page around it', bottom.app >= end - 1 && Math.abs(bottom.page - hidden) <= 1, JSON.stringify({ bottom, end, hidden }));
-  const start = await toEdge(20, 280);
+  const start = await toEdge(finger, page, realm, 20, 280);
   check('zoom: dragging down reaches the top of both', start.app === 0 && start.page === 0, JSON.stringify(start));
 
   // An app put in the frame while the page is zoomed (a change in use) is told so too.
   await page.evaluate(({ src, th }) => globalThis.__whimControl.reinject({ reset: true, bundle: 'motion-check', bundleSource: src, generation: 3, theme: th }), { src: app, th: theme });
   const next = () => page.frames().find((f) => f !== page.mainFrame());
   await until(async () => (await next()?.evaluate(() => document.body.textContent.includes('Book 14')).catch(() => false)) === true);
-  let replaced;
-  for (let i = 0; i < 12; i++) replaced = await drag(finger, page, next(), 280, 20);
+  const replaced = await toEdge(finger, page, next(), 280, 20);
   check('zoom: an app opened while zoomed reaches the end of both too', replaced.app >= end - 1 && Math.abs(replaced.page - hidden) <= 1, JSON.stringify({ replaced, end, hidden }));
 
-  const out = await zoom(0.2);
-  await top(next());
+  const out = await zoom(finger, page, 0.2);
+  await toTop(next());
   const again = await drag(finger, page, next(), 300, 500, 200);
   check('zoom: zoomed back out, a drag that turns scrolls the app again', out === 1 && again.app > 250 && again.page === 0, JSON.stringify({ out, again }));
   check('drag: no page error', errors.length === 0, errors.join('; '));
   await page.close();
 }
 
-/** iOS's keyboard covers the page without resizing it: only the visual viewport gets shorter, and the
- *  page is panned to what is under the keyboard. Chromium has no such keyboard, so the page is handed a
- *  visual viewport that does what iOS's does. */
+/** An open sheet keeps its drags from the app under it, and zoomed in, like the app's own page, it lets
+ *  the page around it take over at its edges. */
+async function dragsTheSheet(browser) {
+  for (const [under, markup] of [['an app that fits', ''], ['a tall app', '<Rows />']]) {
+    const { page, realm } = await openRealm(browser, DRAG_THEME, { app: await sheetOver(markup), ready: 'Book 14', viewport: DRAG_PHONE, touch: true });
+    const finger = await page.context().newCDPSession(page);
+    await settle(realm);
+    const end = await realm.evaluate(() => { const el = document.querySelector('[role="dialog"]').lastElementChild; return el.scrollHeight - el.clientHeight; });
+    const kept = await toEdge(finger, page, realm, 600, 200);
+    check(`sheet over ${under}: dragged past its end, it moves nothing else`, kept.sheet >= end - 1 && kept.app === 0 && kept.page === 0, JSON.stringify({ kept, end }));
+    await zoom(finger, page, 2.5);
+    const hidden = await page.evaluate(() => Math.round(globalThis.innerHeight - globalThis.visualViewport.height));
+    const bottom = await toEdge(finger, page, realm, 280, 20);
+    check(`sheet over ${under}: zoomed, dragging up reaches the end of the page`, bottom.sheet >= end - 1 && Math.abs(bottom.page - hidden) <= 1, JSON.stringify({ bottom, end, hidden }));
+    await page.close();
+  }
+}
+
+/** iOS's keyboard covers the page without resizing it, and the page is panned to what is under the
+ *  keyboard. Chromium has no such keyboard; here the phone's window gets shorter while the app keeps its
+ *  height, which leaves the page around it the same way to go. */
 async function yieldsUnderTheKeyboard(browser) {
-  const theme = { platform: 'ios', scheme: 'light', reduceMotion: false, tint: 'purple', fontScale: 1, increaseContrast: false };
-  const { page, realm } = await openRealm(browser, theme, {
-    app: SHORT_SCREEN, ready: 'Books', viewport: { width: 360, height: 760 },
+  const theme = { ...DRAG_THEME, platform: 'ios' };
+  const KEYBOARD = 336;
+  for (const [what, app] of [['a tall app', await longList(LONG_LISTS[0].home)], ['a sheet', await sheetOver('')]]) {
+    // A fraction taller than the phone, as a page can be: that is no keyboard.
+    const { page, realm } = await openRealm(browser, theme, { app, ready: 'Book 14', viewport: DRAG_PHONE, touch: true, height: DRAG_PHONE.height + 0.6 });
+    const finger = await page.context().newCDPSession(page);
+    await settle(realm);
+    const keyboard = async (height) => {
+      await page.setViewportSize({ ...DRAG_PHONE, height: DRAG_PHONE.height - height });
+      await sleep(150);
+    };
+    await keyboard(KEYBOARD);
+    const last = await toEdge(finger, page, realm, 400, 100);
+    const below = await realm.evaluate(() => [...document.querySelectorAll('*')].filter((el) => el.textContent === 'Book 14').pop().getBoundingClientRect().bottom);
+    const shown = { ...last, last: Math.round(below - last.page), window: DRAG_PHONE.height - KEYBOARD };
+    check(`keyboard: dragging ${what} to its end brings its last row above the keyboard`, Math.abs(last.page - KEYBOARD) <= 1 && shown.last < shown.window, JSON.stringify(shown));
+    await keyboard(0);
+    if (what === 'a tall app') {
+      await page.evaluate(() => globalThis.scrollTo(0, 0));
+      await toTop(realm);
+      const turned = await drag(finger, page, realm, 300, 500, 200);
+      check('keyboard: once it is gone, a drag that turns scrolls the app again', turned.app > 250 && turned.page <= 1, JSON.stringify(turned));
+    }
+    await page.close();
+  }
+}
+
+/** A `true` sent to a frame just before its app said hello arrives after the page stopped being pannable:
+ *  the answer to hello always says which it is. */
+async function helloTellsThePan(browser) {
+  const { page, realm } = await openRealm(browser, DRAG_THEME, {
+    app: await longList(LONG_LISTS[0].home), ready: 'Book 14', viewport: DRAG_PHONE, touch: true,
     prepare: () => {
       if (window.top !== window) return;
-      const viewport = Object.assign(new EventTarget(), { width: 360, height: 760, scale: 1, offsetTop: 0 });
-      Object.defineProperty(window, 'visualViewport', { value: viewport });
+      window.addEventListener('message', (ev) => {
+        if (String(ev.data).includes('"kind":"hello"')) ev.source.postMessage('{"__whimPan":true}', '*');
+      });
     },
   });
-  const behaviour = async (height) => {
-    await page.evaluate((h) => { Object.assign(window.visualViewport, { height: h }); window.visualViewport.dispatchEvent(new Event('resize')); }, height);
-    await sleep(50);
-    return realm.evaluate(() => getComputedStyle(document.documentElement).overscrollBehaviorY);
-  };
-  const seen = [await behaviour(760), await behaviour(424), await behaviour(759.5)];
-  check('keyboard: a drag past the app goes on to the page while the keyboard covers it, and only then', seen.join(' ') === 'none auto none', seen.join(' '));
+  const finger = await page.context().newCDPSession(page);
+  const turned = await drag(finger, page, realm, 300, 500, 200);
+  check('drag: a stale "the page can be panned" from before hello does not last', turned.app > 250 && turned.page === 0, JSON.stringify(turned));
   await page.close();
 }
 
 /** An app shorter than the phone has nowhere to scroll, not by a pixel: the examples and two more
- *  apps, on a whole-pixel phone and on one whose height is a fraction of a CSS pixel. */
+ *  apps, on a whole-pixel phone and on one whose height is a fraction of a CSS pixel. Layout only: a
+ *  WebView that bounces moves such an app all the same, which mini-app-host-ui's props and a phone check. */
 async function fitsExactly(browser) {
   for (const [file, ready, scales] of FITTING) {
     const app = await bundleSource(await readFile(join(ROOT, `fixtures/${file}.app.tsx`), 'utf8'));
@@ -859,7 +932,7 @@ async function fitsExactly(browser) {
           return [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight];
         });
         const rooms = { app: await room(realm), page: await room(page) };
-        check(`fits: ${file} at ${Math.round(fontScale * 100)}% on a ${height} px tall phone has nothing to scroll`, [...rooms.app, ...rooms.page].every((px) => px === 0), JSON.stringify(rooms));
+        check(`fits (layout only, not whether a WebView bounces): ${file} at ${Math.round(fontScale * 100)}% on a ${height} px tall phone has no overflow`, [...rooms.app, ...rooms.page].every((px) => px === 0), JSON.stringify(rooms));
         await page.close();
       }
     }
@@ -1034,7 +1107,13 @@ async function runTheme(browser, theme) {
   await page.close();
 }
 
-const browser = await chromium.launch();
+// The app's frame shares the page's process, as it does in Android's WebView. In a process of its own (the
+// desktop default) Chromium 130 scrolls the page back and forth under a drag it took over from the frame.
+const browser = await chromium.launch({
+  args: ['--disable-site-isolation-trials'],
+  ...(process.env.WHIM_MOTION_CHROMIUM ? { executablePath: process.env.WHIM_MOTION_CHROMIUM } : {}),
+});
+console.log(`Chromium ${browser.version()}`);
 try {
   for (const theme of [
     { platform: 'ios', scheme: 'light', reduceMotion: false },
@@ -1052,7 +1131,9 @@ try {
   for (const fontScale of [1, 1.35, 2]) await longWordsAtScale(browser, fontScale);
   for (const fontScale of [1, 2]) await clearsTheOrb(browser, fontScale);
   await dragsTheApp(browser);
+  await dragsTheSheet(browser);
   await yieldsUnderTheKeyboard(browser);
+  await helloTellsThePan(browser);
   await fitsExactly(browser);
   const all = (name) => CHART_LABELS[name].map((_, i) => i);
   const narrow = { short: all('short'), phrases: all('phrases'), words: [0, 2, 4] };
