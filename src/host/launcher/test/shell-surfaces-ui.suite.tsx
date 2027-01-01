@@ -30,7 +30,7 @@ import {
 import { animations, elapse, elapseSprings, holdAnimations, isStep, runningAnimations, type Animation, type Step } from './native-reanimated';
 import { pan, type PanConfig } from './native-gesture-handler';
 import { dismissals, keyboardWindow, moveKeyboard, resetKeyboard } from './native-keyboard-controller';
-import { button, captureTimeouts, freshApp, hostType, press, screenReaderElement, sheetParts, textOf } from './react-screen';
+import { button, captureTimeouts, freshApp, hostType, press, screenReaderElement, sheetPage, sheetParts, textOf } from './react-screen';
 import ReportScreen, { ReportPage } from '../ReportScreen';
 import { reportClientOptions } from '../transport-shared';
 import { testAppInfo } from './client-fixtures';
@@ -571,6 +571,40 @@ export async function runShellSurfacesUiTests(h: Harness): Promise<void> {
     } finally {
       Platform.OS = 'ios';
     }
+  });
+
+  await h.test('Sheet: it rises and falls with its page on it, and cross-fades with it under Reduce Motion: on every frame the page is seen as much as the card, on the card', async () => {
+    for (const reduced of [false, true]) {
+      await resetPhone();
+      accessibilitySettings.reduceMotion = reduced;
+      // The setting is known from the second showing on.
+      const first = await render(<HeldSheet onCloseCount={{ n: 0 }} />);
+      await settle();
+      await act(() => first.unmount());
+      const release = holdAnimations();
+      const tree = await render(<HeldSheet onCloseCount={{ n: 0 }} />);
+      await layoutCard(tree);
+      const travel = async (way: string) => {
+        let moving = 0;
+        for (let i = 0; i < 80 && modalShown(tree) && runningAnimations() > 0; i++) {
+          const page = sheetPage(tree);
+          const shown = flat(paint(tree)).opacity as number;
+          h.ok(page.opacity === shown && page.astray.length === 0, `${way}, frame ${i}: the page is seen with its card (${page.opacity.toFixed(2)} of ${shown.toFixed(2)})`);
+          if (cardY(tree) > 0 || shown < 1) moving += 1;
+          await act(() => { elapseSprings(reduced ? 4 : 16); elapse(reduced ? 4 : 16); });
+        }
+        h.ok(moving > 5, `${way}: seen on its way over ${moving} frames`);
+      };
+      const how = reduced ? ' under Reduce Motion' : '';
+      try {
+        await travel(`opening${how}`);
+        await press(rowButtons(tree).find((n) => n.props.accessibilityLabel === COPY.sheetClose)!);
+        await travel(`closing${how}`);
+      } finally { await act(() => release()); }
+      h.ok(!modalShown(tree), `closed${how}: its window has gone`);
+      await act(() => tree.unmount());
+    }
+    await resetPhone();
   });
 
   await h.test('Sheet: its window hides on the frame the sheet is seen to have gone — the card within half a point of off-screen, or faded past the last step of opacity — not ~0.35 s later when its spring formally ends: a presented window takes every touch on the screen (tapped close, drag-release close, Reduce Motion fade)', async () => {

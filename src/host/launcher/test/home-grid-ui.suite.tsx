@@ -31,7 +31,7 @@ import { squirclePath } from '../../../design/icons/squircle';
 import { mixHex } from '../../../design/tints';
 import { Share, StyleSheet, accessibilitySettings, setColorScheme, windowMetrics } from './native-host';
 import { animations, elapseSprings, frameStyles, holdAnimations, isStep } from './native-reanimated';
-import { captureTimeouts, press, renderScreen, screenReaderElement, textOf, unmountScreen, hostType } from './react-screen';
+import { captureTimeouts, press, renderScreen, screenReaderElement, sheetPage, textOf, unmountScreen, hostType } from './react-screen';
 import {
   CELL_RECT, STATUS_BAR_OFFSET, chooseRow, longPress, menuCard, menuLabels, menuRows, pressToastAction, renderHome, settle, sheetRows, sheetTitled,
   tile, tileLabels, tiles, toastOf, updateHome, type Tree,
@@ -592,6 +592,7 @@ export async function runHomeGridUiTests(h: Harness): Promise<void> {
       for (let i = 0; i < 6; i++) await TestRenderer.act(async () => elapseSprings(16));
       const rows = sheetRows(tree, COPY.olderTitle).map((r) => String(r.props.accessibilityLabel));
       h.ok(rows.some((r) => r.startsWith('Dice roller game')), `still listed on the way out (${rows.join(' | ')})`);
+      h.eq(sheetPage(tree), { opacity: 1, astray: [] }, 'and seen there, whole');
       await TestRenderer.act(async () => release());
       h.eq(tree.root.findAll((n) => hostType(n) === 'Modal').length, 0, 'and then gone');
     } finally { await unmountScreen(tree); }

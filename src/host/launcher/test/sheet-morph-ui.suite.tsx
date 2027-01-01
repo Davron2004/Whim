@@ -23,7 +23,7 @@ import { emberLook, springConfig, textAt, timingOf } from '../../ui/tokens-pure'
 import { Platform, StyleSheet, accessibilitySettings, emitAccessibility, holdModalDismissals, windowMetrics } from './native-host';
 import { pan, type PanConfig } from './native-gesture-handler';
 import { animations, elapse, elapseSprings, frameStyles, holdAnimations, holdHops, holdReactions, holdWrites, isStep, jsThreadReads, measuredRect, measureWarnings, measuring, onUi, ReduceMotion, runningAnimations } from './native-reanimated';
-import { androidBack, button, captureTimeouts, hostType, isHost, press, renderScreen, sheetParts, textOf, unmountScreen } from './react-screen';
+import { androidBack, button, captureTimeouts, hostType, isHost, press, renderScreen, sheetPage, sheetParts, textOf, unmountScreen } from './react-screen';
 import { EXIT_CEILING_MS } from '../../ui/OverlayModal';
 
 type Tree = TestRenderer.ReactTestRenderer;
@@ -193,8 +193,8 @@ const face = (tree: Tree) => {
 };
 /** The sheet's card: the view its page is laid out in. */
 const card = (tree: Tree) => clips(tree)[1];
-/** How much of the page is seen: what the card's close control is drawn at, which every page has. */
-const pageSeen = (tree: Tree) => seen(button(tree, COPY.sheetClose)).opacity;
+/** How much of the card is seen: the fainter of its close control and its page's own content. */
+const pageSeen = (tree: Tree) => Math.min(seen(button(tree, COPY.sheetClose)).opacity, sheetPage(tree).opacity);
 /** How far the sheet is from the place (0) to the card (1), read off its width. */
 const grownOf = (tree: Tree, from: Rect) => (shapeOf(tree).width - from.width) / (FRAME.width - from.width);
 const embersIn = (tree: Tree) => {
@@ -224,11 +224,11 @@ async function cardLaidOut(tree: Tree): Promise<void> {
 }
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
 /** One frame of the sheet as drawn: how much of its surface and of its page is seen, and whether the
- *  page shows through exactly the shape the surface is drawn in. */
+ *  page, drawn nowhere but on the card, shows through exactly the shape the surface is drawn in. */
 function frameOf(tree: Tree) {
   const shape = shapeOf(tree);
   const page = windowOn(tree);
-  const fits = near(shape.x, page.x) && near(shape.y, page.y) && near(shape.width, page.width) && near(shape.height, page.height);
+  const fits = near(shape.x, page.x) && near(shape.y, page.y) && near(shape.width, page.width) && near(shape.height, page.height) && sheetPage(tree).astray.length === 0;
   return { surface: shape.opacity, page: pageSeen(tree), fits, width: shape.width, scale: page.scale };
 }
 /** Runs 16 ms frames (springs and timings alike) until `until` holds or `frames` have passed, calling
@@ -250,7 +250,7 @@ const carried = (h: Harness, where: string, tree: Tree, place: Rect, seenOn: { c
   if (k > 0 && k < 1 && f.surface > 0) seenOn.count += 1;
   h.ok(f.page === f.surface && (k < 0.1 || f.page === 1), `${at}: the page is seen with its surface (${f.page.toFixed(2)} of ${f.surface.toFixed(2)})`);
   h.ok(f.fits && near(f.scale, f.width / STAND.width), `${at}: through exactly its shape, scaled with its width`);
-  h.ok(uniform(tree) && clips(tree).every((n) => !['width', 'height', 'left', 'right', 'top', 'bottom'].some((key) => key in flat(n))), `${at}: nothing is stretched or laid out again`);
+  h.ok(uniform(tree) && clips(tree).every((n) => !['width', 'height', 'left', 'right', 'top', 'bottom'].some((key) => key in flat(n))), `${at}: nothing is stretched, and the card keeps its size`);
 };
 /** M5 by X, checked frame by frame: all the way into the tile (`none`), or turned back by a tap on the
  *  tile as it sets out (`early`) or near the tile (`late`). */
@@ -375,6 +375,7 @@ async function steered(reduced = false) {
   tree = await renderScreen(draw(), { createNodeMock: nodeMock });
   committed = tree;
   await reduceMotion(reduced);
+  animations.splice(0);
   const release = holdAnimations();
   const reactions = holdReactions();
   return {
@@ -396,7 +397,6 @@ async function steered(reduced = false) {
 }
 type Steering = Awaited<ReturnType<typeof steered>>;
 
-/** What a person sees of the sheet at rest: its card whole at its place under a full scrim, or no
 /** How strongly the sheet dims the screen behind it: not at all once its window has gone. */
 function dimOf(tree: Tree): number {
   if (modal(tree) === undefined) return 0;
@@ -404,6 +404,7 @@ function dimOf(tree: Tree): number {
   return seen(scrims[0]).opacity;
 }
 
+/** What a person sees of the sheet at rest: its card whole at its place under a full scrim, or no
  *  window at all. Anything else is a dimmed screen nobody can use. */
 function restOf(tree: Tree): 'open' | 'gone' | string {
   if (modal(tree) === undefined) return 'gone';
@@ -487,6 +488,11 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
             await s.show(FAILURE_PAGE);
             h.eq(shapeOf(s.tree), was, `${os}, ${after} frames in: the sheet does not jump with the page it grew for`);
             h.ok(pageSeen(s.tree) === was.opacity && frameOf(s.tree).fits, `${os}, ${after} frames in: and carries the page that replaced it`);
+            const check = carried(h, `${os}, replaced ${after} frames in`, s.tree, TILE, { count: 0 });
+            for (let i = 0; i < 60 && grownOf(s.tree, TILE) < 1; i++) {
+              await s.pass(1);
+              check(frameOf(s.tree));
+            }
             await s.pass(SETTLED);
             h.eq(restOf(s.tree), 'open', `${os}, ${after} frames in: the failure is seen`);
             h.ok(textOf(card(s.tree)).includes('failure'), `${os}, ${after} frames in: on the card`);
@@ -557,12 +563,6 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
       await s.pass(SETTLED);
       h.eq(restOf(s.tree), 'open', 'never measured: and rests open');
       await s.show({ page: null });
-      await s.pass(SETTLED);
-      h.eq(restOf(s.tree), 'gone', 'never measured: and closes');
-    } finally { await s.leave(); }
-  });
-
-  await h.test('a sheet closed and reopened in quick turns, on a page with no place and then on one with a place, stays open, whatever the frame of each turn', async () => {
       const dims = [dimOf(s.tree)];
       for (let i = 0; i < SETTLED && dims.at(-1)! > 0; i++) {
         await s.pass(1);
@@ -570,6 +570,12 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
       }
       const steps = dims.slice(1).map((dim, i) => dims[i] - dim);
       h.ok(dims[0] === 1 && steps.every((by) => by >= 0 && by < 0.25), `never measured: closing, the dim fades out with the card, and none of it is left to snap off with the window (${dims.map((v) => v.toFixed(2)).join(', ')})`);
+      await s.pass(SETTLED);
+      h.eq(restOf(s.tree), 'gone', 'never measured: and closes');
+    } finally { await s.leave(); }
+  });
+
+  await h.test('a sheet closed and reopened in quick turns, on a page with no place and then on one with a place, stays open, whatever the frame of each turn', async () => {
     for (const closed of [6, 7, 8, 9]) {
       for (const open of [12, 18, 25]) {
         for (const again of [2, 4, 6]) {
@@ -699,6 +705,8 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
       h.ok(textOf(face(tree)!).includes(COPY.homeComposerPlaceholder) && seen(face(tree)!).opacity === 1, 'the capsule’s face, placeholder and all, is drawn over it');
       const still = [transformOf(face(tree)!).translateX, transformOf(face(tree)!).translateY];
       h.eq(still, [CAPSULE.pageX - STAND.pageX, CAPSULE.pageY - STAND.pageY], 'the face sits on the capsule');
+      const hidden = faceTap(tree)!.props;
+      h.eq([hidden.accessible, hidden.accessibilityElementsHidden, hidden.importantForAccessibility], [false, true, 'no-hide-descendants'], 'and neither VoiceOver nor TalkBack finds that copy of it on the sheet');
       const check = carried(h, 'M6', tree, CAPSULE, { count: 0 });
       for (const ms of [60, 60, 120]) {
         await run(() => elapseSprings(ms));
@@ -718,8 +726,6 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
     const scale = 0.97;
     const pressed = rect(CAPSULE.pageX + (CAPSULE.width * (1 - scale)) / 2, CAPSULE.pageY + (CAPSULE.height * (1 - scale)) / 2, CAPSULE.width * scale, CAPSULE.height * scale);
     try {
-      const hidden = faceTap(tree)!.props;
-      h.eq([hidden.accessible, hidden.accessibilityElementsHidden, hidden.importantForAccessibility], [false, true, 'no-hide-descendants'], 'and neither VoiceOver nor TalkBack finds that copy of it on the sheet');
       await laidOut(tree);
       measuring.rectOf = (node) => (placeOf(node) === CAPSULE ? pressed : placeOf(node));
       await press(composerButton(tree));
@@ -790,7 +796,7 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
     }
   });
 
-  await h.test('M6 and M5: what moves shows its page the whole way, in and out — cut to the sheet’s shape, scaled with its width and never laid out again, a turn mid-way included; no blank surface ever grows or shrinks', async () => {
+  await h.test('M6 and M5: what moves shows its page the whole way, in and out — cut to the sheet’s shape, scaled with its width, a turn mid-way included; no blank surface ever grows or shrinks', async () => {
     // M6 open, close by a drag from rest, then a swipe down mid-growth.
     {
       const { tree, release } = await rig(null);
@@ -1203,7 +1209,12 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
   await h.test('M5 and M10: a build that lands while its sheet still grows out of the tile hands the ember on there and then: one ember seen on every frame, the travelling one drawn at the size the card is drawn at', async () => {
     const Landing = () => {
       const arrival = useTravelTarget('ember', () => <Ember size={96} state="working" activity={0.5} />, false);
-      return <View ref={arrival.ref} collapsable={false} style={landingStyles.place}>{arrival.travelling ? null : <Ember size={96} state="working" activity={0.5} />}</View>;
+      return (
+        <View>
+          <View ref={arrival.ref} collapsable={false} style={landingStyles.place}>{arrival.travelling ? null : <Ember size={96} state="working" activity={0.5} />}</View>
+          <Text type="body">Tea is ready</Text>
+        </View>
+      );
     };
     const making = <MakingPage name="Tea" changing={false} words="A tea timer" stage="generate" delivering={false} signals={null} now={0} activity={0.5} onStop={() => {}} />;
     const draw = (page: string | null) => (

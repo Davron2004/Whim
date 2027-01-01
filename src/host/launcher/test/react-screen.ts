@@ -63,6 +63,35 @@ export function sheetParts(tree: TestRenderer.ReactTestRenderer) {
   const [paint] = stand.findAll(isHost('Animated.View'));
   return { stand, paint, cut, card };
 }
+/** Whether `style` by itself draws nothing, or draws its view away from where it is laid out. */
+function drawsAway(style: Record<string, unknown>): boolean {
+  const moves = (style.transform as Record<string, unknown>[] | undefined ?? []).some((step) => Object.entries(step).some(([key, by]) => by !== (key.startsWith('scale') ? 1 : 0)));
+  const empty = ['width', 'height', 'maxWidth', 'maxHeight'].some((key) => key in style && Number.parseFloat(String(style[key])) <= 0);
+  const offset = ['top', 'left', 'right', 'bottom'].some((key) => key in style && Number.parseFloat(String(style[key])) !== 0);
+  return moves || empty || offset || style.display === 'none';
+}
+/** How the page on a sheet is drawn, below the sheet's own header: every text on it, down the whole chain
+ *  of views from the window. `opacity` is the faintest text's; `astray` names the texts not cut by both
+ *  of the sheet's clips, or that a view other than those two draws smaller, elsewhere or not at all. The
+ *  place's face and a page that is leaving are not the page. */
+export function sheetPage(tree: TestRenderer.ReactTestRenderer) {
+  const { cut, card } = sheetParts(tree)!;
+  const [modal] = tree.root.findAll((node) => hostType(node) === 'View' && node.props.accessibilityViewIsModal === true);
+  const texts: { words: string; opacity: number; astray: boolean }[] = [];
+  for (const node of modal.findAll((n) => hostType(n) === 'Text' && textOf(n).trim() !== '')) {
+    const above: TestRenderer.ReactTestInstance[] = [];
+    for (let up: TestRenderer.ReactTestInstance | null = node; up; up = up.parent) if (typeof up.type === 'string') above.push(up);
+    if (above.some((n) => hostType(n) === 'GestureDetector' || n.props.importantForAccessibility === 'no-hide-descendants')) continue;
+    const styleOf = (n: TestRenderer.ReactTestInstance) => (StyleSheet.flatten(n.props.style) ?? {}) as Record<string, unknown>;
+    texts.push({
+      words: textOf(node),
+      opacity: above.reduce((seen, n) => seen * ((styleOf(n).opacity as number | undefined) ?? 1), 1),
+      astray: !above.includes(cut) || !above.includes(card) || above.some((n) => n !== cut && n !== card && drawsAway(styleOf(n))),
+    });
+  }
+  if (texts.length === 0) throw new Error('The page on the sheet has no text to see');
+  return { opacity: Math.min(...texts.map((t) => t.opacity)), astray: texts.filter((t) => t.astray).map((t) => t.words) };
+}
 export function textOf(node: TestRenderer.ReactTestInstance): string {
   return node.children.map(child => typeof child === 'string' ? child : textOf(child)).join('');
 }
