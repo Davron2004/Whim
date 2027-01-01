@@ -2230,6 +2230,9 @@ its real page, laid out at its final size, scaled evenly and cut to the shape.
   an idle screen made from the app's own last screen: box positions only, read as untrusted input. Failure screens stay as they are.
 - **Home is drawn under the WebViews.** Over them, something opaque had to cover the page before Home could show. The page is now cut by two nested boxes that move by
   transforms, and its realm ends only once it is in its tile.
+- **Home dims behind the moving app** by the sheets' scrim, as far as the app is out of its tile, and the app covers the status-bar strip too: the two share one `bg`, so without
+  it the app had no edge and seemed to wipe Home out. Not under Reduce Motion or with no tile. ***Rejected:*** half the scrim (no edge in dark); a shadow (can't be told from the scrim,
+  and costs a layout pass a frame).
 - **Touches follow the picture.** One on the moving app is the app's, one beside it is Home's, and the painted page takes its own from 8 pt short of the screen.
 - ***Rejected:*** holding the tap until the page has painted (118 ms on a warm WebView, over a second on a cold one, so every open would wait or still need the icon);
   resizing the clip on each frame, a layout pass a frame.
