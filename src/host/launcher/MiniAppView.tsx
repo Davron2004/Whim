@@ -803,6 +803,14 @@ export default function MiniAppView({
   useEffect(() => {
     if (failed) onFailed();
   }, [failed, onFailed]);
+  // An app that fails on its way back into its tile has nothing left to show: the close ends there, on
+  // the Home already drawn under it, and no failure screen is ever drawn over that.
+  const lost = failed && morph?.leaving === true && morph.homeUnder;
+  const endLostClose = useRef(morph?.onClosed);
+  endLostClose.current = morph?.onClosed;
+  useLayoutEffect(() => {
+    if (lost) endLostClose.current?.();
+  }, [lost]);
 
   // The opening state (M2, design-system-v1 task 18.3). The WebView stays mounted and drawn from the
   // start, under the opaque stand-in, so the page keeps loading and its double-rAF `paint` is never
@@ -826,7 +834,7 @@ export default function MiniAppView({
     shape,
     reduceMotion,
     booting,
-    failed,
+    failed: failed && !lost,
   });
 
   // Tap to first paint (task 18.4): logged once per launch, at the first accepted paint of its realm
@@ -843,6 +851,7 @@ export default function MiniAppView({
   useEffect(() => {
     if (paintedAt !== null) onOpened();
   }, [paintedAt, onOpened]);
+  if (lost) return null;
   // A launch refused at its delivery (#41 D7, structured `launchApp` failure) never runs a bundle --
   // show honest product copy instead of a blank realm, with a way back to Home. The refusal came at
   // the delivery, which already pinned the frame, so the `Button` takes the frame's tokens like the

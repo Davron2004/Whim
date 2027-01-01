@@ -636,6 +636,11 @@ While the app moves, a touch on it SHALL never reach Home, and one beside it SHA
 - **WHEN** a page has painted and the person taps it while the app covers the last few points of the screen
 - **THEN** the page gets the tap, though Home is still drawn under it
 
+#### Scenario: An app that dies on the way out
+
+- **WHEN** an app fails, or loses its web process, while it goes back into its tile
+- **THEN** the close ends at once on Home, and no failure screen is drawn over it
+
 #### Scenario: Leaving a running app
 
 - **WHEN** the person leaves an app for Home
