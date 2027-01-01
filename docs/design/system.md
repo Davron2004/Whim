@@ -631,7 +631,7 @@ per second with a burst of 3; extra calls are dropped, not queued. SDK controls 
 - **Keyboard:** a focused field always scrolls to sit 16 pt above the keyboard, in screens and sheets, with what
   belongs to it (a row's Save and Cancel) while both fit, on its own when they don't;
   sheets lift on the keyboard's own curve; Escape closes a sheet on a hardware keyboard. On iOS a
-  multiline field carries a Done bar above the keyboard, and a screen's or sheet's actions sit above that bar.
+  multiline field carries a Done bar on the keyboard's top edge, whole on every frame as it rises and falls, and a screen's or sheet's actions sit above that bar.
 
 ## 7. Components
 

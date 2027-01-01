@@ -140,11 +140,13 @@ const takesTouch = () => true;
 /** The iOS keyboard toolbar's height — no space-token counterpart. */
 const DONE_BAR_HEIGHT = 44;
 
-/** Height covered from the window's bottom: the keyboard plus the Done bar as far as it has risen
- *  (`bar × progress`; `bar` is 0 while no bar shows). A worklet. */
-function coveredBy(event: Readonly<{ height: number; progress: number }>, bar: number): number {
+/** Height covered from the window's bottom by a keyboard `keyboard` tall and the Done bar on its top
+ *  edge (`bar`; 0 while none shows). The bar stands whole on the edge wherever that is, and comes out
+ *  from below the window's bottom with the keyboard's first points, so it never shows without one. A
+ *  worklet. */
+function coveredBy(keyboard: number, bar: number): number {
   'worklet';
-  return event.height + bar * event.progress;
+  return keyboard + Math.min(bar, Math.max(0, keyboard));
 }
 
 /** How a window's fields drive its Done bar (`useDoneBar`). */
@@ -240,6 +242,8 @@ export interface KeyboardOverlap {
   /** The keyboard height the overlap is figured from, active or not: what every frame that pads for
    *  this keyboard pads for, Done bar included, and a keyboard already up as the frame mounted. */
   readonly height: SharedValue<number>;
+  /** How tall the keyboard stands on this frame, the Done bar left out: what the bar stands on. */
+  readonly keyboard: SharedValue<number>;
   /** Spread onto the measured view, whose bottom edge must not move with the padding this feeds. */
   readonly onLayout: () => void;
   /** The overlap a keyboard `keyboardHeight` tall has with the frame; a worklet, so a keyboard frame
@@ -263,8 +267,8 @@ export function useKeyboardOverlap(frame: React.RefObject<ViewInstance | null>, 
   const overlap = useSharedValue(0);
   const height = useSharedValue(0);
   const frameBottom = useSharedValue(0);
-  // The keyboard as the library last reported it, the Done bar left out: its height, and how far up it is.
-  const keyboard = useSharedValue({ height: 0, progress: 0 });
+  // The keyboard's height as the library last reported it, the Done bar left out.
+  const keyboard = useSharedValue(0);
   // Whether the frame has seen the keyboard move. From then on where the keyboard is, is what it saw:
   // what JS heard may be behind (the keyboard can go down again, on the UI thread, before JS hears that it
   // came up). So what JS heard is weighed on the UI thread, after every frame that has run.
@@ -283,8 +287,8 @@ export function useKeyboardOverlap(frame: React.RefObject<ViewInstance | null>, 
       if (!place || !active || settled === 0) return;
       scheduleOnUI(() => {
         'worklet';
-        if (seen.value && keyboard.value.height === 0) return;
-        overlap.value = keyboardOverlap(coveredBy({ height: settled, progress: 1 }, bar), bottom, windowSize.value);
+        if (seen.value && keyboard.value === 0) return;
+        overlap.value = keyboardOverlap(coveredBy(settled, bar), bottom, windowSize.value);
       });
     });
   }, [active, bar, clearBelow, frame, frameBottom, keyboard, overlap, seen, windowSize]);
@@ -292,8 +296,8 @@ export function useKeyboardOverlap(frame: React.RefObject<ViewInstance | null>, 
   const follow = (event: NativeEvent) => {
     'worklet';
     seen.value = true;
-    keyboard.value = { height: event.height, progress: event.progress };
-    height.value = coveredBy(event, bar);
+    keyboard.value = event.height;
+    height.value = coveredBy(event.height, bar);
     overlap.value = active ? keyboardOverlap(height.value, frameBottom.value, windowSize.value) : 0;
   };
   // A keyboard that changes height at once (iOS's emoji keyboard: a start with no duration, then no
@@ -302,7 +306,9 @@ export function useKeyboardOverlap(frame: React.RefObject<ViewInstance | null>, 
   const setOff = (event: NativeEvent) => {
     'worklet';
     seen.value = true;
-    if (event.duration === 0) overlap.value = active ? keyboardOverlap(coveredBy(event, bar), frameBottom.value, windowSize.value) : 0;
+    if (event.duration !== 0) return;
+    keyboard.value = event.height;
+    overlap.value = active ? keyboardOverlap(coveredBy(event.height, bar), frameBottom.value, windowSize.value) : 0;
   };
   useGenericKeyboardHandler({ onStart: setOff, onMove: follow, onInteractive: follow, onEnd: follow }, [active, bar]);
   // A keyboard already resting up as the frame mounts is padded for (`onLayout`) before any frame of
@@ -312,7 +318,7 @@ export function useKeyboardOverlap(frame: React.RefObject<ViewInstance | null>, 
     const settled = settledKeyboardHeight();
     scheduleOnUI(() => {
       'worklet';
-      if (settled > 0 && !seen.value) keyboard.value = { height: settled, progress: 1 };
+      if (settled > 0 && !seen.value) keyboard.value = settled;
       height.value = coveredBy(keyboard.value, bar);
       if (active) overlap.value = keyboardOverlap(height.value, frameBottom.value, windowSize.value);
     });
@@ -326,7 +332,7 @@ export function useKeyboardOverlap(frame: React.RefObject<ViewInstance | null>, 
       scheduleOnUI(() => {
         'worklet';
         if (seen.value) return;
-        keyboard.value = { height: settled, progress: 1 };
+        keyboard.value = settled;
         height.value = coveredBy(keyboard.value, bar);
       });
       measure(true);
@@ -354,7 +360,7 @@ export function useKeyboardOverlap(frame: React.RefObject<ViewInstance | null>, 
     },
     [active, frameBottom, windowSize],
   );
-  return { overlap, height, onLayout, overlapFor };
+  return { overlap, height, keyboard, onLayout, overlapFor };
 }
 
 /**
@@ -519,7 +525,7 @@ function useRevealingScroll(
     {
       onStart: (event) => {
         'worklet';
-        const covered = coveredBy(event, bar);
+        const covered = coveredBy(event.height, bar);
         const rising = covered > keyboardHeight.value;
         const set = {
           following: rising,
@@ -550,7 +556,7 @@ function useRevealingScroll(
           hidden = hiddenAtRest(set, at, REVEAL_MARGIN);
           rise.value = { ...set, hidden };
         }
-        const now = shrinkAt(coveredBy(event, bar));
+        const now = shrinkAt(coveredBy(event.height, bar));
         const frame = { offset: offset.value, viewport: set.viewport - (now - set.shrink), content: shown.value.content };
         const left = hidden * (1 - riseProgress(set.shrink, set.end, now));
         const next = followOffset(frame, at, REVEAL_MARGIN, left);
@@ -732,7 +738,7 @@ function ShellFrame({
   const { bottom: safeBottom } = useSafeAreaInsets();
   const clearBelow = Platform.OS === 'ios' ? safeBottom : 0;
   const bar = useContext(DoneBarContext)?.height ?? 0;
-  const { overlap, height: paddedFor, onLayout, overlapFor } = useKeyboardOverlap(frameRef, !inSheet, clearBelow, bar);
+  const { overlap, height: paddedFor, keyboard, onLayout, overlapFor } = useKeyboardOverlap(frameRef, !inSheet, clearBelow, bar);
   const padding = useAnimatedStyle(() => ({ paddingBottom: overlap.value }));
   // What a keyboard takes from the scroll view: on a screen, the frame's padding; in a sheet, the
   // card's (`Sheet`), all of which a large sheet's body gives up. In a sheet this
@@ -807,7 +813,7 @@ function ShellFrame({
   return (
     <View ref={frameRef} collapsable={false} onLayout={onLayout} style={[styles.fill, style]}>
       <Animated.View style={[styles.fill, padding]}>{frame}</Animated.View>
-      {bar > 0 ? <DoneBar below={clearBelow} /> : null}
+      {bar > 0 ? <DoneBar keyboard={keyboard} below={clearBelow} /> : null}
     </View>
   );
 }
@@ -970,18 +976,21 @@ export function KeyboardTextInput({
  *  don't grow with it, and a label at 200% outgrew the bar. */
 const DONE_LABEL_MAX_SCALE = 1.3;
 
-/** Where the Done bar stands as the keyboard moves: on its top edge while it is up, and its own height
- *  below the window's bottom edge, out of sight, while it is down. */
-const DONE_BAR_OFFSET = { closed: DONE_BAR_HEIGHT, opened: 0 } as const;
-
 /** The iOS keyboard's Done bar: a full-width `surface` strip riding the keyboard's top edge, in the
  *  scheme the shell is in, with a `separator` hairline and Done in `text`. Render it last in a view
- *  whose bottom edge is `below` above the window's. */
-export function DoneBar({ below = 0 }: Readonly<{ below?: number }>) {
+ *  whose bottom edge is `below` above the window's.
+ *
+ *  It stands on `keyboard`, the window's own record of the keyboard's frames (`useKeyboardOverlap`),
+ *  which its frame is padded for too; with the keyboard down it is below the window. Not on the
+ *  library's `KeyboardStickyView`: on iOS that takes the keyboard's destination as the keyboard sets
+ *  off and leaves the way there to UIKit's animation. A field's focus reaches JS after that, so the
+ *  bar it brings up had missed the animation and stood at the top, waiting for the keyboard. */
+export function DoneBar({ keyboard, below = 0 }: Readonly<{ keyboard: SharedValue<number>; below?: number }>) {
   const t = useTokens();
   const bottom = below > 0 ? -below : 0;
+  const riding = useAnimatedStyle(() => ({ transform: [{ translateY: DONE_BAR_HEIGHT - coveredBy(keyboard.value, DONE_BAR_HEIGHT) }] }));
   return (
-    <KeyboardStickyView offset={DONE_BAR_OFFSET} style={[styles.doneBarDock, { bottom }]}>
+    <Animated.View style={[styles.doneBarDock, { bottom }, riding]}>
       <View style={[styles.doneBar, { backgroundColor: t.colors.surface, borderTopColor: t.colors.separator }]}>
         <TouchableOpacity onPress={dismissKeyboard} accessibilityRole="button" hitSlop={10}>
           <Text style={{ ...wrappingType(t, 'headline'), color: t.colors.text }} maxFontSizeMultiplier={DONE_LABEL_MAX_SCALE}>
@@ -989,8 +998,19 @@ export function DoneBar({ below = 0 }: Readonly<{ below?: number }>) {
           </Text>
         </TouchableOpacity>
       </View>
-    </KeyboardStickyView>
+      <View style={[styles.doneBarBacking, { backgroundColor: t.colors.surface }]} />
+    </Animated.View>
   );
+}
+
+/** iOS: a speck nobody sees that UIKit animates down with the keyboard, mounted once for the app. A
+ *  keyboard let go low in a drag is animated away by UIKit together with whatever views moved as it
+ *  announced that (`keyboardWillHide`), and with none that animation is over at once: the keyboard
+ *  vanishes where it was let go while everything that follows its frames still glides down. The
+ *  library's `KeyboardStickyView` moves in that very call, which is all it is here for. */
+export function KeyboardDragEscort() {
+  if (Platform.OS !== 'ios') return null;
+  return <KeyboardStickyView pointerEvents="none" style={styles.dragEscort} />;
 }
 
 const styles = StyleSheet.create({
@@ -1010,7 +1030,12 @@ const styles = StyleSheet.create({
   // that last had a line height (Describe's, a plan row's) comes back drawing its placeholder with it
   // when no new one is given (`UITextField` keeps the old paragraph style). 0 replaces it.
   naturalLineHeight: { lineHeight: 0 },
+  // Clear, not hidden or empty: UIKit must have a view to move.
+  dragEscort: { position: 'absolute', left: 0, bottom: 0, width: 1, height: 1 },
   doneBarDock: { position: 'absolute', left: 0, right: 0 },
+  // The bar's `surface` goes on behind the keyboard: its rounded top corners show the bar rather than
+  // the page, and a keyboard falling faster than the bar on a busy frame bares no gap between them.
+  doneBarBacking: { position: 'absolute', top: DONE_BAR_HEIGHT, left: 0, right: 0, height: 600 },
   doneBar: {
     height: DONE_BAR_HEIGHT,
     flexDirection: 'row',

@@ -825,6 +825,11 @@ Every launcher screen and sheet page with a text input SHALL keep the focused fi
 - **WHEN** a user types a description on the Describe page on iOS
 - **THEN** Continue stays visible above the keyboard, and tapping Done, tapping empty space or dragging the content puts the keyboard away
 
+#### Scenario: The Done bar rides the keyboard
+
+- **WHEN** a multiline field on iOS brings the keyboard up, or the keyboard goes away by Done, a drag or its sheet closing
+- **THEN** the Done bar stands on the keyboard's top edge on every frame of the way, comes out from below the screen with it and leaves with it
+
 #### Scenario: Describe opens with its field focused
 
 - **WHEN** the making sheet opens on the Describe page for a new app

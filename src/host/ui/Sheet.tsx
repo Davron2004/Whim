@@ -880,7 +880,7 @@ function SheetFrame({ closing, motion, anchored, anchor, moving, lead, reduceMot
   // The sheet's window keeps its Done bar here, on the frame, which fills the window: a drag of the
   // card leaves it on the keyboard.
   const doneBar = useDoneBar();
-  const { overlap, onLayout: onFrameLayout } = useKeyboardOverlap(frame.ref, true, 0, doneBar.height);
+  const { overlap, keyboard, onLayout: onFrameLayout } = useKeyboardOverlap(frame.ref, true, 0, doneBar.height);
   const safeBottom = insets.bottom;
 
   useEffect(() => {
@@ -1033,7 +1033,7 @@ function SheetFrame({ closing, motion, anchored, anchor, moving, lead, reduceMot
           ) : null}
           {anchor && moving ? <LeadEmber lead={lead} motion={motion} target={anchor.ember} closing={closing} /> : null}
         </View>
-        {doneBar.height > 0 ? <DoneBar /> : null}
+        {doneBar.height > 0 ? <DoneBar keyboard={keyboard} /> : null}
       </View>
     </View>
   );
