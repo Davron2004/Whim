@@ -32,6 +32,7 @@ import type { StoreAccess } from '../store-access';
 import { reportClientOptions } from '../transport-shared';
 import { button, freshApp, press, sheetParts, textOf, unmountScreen, hostType } from './react-screen';
 import { testAppInfo } from './client-fixtures';
+import { withLauncher } from './rendered-launcher';
 import { Keyboard, Platform, StyleSheet, keyboardShows, refuseModalPresentations, setColorScheme, useSafeAreaInsets, windowMetrics } from './native-host';
 import { dismissals, dragKeyboard, emitKeyboardEvent, endKeyboard, keyboardRequests, keyboardState, keyboardSubscriptions, keyboardWindow, moveKeyboard, resetKeyboard, startKeyboard, stepKeyboard } from './native-keyboard-controller';
 import { elapse, elapseSprings, emitNativeEvent, holdAnimations, holdWrites, onUi } from './native-reanimated';
@@ -56,8 +57,12 @@ function nearest(node: Node, type: string): Node | undefined {
 const isType = (type: string) => (n: Node) => String(n.type) === type;
 const field = (tree: Tree) => tree.root.find(isType('TextInput'));
 const scrollView = (tree: Tree) => tree.root.find(isType('ScrollView'));
-/** The keyboard's Done bar: a view the keyboard library moves with the keyboard's top edge. */
-const doneBars = (tree: Tree) => tree.root.findAll(isType('KeyboardStickyView'));
+/** The keyboard's Done bar: the moving view nearest its Done button. */
+const doneBars = (tree: Tree) => tree.root
+  .findAll((n) => String(n.type) === 'TouchableOpacity' && textOf(n) === COPY.keyboardDone)
+  .map((done) => nearest(done, 'Animated.View')!);
+/** How far the Done bar's top edge stands above the window's bottom edge now; 0 when it is out of sight. */
+const barTop = (tree: Tree) => DONE_BAR - (flat(doneBars(tree)[0]).transform as { translateY: number }[])[0].translateY;
 /** The part of a sheet a screen reader is held in: its card, and the Done bar while it shows. */
 const isSheetModal = (n: Node) => String(n.type) === 'View' && n.props.accessibilityViewIsModal === true;
 /** React Native's deprecated keyboard accessory, whose in-tree host RN 0.88 left showing (wbp-d3). */
@@ -129,6 +134,8 @@ const SCREEN_FRAME: Rect = [20, 794];
 const KEYBOARD_TOP = 500;
 /** The keyboard's height above the window's bottom edge, as the library reports it. */
 const KEYBOARD_HEIGHT = keyboardWindow.height - KEYBOARD_TOP;
+/** The iOS Done bar's height. */
+const DONE_BAR = 44;
 /** How far a keyboard whose top edge is at `top` covers a frame at `frame`. */
 const overlapOf = (frame: Rect, top: number) => Math.max(0, frame[0] + frame[1] - top);
 
@@ -270,10 +277,10 @@ function mountContent(tree: Tree): void {
 }
 
 /** The view inside the (first) measured frame that carries its keyboard padding: a sheet's card (its scrim is
- *  an Animated.View too), else the screen frame's only one. */
+ *  an Animated.View too), else the screen frame's one that pads (its Done bar is one too). */
 const padded = (tree: Tree) => {
   const [frame] = frames(tree);
-  return frame.findAll(isSheetModal).length > 0 ? sheetCard(tree) : frame.find((n) => String(n.type) === 'Animated.View');
+  return frame.findAll(isSheetModal).length > 0 ? sheetCard(tree) : frame.find((n) => String(n.type) === 'Animated.View' && flat(n).paddingBottom !== undefined);
 };
 /** The padding the (single) screen frame carries now. */
 const framePadding = (tree: Tree) => flat(padded(tree)).paddingBottom;
@@ -582,8 +589,9 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
         'the bar sits in the sheet’s window frame, outside the scroll view and the card, so neither a scroll nor a drag of the card moves it');
       h.eq(tree.root.find(isSheetModal).findAll((n) => n === bar).length, 1, 'the bar is inside the part of the sheet a screen reader is held in, so VoiceOver reaches Done');
       h.eq([flat(bar).position, flat(bar).left, flat(bar).right, flat(bar).bottom], ['absolute', 0, 0, 0], 'it is laid out full width on the window’s bottom edge, where the keyboard rises from');
-      h.eq(bar.props.offset, { closed: 44, opened: 0 }, 'it rides the keyboard’s top edge while it is up, and stands its own height below the window while it is down');
+      h.eq(barTop(tree), 0, 'it stands out of sight below the window while the keyboard is down');
       await keyboard(IOS, true);
+      h.eq(barTop(tree), KEYBOARD_HEIGHT + DONE_BAR, 'and on the keyboard’s top edge while it is up');
       h.eq(flat(sheetCard(tree)).paddingBottom, sheetBottomPadding(KEYBOARD_HEIGHT + 44, safe), 'the card ends above the keyboard and the bar on it, so Continue is not under the bar');
       h.ok(nearest(button(tree, COPY.flowContinue), 'ScrollView') == null, 'Continue is pinned in the card, above that padding');
       const before = Keyboard.dismissed;
@@ -627,20 +635,88 @@ export async function runKeyboardShellUiTests(h: Harness): Promise<void> {
     });
   });
 
-  await h.test('iOS: the padding counts the Done bar only as far as it has risen with the keyboard, frame by frame, on the way up and, after a blur, on the way down (gh-310)', async () => {
+  await h.test('iOS: the padding counts the whole Done bar on the keyboard’s top edge, frame by frame, on the way up and, after a blur, on the way down (gh-310)', async () => {
     const overlapWith = (keyboardHeight: number) => overlapOf(SCREEN_FRAME, keyboardWindow.height - keyboardHeight);
     await on(IOS, screenNote(), async ({ tree }) => {
       await TestRenderer.act(async () => { frames(tree)[0].props.onLayout(); noteField(tree).props.onFocus({}); });
       await TestRenderer.act(async () => { startKeyboard(KEYBOARD_HEIGHT); emitKeyboardEvent('keyboardWillShow', KEYBOARD_HEIGHT); stepKeyboard(KEYBOARD_HEIGHT / 4); });
-      h.eq(framePadding(tree), overlapWith(KEYBOARD_HEIGHT / 4 + 44 / 4), 'a quarter of the way up, the frame pads for a quarter of the keyboard and a quarter of the bar');
+      h.eq(framePadding(tree), overlapWith(KEYBOARD_HEIGHT / 4 + DONE_BAR), 'a quarter of the way up, the frame pads for a quarter of the keyboard and the bar on it');
       await TestRenderer.act(async () => { stepKeyboard(KEYBOARD_HEIGHT); endKeyboard(KEYBOARD_HEIGHT); emitKeyboardEvent('keyboardDidShow', KEYBOARD_HEIGHT); });
       h.eq(framePadding(tree), overlapWith(KEYBOARD_HEIGHT + 44), 'up, the whole keyboard and the whole bar');
       await TestRenderer.act(async () => noteField(tree).props.onBlur({}));
       await TestRenderer.act(async () => { startKeyboard(0); emitKeyboardEvent('keyboardWillHide', 0); stepKeyboard(KEYBOARD_HEIGHT / 2); });
-      h.eq([doneBars(tree).length, framePadding(tree)], [1, overlapWith(KEYBOARD_HEIGHT / 2 + 44 / 2)], 'halfway down after the blur, the bar rides down on the keyboard and the frame pads for the half of each still up');
+      h.eq([doneBars(tree).length, framePadding(tree)], [1, overlapWith(KEYBOARD_HEIGHT / 2 + DONE_BAR)], 'halfway down after the blur, the bar rides down on the keyboard and the frame pads for both');
       await TestRenderer.act(async () => { stepKeyboard(0); endKeyboard(0); emitKeyboardEvent('keyboardDidHide', 0); });
       h.eq([doneBars(tree).length, framePadding(tree)], [0, 0], 'down: no bar, no padding');
     });
+  });
+
+  await h.test('iOS: the Done bar stands on the keyboard’s top edge on every frame and never without a keyboard: brought up by a focus JS hears before the keyboard sets off or once it is rising, on the way down, under a drag and as the keyboard changes height at once, on a screen and in a sheet', async () => {
+    const surfaces: [string, () => React.ReactElement, Geometry][] = [
+      ['a screen', screenNote, { frame: SCREEN_FRAME, field: [300, 90] }],
+      ['a sheet', () => sheeted(compose()), { frame: [0, 844], field: [300, 90] }],
+    ];
+    /** The bar's top over a keyboard this tall: whole on its edge, out from below the window with its first points. */
+    const standing = (height: number) => height + Math.min(DONE_BAR, height);
+    for (const [name, element, geometry] of surfaces) {
+      for (const focus of ['before it sets off', 'as it sets off', 'a third of the way up'] as const) {
+        await on(IOS, element(), async ({ tree }) => {
+          const when = `${name}, focus heard ${focus}`;
+          const hear = (at: typeof focus) => TestRenderer.act(async () => { if (at === focus) noteField(tree).props.onFocus({}); });
+          const frame = async (height: number) => {
+            await TestRenderer.act(async () => stepKeyboard(height));
+            h.eq(barTop(tree), standing(height), `${when}: the bar is on the keyboard ${height} tall`);
+          };
+          await hear('before it sets off');
+          await TestRenderer.act(async () => { startKeyboard(KEYBOARD_HEIGHT); emitKeyboardEvent('keyboardWillShow', KEYBOARD_HEIGHT); });
+          await hear('as it sets off');
+          if (focus !== 'a third of the way up') {
+            h.eq(barTop(tree), 0, `${when}: the keyboard has set off but not moved: no bar waits for it at the top`);
+            await frame(20);
+            await frame(KEYBOARD_HEIGHT / 3);
+          } else {
+            await TestRenderer.act(async () => stepKeyboard(KEYBOARD_HEIGHT / 3));
+            await hear(focus);
+            h.eq(barTop(tree), standing(KEYBOARD_HEIGHT / 3), `${when}: the bar comes in on the keyboard where that is now`);
+          }
+          await frame(KEYBOARD_HEIGHT);
+          await TestRenderer.act(async () => { endKeyboard(KEYBOARD_HEIGHT); emitKeyboardEvent('keyboardDidShow', KEYBOARD_HEIGHT); });
+          const grown = KEYBOARD_HEIGHT + 100;
+          await TestRenderer.act(async () => startKeyboard(grown, 0));
+          h.eq(barTop(tree), standing(grown), `${when}: the emoji keyboard takes the bar with it in the frame it grows in`);
+          await TestRenderer.act(async () => { endKeyboard(grown); emitKeyboardEvent('keyboardDidShow', grown); });
+          await TestRenderer.act(async () => dragKeyboard(KEYBOARD_HEIGHT / 2));
+          h.eq(barTop(tree), standing(KEYBOARD_HEIGHT / 2), `${when}: a drag pulls the bar down with the keyboard`);
+          await TestRenderer.act(async () => noteField(tree).props.onBlur({}));
+          await TestRenderer.act(async () => { startKeyboard(0); emitKeyboardEvent('keyboardWillHide', 0); });
+          h.eq(barTop(tree), standing(KEYBOARD_HEIGHT / 2), `${when}: setting off down, the bar is still on the keyboard`);
+          await frame(KEYBOARD_HEIGHT / 3);
+          await frame(20);
+          await frame(0);
+        }, geometry);
+      }
+    }
+  });
+
+  await h.test('the shell keeps one view that moves as the keyboard sets off, on iOS only, whatever screen shows: with none, UIKit cuts away a keyboard let go low in a drag instead of gliding it down', async () => {
+    const was = Platform.OS;
+    try {
+      for (const os of ['ios', 'android'] as const) {
+        Platform.OS = os;
+        await withLauncher({ examples: true, server: () => new Promise(() => {}) }, async ({ tree }) => {
+          const escorts = tree.root.findAll(isType('KeyboardStickyView'));
+          h.eq(escorts.length, os === 'ios' ? 1 : 0, `${os}: ${os === 'ios' ? 'one' : 'none'}`);
+          for (const escort of escorts) {
+            const { width, height, display, opacity } = flat(escort);
+            h.ok(Number(width) > 0 && Number(height) > 0 && display !== 'none' && opacity !== 0, 'it is a view UIKit has to move: neither hidden nor empty');
+            h.eq(escort.props.pointerEvents, 'none', 'and it takes no touch');
+            h.ok(nearest(escort, 'ScrollView') === undefined && nearest(escort, 'Modal') === undefined, 'it belongs to the shell, not to a page that comes and goes');
+          }
+        });
+      }
+    } finally {
+      Platform.OS = was;
+    }
   });
 
   await h.test('iOS: on iOS a field’s focus reaches JS after the keyboard has set off; the bar it brings up mid-rise is padded for once the keyboard is up, on a screen and in a sheet, and the field is revealed above both (gh-310)', async () => {

@@ -86,8 +86,8 @@ export function KeyboardProvider({ children }: { children?: React.ReactNode }) {
   return React.createElement(React.Fragment, null, children);
 }
 
-/** A view the library moves with the keyboard's top edge: drawn as a host view of its own, with the
- *  props it was given. */
+/** A view the library moves as the keyboard sets off: drawn as a host view of its own, with the props
+ *  it was given. */
 export function KeyboardStickyView({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) {
   return React.createElement('KeyboardStickyView', props, children);
 }

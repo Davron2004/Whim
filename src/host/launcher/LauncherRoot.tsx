@@ -64,6 +64,7 @@ import { seedFirstRun, SeedSpec } from './seed';
 import { COPY, LEGAL_COPY, changedTitle, copyOfName, copyReadyTitle, crashFixWords, readyTitle } from './copy';
 import { ORB_DISC, ORB_TARGET, ORB_TARGET_EDGE, chromeInsetBottom } from './orb-geometry';
 import HomeScreen from './HomeScreen';
+import { KeyboardDragEscort } from './KeyboardShell';
 import { MiniAppStage, type MiniAppLaunch } from './MiniAppView';
 import DevProbeScreen from './DevProbeScreen';
 import SettingsScreen from './SettingsScreen';
@@ -4300,6 +4301,7 @@ function LauncherShell({
     <SafeAreaView edges={frameEdgesFor(base.kind, baseOnStack)} style={[styles.root, { backgroundColor: frame.background }]}>
       <StatusBar barStyle={frame.barStyle} />
       <LineRuler />
+      <KeyboardDragEscort />
       <ToastHost bottomOffset={toastOffset(base.kind)}>
         <ToastBridge api={toastRef} />
         <SheetAnchors>
