@@ -4,6 +4,51 @@ import XCTest
 // DIR comes from Config.swift, which gen.rb writes when the project is generated.
 let appBundleId = "com.anycognition.whim"
 
+// Touches through any number of points, one or more fingers, posted straight to the event synthesizer: unlike XCUITest's
+// own gestures they don't wait for the app to go idle, which a running mini-app never does. Private XCTest API, looked up
+// by name. `arg` is "x y t x y t ...": screen points and seconds from the start; "|" separates fingers.
+func touchPath(_ arg: String) -> String {
+    typealias Point = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
+    typealias InitPath = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Unmanaged<AnyObject>
+    typealias InitRecord = @convention(c) (AnyObject, Selector, NSString, Int) -> Unmanaged<AnyObject>
+    typealias Lift = @convention(c) (AnyObject, Selector, Double) -> Void
+    typealias SetSize = @convention(c) (AnyObject, Selector, CGSize) -> Void
+    typealias Done = @convention(block) (Bool, NSError?) -> Void
+    typealias Send = @convention(c) (AnyObject, Selector, AnyObject, @escaping Done) -> Void
+    func method<T>(_ c: AnyClass?, _ name: String, _ type: T.Type) -> (T, Selector)? {
+        let sel = NSSelectorFromString(name)
+        guard let m = class_getInstanceMethod(c, sel) else { return nil }
+        return (unsafeBitCast(method_getImplementation(m), to: type), sel)
+    }
+    func alloc(_ c: AnyClass) -> AnyObject { (c as AnyObject).perform(NSSelectorFromString("alloc"))!.takeUnretainedValue() }
+    guard let pathClass = NSClassFromString("XCPointerEventPath"), let recordClass = NSClassFromString("XCSynthesizedEventRecord"),
+          let (initPath, initPathSel) = method(pathClass, "initForTouchAtPoint:offset:", InitPath.self),
+          let (move, moveSel) = method(pathClass, "moveToPoint:atOffset:", Point.self),
+          let (lift, liftSel) = method(pathClass, "liftUpAtOffset:", Lift.self),
+          let (initRecord, initRecordSel) = method(recordClass, "initWithName:interfaceOrientation:", InitRecord.self),
+          let (setSize, setSizeSel) = method(recordClass, "setParentWindowSize:", SetSize.self),
+          let synthesizer = (XCUIDevice.shared as AnyObject).perform(NSSelectorFromString("eventSynthesizer"))?.takeUnretainedValue(),
+          let (send, sendSel) = method(type(of: synthesizer), "synthesizeEvent:completion:", Send.self)
+    else { return "failed: this Xcode's XCTest has no such private API" }
+    let record = initRecord(alloc(recordClass), initRecordSel, "path", 1).takeUnretainedValue()
+    setSize(record, setSizeSel, XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.size)
+    for finger in arg.split(separator: "|") {
+        let n = finger.split(separator: " ").compactMap { Double($0) }
+        guard n.count >= 6, n.count % 3 == 0 else { return "usage: path x y t x y t ... [| the next finger's points]" }
+        let path = initPath(alloc(pathClass), initPathSel, CGPoint(x: n[0], y: n[1]), n[2]).takeUnretainedValue()
+        for i in stride(from: 3, to: n.count, by: 3) { move(path, moveSel, CGPoint(x: n[i], y: n[i + 1]), n[i + 2]) }
+        lift(path, liftSel, n[n.count - 1] + 0.01)
+        _ = record.perform(NSSelectorFromString("addPointerEventPath:"), with: path)
+    }
+    let finished = DispatchSemaphore(value: 0)
+    var out = "ok"
+    send(synthesizer, sendSel, record) { ok, error in
+        if !ok || error != nil { out = "failed: \(error?.localizedDescription ?? "no reason given")" }
+        finished.signal()
+    }
+    return finished.wait(timeout: .now() + 30) == .success ? out : "failed: timed out"
+}
+
 final class DriverUITests: XCTestCase {
     var app: XCUIApplication!
     func write(_ id: String, _ s: String) { try? s.write(toFile: "\(DIR)/res-\(id).txt", atomically: true, encoding: .utf8) }
@@ -48,6 +93,7 @@ final class DriverUITests: XCTestCase {
         case "tap": coord(nums[0], nums[1]).tap()
         case "long": coord(nums[0], nums[1]).press(forDuration: nums.count > 2 ? nums[2] : 1.0)
         case "drag": coord(nums[0], nums[1]).press(forDuration: 0.1, thenDragTo: coord(nums[2], nums[3]))
+        case "path": out = touchPath(arg)
         case "type": app.typeText(arg)
         case "exists": out = find(arg).exists ? "yes" : "no"
         case "hittable":

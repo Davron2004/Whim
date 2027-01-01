@@ -136,7 +136,7 @@ cmd_cmd() {
       out=$(cat "$WORK/res-$id.txt")
       printf '%s\n' "$out"
       case $out in
-        notfound* | "unknown verb"* | usage:* | app-not-foreground* | no-snapshot*) exit 3 ;;
+        notfound* | failed* | "unknown verb"* | usage:* | app-not-foreground* | no-snapshot*) exit 3 ;;
         *) ;;
       esac
       return 0
