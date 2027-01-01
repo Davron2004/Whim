@@ -196,6 +196,7 @@ interface Stage {
   post: (web: Node, raw: string) => Promise<void>;
   /** The app's opening state is up. */
   opening: () => boolean;
+  clock: ReturnType<typeof captureTimeouts>;
 }
 
 /** The product container with no app open, one WebView waiting (its page started loading). */
@@ -212,6 +213,7 @@ async function withStage(body: (s: Stage) => Promise<void>): Promise<void> {
       webViews: () => tree.root.findAll(isHost('WebView')),
       post: async (web, raw) => { await TestRenderer.act(async () => web.props.onMessage({ nativeEvent: { data: raw } })); },
       opening: () => tree.root.findAll((n) => hostType(n) !== undefined && n.props.accessibilityRole === 'progressbar' && n.props.accessibilityLabel === COPY.appBootA11yLabel).length > 0,
+      clock,
     });
   } finally {
     await unmountScreen(tree);
@@ -609,9 +611,16 @@ export async function runRuntimeMessageAuthUiTests(h: Harness): Promise<void> {
           await post(signed('0'.repeat(32), verdict));
           h.ok(/running…/.test(state()) && dropped() === 2, `${mode}: every message is dropped and counted`);
         });
-        await withStage(async ({ tree, show, webViews }) => {
+        await withStage(async ({ tree, show, webViews, clock }) => {
           await show(launchOf(TIP));
+          h.eq(clock.count(STARTUP_DEADLINE_MS), 1, `${mode}: the startup deadline runs while the page loads`);
+          log.buffer.clear();
           await loadEnd(webViews()[0]);
+          h.eq(clock.count(STARTUP_DEADLINE_MS), 0, `${mode}: and ends with the launch`);
+          // Six seconds on the crash screen.
+          await TestRenderer.act(async () => { clock.fireWithin(STARTUP_DEADLINE_MS); });
+          h.eq(log.buffer.snapshot().filter((r) => r.message === 'mini-app failed').map((r) => (r.fields as { errorClass?: unknown }).errorClass), ['NoBridgeToken'],
+            `${mode}: so the one failure is logged once`);
           h.ok(textOf(tree.root).includes(COPY.appCrashedBody), `${mode}: a launch fails at once instead of opening forever`);
           h.ok(textOf(tree.root).includes(COPY.actionReload) && !textOf(tree.root).includes(COPY.appCrashedAskFix),
             `${mode}: a host fault offers Reload and no "${COPY.appCrashedAskFix}": there is no error of the app’s to attach`);

@@ -141,12 +141,13 @@ export async function runBootStateTests(h: Harness): Promise<void> {
 
     deadline.begin();
     clock.advanceBy(5_000);
-    deadline.begin();
+    deadline.extend();
     clock.advanceBy(5_000);
     h.eq(failures, 0, 'accepted delivery starts a fresh six-second paint allowance');
     h.eq(deadline.acceptPaint({ trusted: true, payload: { generation: 1, mountToFirstPaintMs: 25 } }, 1), true, 'trusted paint completes startup');
+    deadline.extend();
     clock.advanceBy(10_000);
-    h.eq(failures, 0, 'completed startup cannot fail later');
+    h.eq(failures, 0, 'completed startup cannot fail later, whatever delivery is acknowledged after it');
   });
 
   await h.test('boot-state: untrusted paint cannot cancel the attempted-delivery deadline', () => {
