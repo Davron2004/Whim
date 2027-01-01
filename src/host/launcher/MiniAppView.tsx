@@ -786,8 +786,8 @@ export default function MiniAppView({
       onMessage: host.onMessage,
       onLoadEnd: () => { if (slotKey !== null) deliver.current(slotKey); },
       // The realm went with its WebView: nothing it sends any more (Android follows a load error with
-      // a load end) reaches the launch, and the launch fails at once -- a page that failed while
-      // loading was never delivered into, so no startup deadline would ever fail it.
+      // a load end) reaches the launch, and the launch fails at once rather than waiting out its
+      // startup deadline.
       onGone: () => {
         log.error(CHANNELS.app, 'mini-app webview gone', { appId: engineAppId, webKey: slotKey });
         boundKey.current = null;
