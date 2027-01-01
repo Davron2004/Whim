@@ -1031,8 +1031,8 @@ interface FaceProps {
 
 /** The place's face where the place is drawn, over the card and never moving with it: it fades as the
  *  sheet leaves it and comes back as the sheet returns, and takes a tap while the sheet shrinks into it:
- *  the place's own tap, which reopens it. A press or a lift scales the place, and Android measures what
- *  is drawn, so the copy, laid out at the place's own size, is scaled uniformly from its top-left to
+ *  the place's own tap, which reopens it. Screen readers skip it: it is a copy of what is behind the
+ *  sheet. A press or a lift scales the place, and Android measures what is drawn, so the copy, laid out at the place's own size, is scaled uniformly from its top-left to
  *  what the place measures: it sits exactly on it. A face that leaves its ember to the sheet is drawn
  *  only while the sheet draws it, so the place is never seen without one. */
 function Face({ motion, ember, width, height, closing, onPress, children }: Readonly<FaceProps>) {
@@ -1046,7 +1046,7 @@ function Face({ motion, ember, width, height, closing, onPress, children }: Read
   });
   return (
     <Animated.View style={[morphStyles.at, morphStyles.fromCorner, { width, height }, style]} pointerEvents={closing ? 'auto' : 'none'}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={onPress} disabled={!closing || onPress === undefined} accessible={false} importantForAccessibility="no-hide-descendants">
+      <Pressable style={StyleSheet.absoluteFill} onPress={onPress} disabled={!closing || onPress === undefined} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         {children}
       </Pressable>
     </Animated.View>
