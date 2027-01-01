@@ -731,7 +731,7 @@ Shell motion SHALL use Reanimated with the named springs and timings of the toke
 #### Scenario: The Describe sheet carries its page out of the composer and back
 
 - **WHEN** the user taps `Make an app…`, and later closes the sheet by any route, or turns it round mid-way
-- **THEN** from a tenth of the way on, and until a tenth of the way is left, the page is seen in full on the moving card, scaled with the card's width, cut to its shape and never laid out again, and nearer the composer it cross-fades with the composer's own face
+- **THEN** from a tenth of the way on, and until a tenth of the way is left, the page is seen in full on the moving card, scaled with the card's width and cut to its shape, laid out again only to end above a keyboard that is moving, and nearer the composer it cross-fades with the composer's own face
 
 #### Scenario: A page is replaced while its sheet still grows
 

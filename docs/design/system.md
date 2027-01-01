@@ -488,8 +488,8 @@ Reanimated's `duration`/`dampingRatio` mode.
    may animate one leaf's insets and radii on the UI thread (the sheet's paint and shadow); its card moves
    by transforms and corner radii. The SDK uses FLIP. No non-uniform scale on a rounded shape or on text.
    **What moves shows its content the whole way, in and out: no blank surface ever grows, shrinks, rises
-   or falls.** A container that grows out of a place carries its real content, laid out once at its final
-   size, scaled uniformly with the shape's width, top first, and cut to the shape, so nothing draws outside
+   or falls.** A container that grows out of a place carries its real content, laid out at its final
+   size (again only as a keyboard moves), scaled uniformly with the shape's width, top first, and cut to the shape, so nothing draws outside
    it and no text rewraps. It is whole from a tenth of the way on; before that it cross-fades with the
    place's own face, which is whole while the container is not. Closing plays the same picture back, and a
    turn mid-way goes on from the frame it is on. Content cleared as its container closes stays on it until

@@ -39,8 +39,8 @@
  * - Growing from a place behind it (`anchor`, `SheetAnchor`; M6 the composer, M5 a ghost tile): it
  *   opens out of that place on `morph` and closes back into it on `smooth`, by every route, from where
  *   it is (a close mid-way turns back; a tap on the place mid-close reopens it). What moves is the card
- *   itself with its page on it, both ways (§4.3 rule 4): laid out once, at its place and final size, it
- *   is drawn scaled with the width of the shape between the place's rect and its own, from its top, and
+ *   itself with its page on it, both ways (§4.3 rule 4): laid out at its place and final size, it is
+ *   drawn scaled with the width of the shape between the place's rect and its own, from its top, and
  *   cut to that shape, corners and all (`shapeAt`, `Surface`, the two clips in `SheetFrame`). It fades
  *   in over the first tenth of the way, under the place's own face, which stays where it is and fades;
  *   closing plays the same picture back. Every part of a frame is a function of `grown`, so a turn
@@ -50,8 +50,9 @@
  *   it set out from until it ends, whatever page replaces the one it opened on, and goes on from where
  *   the place was last seen should that leave the screen meanwhile.
  * - What a frame of it costs: one commit, of one leaf's insets and corners (`Surface`: the paint and the
- *   shadow, which a transform would stretch) and of two views' transforms and corners. The page under
- *   them is not laid out again, and no view of it changes.
+ *   shadow, which a transform would stretch) and of two views' transforms and corners. The move itself
+ *   never lays the page out again, but the keyboard does: where it rises or falls during a move (M6),
+ *   the card's bottom padding follows it, and the page is laid out on each of those frames.
  * - A sheet that is up and wanted always comes to rest with its card whole at its place, whatever
  *   page, anchor, close, drag or setting changes on the way: every move is one step on the UI thread
  *   (`playEntrance`, `playExit`).
@@ -488,8 +489,9 @@ const styles = makeStyles((t) => ({
     boxShadow: t.shadows.raised,
   },
   // Two clips the card's own size make the shape: the outer one's bottom edge and corners are the
-  // shape's, the card's top edge and corners are. Neither ever changes size, so the page between them
-  // is laid out once. At rest both are square: the card keeps clear of its corners by itself.
+  // shape's, the card's top edge and corners are. Neither changes size as the sheet moves, so the move
+  // never lays the page between them out again. At rest both are square: the card keeps clear of its
+  // corners by itself.
   cut: { flexGrow: 1, flexShrink: 1, overflow: 'hidden' as const, borderCurve: 'continuous' as const, transformOrigin: 'left top' as const },
   card: { flexGrow: 1, flexShrink: 1, overflow: 'hidden' as const, borderCurve: 'continuous' as const, paddingTop: 1 },
   header: { paddingTop: SHEET_GRABBER.top },
