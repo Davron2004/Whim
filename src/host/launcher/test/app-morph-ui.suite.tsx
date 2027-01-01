@@ -81,6 +81,9 @@ async function reduceMotion(on: boolean): Promise<void> {
   await TestRenderer.act(async () => emitAccessibility('reduceMotionChanged', on));
 }
 
+/** Called on every commit, when what it drew can be read: for a frame that must never be drawn. */
+let onCommit: () => void = () => undefined;
+
 interface Rig {
   tree: Tree;
   clock: ReturnType<typeof captureTimeouts>;
@@ -98,7 +101,7 @@ async function withLauncher(body: (rig: Rig) => Promise<void>, reduced = false):
   StoreAccess.prototype.activeLaunch = async (target) => ({ app: target, source: `window.__WHIM_APP_MODULE__ = { id: "${target.id}" };`, versionId: 'g1' });
   measuring.rectOf = placeOf;
   const clock = captureTimeouts();
-  const tree = await renderScreen(<LauncherRoot deviceLocale={() => 'en-US'} />, { createNodeMock: nodeMock });
+  const tree = await renderScreen(<React.Profiler id="launcher" onRender={() => onCommit()}><LauncherRoot deviceLocale={() => 'en-US'} /></React.Profiler>, { createNodeMock: nodeMock });
   try {
     await reduceMotion(reduced);
     await waitFor(() => tree.root.findAllByType(HomeScreen).length === 1 && tree.root.findByType(HomeScreen).props.apps.length === 2, 'Home with both apps');
@@ -107,6 +110,7 @@ async function withLauncher(body: (rig: Rig) => Promise<void>, reduced = false):
     await reduceMotion(false);
     await unmountScreen(tree);
     clock.restore();
+    onCommit = () => undefined;
     measuring.rectOf = null;
     StoreAccess.prototype.activeLaunch = activeLaunch;
   }
@@ -1298,6 +1302,47 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
       Object.assign(Platform, before);
       resetKeyboard();
     }
+  });
+
+  await h.test('M3: an app that dies while it goes back into its tile, painted or not, ends the close at once: no commit ever draws the crash screen over Home; one that had crashed before is left with that screen up until Home is there', async () => {
+    const crash = (tree: Tree) => ({ nativeEvent: { data: signed(boundWebView(tree), { kind: 'error', trusted: true, payload: { where: 'render', name: 'LedgerError' } }) } });
+    const deaths: Record<string, (tree: Tree) => void> = {
+      'a fatal error': (tree) => boundWebView(tree).props.onMessage(crash(tree)),
+      'its process gone (Android)': (tree) => boundWebView(tree).props.onRenderProcessGone({ nativeEvent: { didCrash: true } }),
+      'its process gone (iOS)': (tree) => boundWebView(tree).props.onContentProcessDidTerminate({ nativeEvent: {} }),
+    };
+    for (const [how, die] of Object.entries(deaths)) {
+      for (const painted of [true, false]) {
+        for (const finger of [false, true]) {
+          await withLauncher(async ({ tree }) => {
+            const name = `${how}, ${painted ? 'painted' : 'unpainted'}${finger ? ', a finger on it' : ''}`;
+            await tapTile(tree, 'Timer');
+            if (painted) await paint(tree);
+            else await deliver(tree);
+            const release = holdAnimations();
+            await shrinkTo(tree, 0.5);
+            if (finger) await putDown(touchAt(tree, ...shapeCentre(tree)) as Node);
+            const drawn: string[] = [];
+            onCommit = () => { if (crashed(tree)) drawn.push('crash screen'); else if (!homeShown(tree)) drawn.push('no Home'); };
+            await TestRenderer.act(async () => die(tree));
+            h.eq(drawn, [], `${name}: nothing but Home is ever drawn in its place`);
+            h.ok(!appOpen(tree) && homeShown(tree), `${name}: and the launch has ended on Home, its spring cut short`);
+            await TestRenderer.act(async () => release());
+          });
+        }
+      }
+    }
+    await withLauncher(async ({ tree }) => {
+      await tapTile(tree, 'Timer');
+      await paint(tree);
+      await TestRenderer.act(async () => boundWebView(tree).props.onMessage(crash(tree)));
+      h.ok(crashed(tree), 'an open app that crashes shows the crash screen');
+      let blank = 0;
+      onCommit = () => { if (!crashed(tree) && !homeShown(tree)) blank += 1; };
+      await TestRenderer.act(async () => { hardwareBack(); });
+      await settle();
+      h.ok(blank === 0 && !appOpen(tree) && homeShown(tree), `left, it is the crash screen until Home is there (${blank} blank commits)`);
+    });
   });
 
 }
