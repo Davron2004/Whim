@@ -608,6 +608,25 @@ While a change to an open app is being made the app SHALL stay open on its curre
 - **WHEN** that toast has gone and the person opens the Whim sheet
 - **THEN** a "Your copy of Pour Timer is ready · Open" row shows, and tapping it opens the copy
 
+### Requirement: Home comes back where it was left
+
+Home SHALL come back at the scroll position and with the search words it was left with, from its first drawn frame and with no scroll to be seen, however the person returns to it: closing an app, History, Settings, a report, a sheet or a full screen. The position SHALL be kept for the life of the process only, never saved. It SHALL stop at the grid's end when the grid has got shorter, and SHALL be given up for the top at another text size or window width. The tile an app goes back into, and the tile of a run, or of the app it made, while its sheet is open, SHALL be in view: when the grid no longer has it there Home SHALL scroll to it at once, without animation, and a search that hides it SHALL end.
+
+#### Scenario: Closing an app opened far down the grid
+
+- **WHEN** the person scrolls Home, opens an app from a tile there and closes it
+- **THEN** the app shrinks into that same tile, where it was on the screen
+
+#### Scenario: The tile has moved out of view
+
+- **WHEN** an app is closed whose tile is not in view at the kept position, such as one opened by a link, or moved by apps made or deleted meanwhile
+- **THEN** Home is drawn scrolled to that tile and the app shrinks into it, rather than fading
+
+#### Scenario: Apps deleted meanwhile
+
+- **WHEN** the grid is now too short for the position Home was left at
+- **THEN** Home shows the grid's end, with no empty space under it
+
 ### Requirement: Opening an app grows out of its tile and waits for the realm's paint
 
 Opening a ready tile SHALL grow the app out of the tile to the screen and closing SHALL shrink it back, and what moves SHALL show its content the whole way: the app's live page, or, where there is none yet, the stand-in (the app's icon on its `bg`), never an empty surface. Home SHALL dim under the moving app by the sheets' `scrim` exactly as far as the app is out of its tile, SHALL never be dimmed twice over by a sheet closing above it, and SHALL NOT be left dim however the move ends; with no tile to move from, and under Reduce Motion, it SHALL NOT dim.

@@ -64,6 +64,7 @@ import { seedFirstRun, SeedSpec } from './seed';
 import { COPY, LEGAL_COPY, changedTitle, copyOfName, copyReadyTitle, crashFixWords, readyTitle } from './copy';
 import { ORB_DISC, ORB_TARGET, ORB_TARGET_EDGE, chromeInsetBottom } from './orb-geometry';
 import HomeScreen from './HomeScreen';
+import { homeTop } from './HomeScroll';
 import { KeyboardDragEscort } from './KeyboardShell';
 import { MiniAppStage, type MiniAppLaunch } from './MiniAppView';
 import DevProbeScreen from './DevProbeScreen';
@@ -103,7 +104,7 @@ import { devLogOverlayEnabled } from './dev-log-view';
 import { repairAttemptsIn, runTimelineDevModeEnabled } from './run-timeline-view';
 import { HomeSkeleton } from './HomeSkeleton';
 import { COMPOSER_ANCHOR, toastClearance } from './ComposerBar';
-import { SheetAnchors, tileAnchor } from '../ui/SheetAnchor';
+import { appAnchor, SheetAnchors, tileAnchor } from '../ui/SheetAnchor';
 import { useHomeLive } from './use-home-live';
 import type { LiveAttemptView, LiveView } from './home-live';
 import { createRunLight, lightArrived, lightReleased, type RunLight } from './run-light';
@@ -1034,6 +1035,8 @@ function LauncherShell({
   // M17: the grid rises in the first time it shows after launch, not on every return to Home, and
   // not under the launch screen: it waits for that to have faded (M27).
   const gridAppeared = useRef(false);
+  // Where the person left Home, which goes once an app or a full screen covers it. For this process only.
+  const [homePlace] = useState(homeTop);
   /** The description on screen was begun from the composer, which the sheet grows out of (M6). */
   const composerBegun = useRef(false);
   const [launchCovered, setLaunchCovered] = useState(true);
@@ -4026,10 +4029,20 @@ function LauncherShell({
     );
   };
 
+  /** The tile Home has in view whatever its scroll position: the one the app being left goes back into
+   *  (M3); under the making sheet, its run's (M5), then the app's it has made. */
+  const homeShows = (): string | undefined => {
+    if (running !== null) return morphNow?.leaving === true ? appAnchor(running.app.id) : undefined;
+    if (screen.kind === 'making' && screen.runId != null) return tileAnchor(screen.runId);
+    return screen.kind === 'ready' ? appAnchor(screen.app.id) : undefined;
+  };
+
   const renderHome = (): React.ReactNode => (
     <HomeScreen
       firstAppearance={!gridAppeared.current}
       covered={launchCovered}
+      place={homePlace}
+      show={homeShows()}
       onAppeared={() => {
         gridAppeared.current = true;
       }}
