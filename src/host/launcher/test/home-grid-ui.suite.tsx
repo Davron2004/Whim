@@ -9,6 +9,7 @@ import TestRenderer from 'react-test-renderer';
 import { Harness } from './harness';
 import { changeFrom, sharerOf } from './change-rig';
 import { COPY, makingStallLine } from '../copy';
+import { OlderAttemptsSheet } from '../OlderAttemptsSheet';
 import { PendingBuildStore, type PendingBuildRecord } from '../pending-builds';
 import { createMemoryStore, MapKVBackend } from '../../version-store';
 import { AppIndex, type InstalledApp } from '../app-index';
@@ -29,7 +30,7 @@ import { EMBER_PATH } from '../../../design/icons/ember';
 import { squirclePath } from '../../../design/icons/squircle';
 import { mixHex } from '../../../design/tints';
 import { Share, StyleSheet, accessibilitySettings, setColorScheme, windowMetrics } from './native-host';
-import { animations, frameStyles, isStep } from './native-reanimated';
+import { animations, elapseSprings, frameStyles, holdAnimations, isStep } from './native-reanimated';
 import { captureTimeouts, press, renderScreen, screenReaderElement, textOf, unmountScreen, hostType } from './react-screen';
 import {
   CELL_RECT, STATUS_BAR_OFFSET, chooseRow, longPress, menuCard, menuLabels, menuRows, pressToastAction, renderHome, settle, sheetRows, sheetTitled,
@@ -578,6 +579,21 @@ export async function runHomeGridUiTests(h: Harness): Promise<void> {
       h.ok(rows.some((r) => r.startsWith('Dice roller game')) && rows.some((r) => r.startsWith('Plant watering tracker')), `the list names both (${rows.join(' | ')})`);
       await press(sheetRows(tree, COPY.olderTitle).find((r) => String(r.props.accessibilityLabel).startsWith('Plant'))!);
       h.eq(pages, ['o2'], 'a row opens that attempt');
+    } finally { await unmountScreen(tree); }
+  });
+
+  await h.test('older attempts: a list that empties closes the sheet, which leaves with its rows still on it', async () => {
+    await resetPhone();
+    const sheet = (list: PendingBuildRecord[]) => <OlderAttemptsSheet visible attempts={list} onOpen={() => {}} onClose={() => {}} />;
+    const tree = await renderScreen(sheet(attempts([{ id: 'o1', prompt: 'A dice roller game', state: 'failed', age: 2 * DAY }])));
+    const release = holdAnimations();
+    try {
+      await TestRenderer.act(async () => tree.update(sheet([])));
+      for (let i = 0; i < 6; i++) await TestRenderer.act(async () => elapseSprings(16));
+      const rows = sheetRows(tree, COPY.olderTitle).map((r) => String(r.props.accessibilityLabel));
+      h.ok(rows.some((r) => r.startsWith('Dice roller game')), `still listed on the way out (${rows.join(' | ')})`);
+      await TestRenderer.act(async () => release());
+      h.eq(tree.root.findAll((n) => hostType(n) === 'Modal').length, 0, 'and then gone');
     } finally { await unmountScreen(tree); }
   });
 
