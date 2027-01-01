@@ -14,7 +14,8 @@
  * and Undo plays it back (M18); a delivered ghost turning into its tile (M4) is the tile's own.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { ScrollView, Share, useWindowDimensions, View } from 'react-native';
+import { Share, useWindowDimensions, View } from 'react-native';
+import type { ViewInstance } from 'react-native';
 import { LAYOUT, SPACE } from '../../design/tokens';
 import { haptics } from '../haptics';
 import { log } from '../logging';
@@ -45,6 +46,7 @@ import { sharesDataWith } from './history-logic';
 import { cellKey, cellName, composeGrid, searchCells, SEARCH_FROM_APPS, type GridCell } from './grid-composition';
 import { PROTOCOL_LEVEL } from './wire-headers';
 import { HomeHeader } from './HomeHeader';
+import { homeTop, HomeScroll, keepPlace, placeAt, type GridSize, type HomePlace } from './HomeScroll';
 import { OlderAttemptsSheet } from './OlderAttemptsSheet';
 import type { PendingBuildRecord } from './pending-builds';
 import type { PendingPurgeStore } from './pending-purge';
@@ -125,6 +127,13 @@ export interface HomeScreenProps {
    *  the grid is simply there. */
   firstAppearance?: boolean;
   onAppeared?: () => void;
+  /** Where Home was left, kept by the shell while Home is not drawn: it comes back there. Omitted: it
+   *  starts at its top, and nothing is kept. */
+  place?: HomePlace;
+  /** The place (`SheetAnchor`) Home is to have in view: the tile an app goes back into, or the one a run's
+   *  sheet does. Home scrolls to it, at once, when the grid no longer has it in view, and a search that
+   *  hides it ends. */
+  show?: string;
   /** The native launch screen still covers Home: a first appearance waits until it has gone. */
   covered?: boolean;
 }
@@ -199,11 +208,16 @@ function placesOf(cell: GridCell, live: PendingBuildRecord | undefined): readonl
  * under it, move in view. A cell that arrives later settles its row as it appears, at once: a name
  * reporting once the grid shows that changes its row's block waits for a commit drawn with the tiles'
  * reflow off (`quiet`), then lands, so only an arrival or a departure itself moves the tiles. A name
+ * The lines known when Home was last taken down hold from the first frame (`HomePlace`). A name
  * that never reports holds the grid back for `LABEL_MEASURE_BUDGET_MS` at most, then it shows anyway.
  */
-function useRowLabels(cells: readonly GridCell[], layout: GridLayout, fontScale: number) {
-  const [labels, setLabels] = useState<LabelLines>(() => freshLabels(fontScale));
+function useRowLabels(cells: readonly GridCell[], layout: GridLayout, size: GridSize, place: HomePlace) {
+  const { fontScale } = size;
   const labelCells: LabelCell[] = cells.map((cell) => ({ key: cellKey(cell), named: drawsName(tileName(cell)) }));
+  const [labels, setLabels] = useState<LabelLines>(() => {
+    const { lines } = placeAt(place, size);
+    return { ...freshLabels(fontScale), lines, shown: labelsMeasured(labelCells, lines) };
+  });
   const measured = labels.fontScale === fontScale ? labels.lines : {};
   const measure = (key: string, lines: number) =>
     setLabels((was) => {
@@ -215,6 +229,10 @@ function useRowLabels(cells: readonly GridCell[], layout: GridLayout, fontScale:
       if (current.waiting !== null || (current.shown && moves)) return { ...current, waiting: next };
       return { ...current, lines: next, shown: current.shown || labelsMeasured(labelCells, next) };
     });
+  useEffect(() => {
+    if (labels.fontScale === fontScale) keepPlace(place, size, { lines: labels.waiting ?? labels.lines });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [labels, place, fontScale, size.width]);
   const quiet = labels.fontScale === fontScale && labels.waiting !== null;
   // The commit with the reflow off has been drawn: the waiting lines land.
   useEffect(() => {
@@ -326,6 +344,22 @@ function useDepartures() {
   };
 }
 
+/** The search over the grid, from 13 apps, and the cells it leaves. Its words come back with Home
+ *  (`HomePlace`), so the tile an app was opened from is where it was; they go when they hide the one
+ *  Home is to `show`. */
+function useGridSearch(all: GridCell[], place: HomePlace, show: string | undefined) {
+  const [query, setQuery] = useState(place.query);
+  useEffect(() => {
+    place.query = query;
+  }, [place, query]);
+  const searching = all.filter((c) => c.kind === 'app').length >= SEARCH_FROM_APPS;
+  const found = searching ? searchCells(all, query) : all;
+  const holdsShown = (cell: GridCell) => show !== undefined && placesOf(cell, attemptOf(cell)).includes(show);
+  const hidesShown = all.some(holdsShown) && !found.some(holdsShown);
+  if (hidesShown) setQuery('');
+  return { searching, query, setQuery, cells: hidesShown ? all : found };
+}
+
 export default function HomeScreen({
   apps,
   pending,
@@ -360,13 +394,18 @@ export default function HomeScreen({
   firstAppearance = false,
   onAppeared,
   covered = false,
+  place: kept,
+  show,
 }: Readonly<HomeScreenProps>) {
   const t = useTokens();
   const s = styles(t);
   const toast = useToast();
   const { width, fontScale } = useWindowDimensions();
   const layout = gridLayout(width, t);
-  const [query, setQuery] = useState('');
+  const [ownPlace] = useState(homeTop);
+  const place = kept ?? ownPlace;
+  const size: GridSize = { width, fontScale };
+  const grid = useRef<ViewInstance>(null);
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const [copying, setCopying] = useState<{ app: InstalledApp; open: boolean } | null>(null);
   const [customizing, setCustomizing] = useState<{ id: string; open: boolean } | null>(null);
@@ -382,13 +421,11 @@ export default function HomeScreen({
     deletedApps: departures.hidden(apps, purges),
     discardedAttempts: new Set((pending ?? []).filter((r) => purges?.hidesAttempt(r)).map((r) => r.id)),
   });
-  const appCount = all.filter((c) => c.kind === 'app').length;
-  const searching = appCount >= SEARCH_FROM_APPS;
-  const cells = searching ? searchCells(all, query) : all;
+  const { searching, query, setQuery, cells } = useGridSearch(all, place, show);
   const olderRecs = all.flatMap((c) => (c.kind === 'older' ? c.recs : []));
   const customized = customizing ? (apps.find((a) => a.id === customizing.id) ?? null) : null;
 
-  const labels = useRowLabels(cells, layout, fontScale);
+  const labels = useRowLabels(cells, layout, size, place);
   const reflows = useGridReflows(labels);
   const entrance = useGridEntrance({ first: firstAppearance, shown: labels.shown, covered, keys: cells.map(cellKey), reduceMotion: t.reduceMotion, onAppeared });
 
@@ -525,7 +562,7 @@ export default function HomeScreen({
 
   const renderCell = (cell: GridCell, index: number) => {
     const { tint, icon } = tileOfCell(cell);
-    const live = cell.kind === 'attempt' ? cell.rec : attemptOf(cell);
+    const live = attemptOf(cell);
     const busy = cell.kind === 'app' && isAppBusy(appBusy, cell.app.id);
     const key = cellKey(cell);
     return (
@@ -572,7 +609,7 @@ export default function HomeScreen({
           was first laid out at, so a size changed while Home shows left the composer's words cut in
           half and the title in a box too small for it. Built again, each text fits the new size.
           Home's own state is above this and survives (the search words, an open menu or sheet); the
-          grid's scroll position and the search field's focus start again. */}
+          grid's scroll position, whose rows are others now, and the search field's focus start again. */}
       <React.Fragment key={fontScale}>
         <HomeHeader onSettings={onSettings} onOpenDevProbe={onOpenDevProbe} />
         {offline ? (
@@ -586,7 +623,7 @@ export default function HomeScreen({
           </View>
         ) : null}
         <View style={s.listArea}>
-          <ScrollView contentContainerStyle={empty ? s.empty : undefined} keyboardShouldPersistTaps="handled">
+          <HomeScroll place={place} size={size} show={show} grid={grid} shown={labels.shown} settled={reflows} contentContainerStyle={empty ? s.empty : undefined}>
             {empty ? (
               <>
                 <Ember size={128} state="working" activity={RESTING_ACTIVITY} />
@@ -603,7 +640,7 @@ export default function HomeScreen({
                 </View>
               </>
             ) : (
-              <View style={[layout.kind === 'grid' ? s.grid : s.list, s.gridEnd, gridFrame, labels.shown ? null : s.unmeasured]}>
+              <View ref={grid} collapsable={false} style={[layout.kind === 'grid' ? s.grid : s.list, s.gridEnd, gridFrame, labels.shown ? null : s.unmeasured]}>
                 {cells.map((cell, index) => renderCell(cell, index))}
                 {cells.length === 0 ? (
                   <Text type="callout" color="text-2">
@@ -612,7 +649,7 @@ export default function HomeScreen({
                 ) : null}
               </View>
             )}
-          </ScrollView>
+          </HomeScroll>
           <ScrollEdgeFade edge="top" />
           <ScrollEdgeFade edge="bottom" />
         </View>

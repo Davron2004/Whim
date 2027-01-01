@@ -11,7 +11,7 @@
  * root's; both fill the window on both platforms, so the two agree), draws a copy of what the place
  * shows (`face`) where it is, never moving, and grows its card from there (`Sheet`).
  */
-import React, { createContext, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import type { LayoutChangeEvent, View, ViewInstance } from 'react-native';
 import { measure, useAnimatedRef } from 'react-native-reanimated';
 import { createSynchronizable, isRNRuntime, scheduleOnUI, type FixedSynchronizable } from 'react-native-worklets';
@@ -165,6 +165,12 @@ const nothing = () => undefined;
 export function useAnchorEntry(name: string | undefined): SheetAnchorEntry | undefined {
   const anchors = useContext(AnchorsContext);
   return useSyncExternalStore(anchors?.subscribe ?? none, anchors && name !== undefined ? () => anchors.get(name) : nothing);
+}
+
+/** Finds the view on a place, by its name, for the JS thread to measure; `null` while there is none. */
+export function usePlaceView(): (name: string) => ViewInstance | null {
+  const anchors = useContext(AnchorsContext);
+  return useCallback((name: string) => anchors?.get(name)?.ref.ref.current ?? null, [anchors]);
 }
 
 /** What `place` measures, or `null`, also while it is on no view (the composer has no ember place,
