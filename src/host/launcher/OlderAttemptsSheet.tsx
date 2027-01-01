@@ -4,7 +4,7 @@
  * what became of it. Tapping a row opens that attempt's page, as its own tile would have. Discarding
  * them all is the tile's menu.
  */
-import React from 'react';
+import React, { useRef } from 'react';
 import { StyleSheet } from 'react-native';
 import { LAYOUT } from '../../design/tokens';
 import { GroupedRow, GroupedSection } from '../ui/GroupedList';
@@ -27,11 +27,14 @@ const styles = StyleSheet.create({
 });
 
 export function OlderAttemptsSheet({ attempts, visible, onOpen, onClose }: Readonly<OlderAttemptsSheetProps>) {
+  // The last ones listed: a list that empties closes the sheet, which leaves with its rows on it.
+  const last = useRef(attempts);
+  if (attempts.length > 0) last.current = attempts;
   return (
     <Sheet visible={visible && attempts.length > 0} onClose={onClose} title={COPY.olderTitle} detent="fit">
       <KeyboardShell host="sheet" contentContainerStyle={styles.content}>
         <GroupedSection on="sheet">
-          {attempts.map((rec) => (
+          {last.current.map((rec) => (
             <GroupedRow
               key={rec.id}
               title={attemptName(rec)}
