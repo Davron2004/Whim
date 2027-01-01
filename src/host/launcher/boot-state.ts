@@ -84,7 +84,8 @@ export function paintAccepted(frame: PaintFrame | null | undefined, boundGenerat
     && paintMs >= 0;
 }
 
-/** Six seconds from an attempted source delivery, or from its accepted-delivery acknowledgement. */
+/** Six seconds from the open while the page loads, again from an attempted source delivery, and again from
+ *  its accepted-delivery acknowledgement. */
 export const STARTUP_DEADLINE_MS = 6_000;
 
 /** Injected timer seam for deterministic Node tests; production uses the platform timers below. */

@@ -2,7 +2,7 @@
  * back-policy Node suite (task 2.2, from back-policy.spec.md). The pure guaranteed-exit
  * machine: depth-0 exit, pop-forwarding, the unhandled-press window + double-back escape,
  * inflated-depth claims, slow-but-cooperative apps, generation fencing, fresh-realm reset,
- * no-realm ignore. Every numbered case maps to a spec scenario.
+ * no-realm exit. Every numbered case maps to a spec scenario.
  */
 
 import { Harness } from './harness';
@@ -109,10 +109,10 @@ export async function runBackPolicyTests(h: Harness): Promise<void> {
     h.eq(p.backPress(), 'exit', 'fresh realm exits at root');
   });
 
-  // §12 no realm bound → ignore (the launcher owns that press)
-  await h.test('back-policy §12 no realm bound → ignore', async () => {
+  // §12 no realm bound → exit (the app is still opening, or was refused)
+  await h.test('back-policy §12 no realm bound → exit', async () => {
     const p = new BackPolicy();
-    h.eq(p.backPress(), 'ignore', 'unbound back press is ignored');
+    h.eq(p.backPress(), 'exit', 'an unbound back press leaves the app');
   });
 
   // §13 a host sheet takes back first (mini-app-back-navigation delta)

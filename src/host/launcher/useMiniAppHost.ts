@@ -210,6 +210,9 @@ export interface MiniAppHost {
   /** The WebView's `onLoadEnd`, for a caller that renders it with the host: the WebView's token,
    *  handed to its page at every load end (its load starts are never an input). */
   onLoadEnd: () => void;
+  /** The launch of `engineAppId` has its WebView, whose page still loads: the startup deadline runs from
+   *  now, and again from the delivery, so a page that neither loads nor fails ends the wait too. */
+  awaitPage: (engineAppId: string) => void;
   /** Launch a host record by bundle SOURCE (#5 D3) — the product path, and (review fix F3) the
    *  dev probe's fixture buttons too, both reading the same real bundle text rather than a
    *  page-side deliver-by-name lookup. */
@@ -357,6 +360,11 @@ export function useMiniAppHost(opts: UseMiniAppHostOptions): MiniAppHost {
     control(js);
   }, [bind, control]);
 
+  const awaitPage = useCallback((id: string) => {
+    engineId.current = id;
+    startupDeadline.current.begin();
+  }, []);
+
   const deliverBySource = useCallback((record: AppRecord, source: string, engineAppId?: string, theme?: object) => {
     const id = engineAppId ?? record.appId;
     // A later launch replaces one still waiting for the page.
@@ -489,21 +497,18 @@ export function useMiniAppHost(opts: UseMiniAppHostOptions): MiniAppHost {
 
   // ── Android system back (#5 D4 — the guaranteed-exit wiring) ────────────────
   // The pure policy decides; the host acts. `forward` posts a nav-back and arms the unhandled-
-  // press window; `exit` leaves to the launcher; `ignore` (no realm) lets the OS handle back.
+  // press window; `exit` leaves to the launcher. No press falls through to the OS, which would leave Whim.
   useEffect(() => {
-    const onBack = (): boolean => {
+    const onBack = (): void => {
       const action = policy.current.backPress(overlayOpenRef.current);
-      if (action === 'close-overlay') { onCloseOverlayRef.current?.(); return true; }
-      if (action === 'forward') {
+      if (action === 'close-overlay') onCloseOverlayRef.current?.();
+      else if (action === 'forward') {
         control('window.__whimControl.navBack()');
         if (popTimer.current) clearTimeout(popTimer.current);
         popTimer.current = setTimeout(() => { policy.current.timeout(); }, UNHANDLED_PRESS_WINDOW_MS);
-        return true; // handled — do not exit
-      }
-      if (action === 'exit') { exit(); return true; }
-      return false; // ignore → default back (no realm bound)
+      } else exit();
     };
-    const sub = BackHandler.addEventListener('hardwareBackPress', onBack);
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { onBack(); return true; });
     return () => {
       sub.remove();
       if (popTimer.current) { clearTimeout(popTimer.current); popTimer.current = null; }
@@ -523,6 +528,7 @@ export function useMiniAppHost(opts: UseMiniAppHostOptions): MiniAppHost {
     state: s,
     onMessage,
     onLoadEnd,
+    awaitPage,
     deliverBySource,
     control,
     exit,
