@@ -252,6 +252,11 @@ The SDK SHALL play its motion with the springs of the token module, compiled at 
 - **WHEN** a `Modal` opens with `reduceMotion: false` and again with `reduceMotion: true`
 - **THEN** the first SHALL produce a running slide animation and the second only a cross-fade
 
+#### Scenario: A Modal is dragged by its whole top strip
+
+- **WHEN** a finger goes down on the grabber of an open `Modal`, beside it, or on its title, and moves down
+- **THEN** the sheet SHALL follow the finger, the same wherever on the strip it went down
+
 #### Scenario: A Modal leaves with its content on it
 
 - **WHEN** an app clears what a `Modal` shows in the same step that sets `visible` to `false`

@@ -1102,6 +1102,8 @@ export function Modal({ visible, title, onClose, children }: ModalProps) {
           width: `${GRABBER.width}px`,
           height: `${GRABBER.height}px`,
           marginLeft: `-${GRABBER.width / 2}px`,
+          // It lies over the head, which has the drag: a finger on it is a finger on the head.
+          pointerEvents: 'none',
           borderRadius: radius('full'),
           background: color('fill-strong'),
         },
