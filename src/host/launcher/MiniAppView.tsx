@@ -16,7 +16,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { findNodeHandle, Platform, StyleSheet, View } from 'react-native';
 import type { ViewInstance } from 'react-native';
-import Animated, { useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
+import Animated, { cancelAnimation, makeMutable, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from '../webview';
@@ -24,8 +24,6 @@ import WhimWebView from '../../native/NativeWhimWebView';
 import type { AppRecord } from '../bridge';
 import { RUNTIME_HTML } from '../../runtime/generated/runtime-html';
 import { LAYOUT, SPACE } from '../../design/tokens';
-import { TilePlate } from '../ui/AppTile';
-import { TILE, TILE_SIDE } from '../ui/AppTile-geometry';
 import { timing } from '../ui/motion';
 import { appAnchor, placeIn, useAnchorEntry, usePlace, type PlaceRef } from '../ui/SheetAnchor';
 import { Button } from '../ui/Button';
@@ -44,7 +42,10 @@ import { useSystemBack } from './use-system-back';
 import { useKeyboardInset } from './KeyboardShell';
 import { padsWebViewForKeyboard } from './keyboard-shell';
 import { COPY } from './copy';
-import { miniAppSurface, OPENING_LABEL_AFTER_MS, OPENING_REVEAL_CAP_MS, openingLook, type OpeningLook } from './boot-state';
+import { miniAppSurface, OPENING_LABEL_AFTER_MS } from './boot-state';
+import { AppClip, type AppShape } from './AppClip';
+import { AppStandIn } from './AppStandIn';
+import { closeLanded, closeWithin, handOver, shapeOf, type TileAt } from './app-shape';
 import {
   EMPTY_POOL,
   launchFailed,
@@ -106,15 +107,17 @@ export interface MiniAppLaunch {
 }
 
 /**
- * Opening and closing between Home and the screen (system.md §4.4 M2, M3). The app's `bg` grows out of
- * its tile (`appAnchor`, measured on the UI thread) to the screen on `morph`, moved by transforms only
- * (`BgShape`: two stretched bars and four corner discs), with the tint a tile-sized plate where the tile is; leaving, the
- * page is covered first (`fade-out`) and the `bg` shrinks back into the tile on `smooth`, the plate
- * fading back in there. The launcher draws Home under the app while either runs (`homeUnder`), never
- * over its page: Home is added only once the page is covered, and goes once the `bg` covers the screen.
- * Meanwhile the `bg` takes every touch inside it and Home only those outside it (§4.3 rule 2): one
+ * Opening and closing between Home and the screen (system.md §4.4 M2, M3). What moves shows its content
+ * the whole way (§4.3 rule 4): the app's page itself, at its full layout, scaled evenly and cut to a
+ * rounded shape (`AppClip`) that grows out of the app's tile (`appAnchor`, measured on the UI thread) on
+ * `morph` and goes back into it on `smooth`. Until the page has painted, the stand-in (`AppStandIn`)
+ * shows over it, and it comes back over the last of the way into the tile. The page is never covered,
+ * reset or resized on the way out, and its realm ends only once it is in its tile (`onClosed`). The
+ * launcher draws Home under the app while either runs (`homeUnder`), and takes it away once the app
+ * covers the screen.
+ * Meanwhile the app takes every touch inside its shape and Home only those outside it (§4.3 rule 2): one
  * inside it does nothing while the app comes out, and turns it back out while it goes back in.
- * Under Reduce Motion the `bg` keeps the screen's size and cross-fades over Home instead.
+ * Under Reduce Motion the app keeps the screen's size and cross-fades over Home instead.
  */
 export interface AppMorph {
   /** The person tapped its tile: it grows out of it. Else it is on the screen from the start. */
@@ -124,13 +127,11 @@ export interface AppMorph {
   /** The person is leaving the app: back into its tile, from wherever it has got to. False again
    *  (its tile tapped mid-way) reopens it from there. */
   leaving: boolean;
-  /** The app's `bg` covers the screen: Home under it can go. */
+  /** The app covers the screen: Home under it can go. */
   onCovered: () => void;
-  /** Leaving, the page is covered: Home can be drawn under the app. */
-  onVeiled: () => void;
   /** Leaving, the app is back in its tile (or has faded, with no tile to go into): the launch ends. */
   onClosed: () => void;
-  /** Leaving, a touch on the app's `bg`: it turns back out from where it is (M3 "Reopening retargets"). */
+  /** Leaving, a tap on the app: it turns back out from where it is (M3 "Reopening retargets"). */
   onReopen: () => void;
 }
 
@@ -142,8 +143,8 @@ export interface MiniAppStageProps {
   onFrame: (pinned: ShellTokens | null) => void;
   /** A full screen of the launcher's covers the open app: a screen reader reads that one only. */
   covered?: boolean;
-  /** The screen the launcher shows: drawn under the open app's layers and over its page, so Home can
-   *  sit under an app growing out of it or shrinking back into it (`AppMorph`). */
+  /** The screen the launcher shows, drawn under the WebViews, so Home can sit under an app growing out
+   *  of it or shrinking back into it (`AppMorph`). */
   children?: React.ReactNode;
 }
 
@@ -166,7 +167,12 @@ function openingOf(launch: MiniAppLaunch | null): string | null {
   return launch === null ? null : `${launch.installedApp.id}@${launch.tappedAt}`;
 }
 
-/** The container: the pool's WebViews, and the open app's `MiniAppView` over its own. */
+/** Where a launch's app is as it mounts: on its tile, or the whole stage. Made here and not in its
+ *  `MiniAppView`, for the WebView's slot moves with it. */
+const shapeFor = (fromTile: boolean): AppShape => ({ grown: makeMutable(fromTile ? 0 : 1), tileAt: makeMutable<TileAt | null>(null), revealed: makeMutable(false) });
+
+/** The container: the launcher's screen, the pool's WebViews over it, and the open app's `MiniAppView`
+ *  over its own. */
 export function MiniAppStage({ launch, onFrame, covered = false, children }: Readonly<MiniAppStageProps>) {
   const tokens = useTokens();
   // An open app's area keeps the settings it was delivered with (app-launcher "Settings changed
@@ -273,17 +279,31 @@ export function MiniAppStage({ launch, onFrame, covered = false, children }: Rea
 
   const open = launch !== null && !switching && pool.launch !== null;
   const homeUnder = open && launch.morph?.homeUnder === true;
+  const leaving = open && launch.morph?.leaving === true;
+  const fromTile = launch?.morph?.fromTile === true;
+  // One shape per launch, for its whole life.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const shape = useMemo(() => shapeFor(fromTile), [pool.launch]);
+  // The page keeps its height while it goes back into its tile, though the keyboard goes meanwhile.
+  const bottom = useRef(keyboard);
+  if (!leaving) bottom.current = keyboard;
   return (
     <View
       ref={setFrame}
       collapsable={false}
-      style={open ? [styles.root, { backgroundColor: bg, paddingBottom: keyboard }] : styles.root}
+      style={open ? [styles.root, { backgroundColor: bg }] : styles.root}
       accessibilityElementsHidden={covered}
       importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}
     >
+      {/* Always under the WebViews, in one place: an app comes out of Home and goes back into it over it,
+          and no native view ever changes its place among its siblings for that. With no app open only
+          the waiting WebView is above, unseen and untouchable. */}
+      <View style={homeUnder ? [styles.layer, { top: -top }] : styles.layer} pointerEvents="box-none">
+        {children}
+      </View>
       {/* Every WebView, waiting or bound, is this one element: the same page, the same settings, the
           same native view manager (whose network refusal, decision #74, every instance gets). Its
-          slot, a native view for the WebView's whole life, carries layout, visibility, touch and
+          slot, a native view for the WebView's whole life, carries its place, visibility, touch and
           accessibility: react-native-webview wraps the WebView in a `flex: 1` View of its own and
           hands `style` and `pointerEvents` to the native view only, which ignores `pointerEvents` on
           Android. The waiting slot is drawn under the launch's, out of the layout, unseen,
@@ -291,7 +311,16 @@ export function MiniAppStage({ launch, onFrame, covered = false, children }: Rea
       {pool.slots.map((slot) => {
         const waiting = slot.launch === null;
         return (
-          <SlotView key={slot.key} waiting={waiting}>
+          <SlotView
+            key={slot.key}
+            waiting={waiting}
+            shape={waiting ? null : shape}
+            moving={!waiting && homeUnder}
+            leaving={!waiting && leaving}
+            reduceMotion={(pinned ?? tokens).reduceMotion}
+            bottom={waiting ? 0 : bottom.current}
+            background={bg}
+          >
             <WebView
               ref={refFor(slot.key)}
               style={{ backgroundColor: bg }}
@@ -321,14 +350,12 @@ export function MiniAppStage({ launch, onFrame, covered = false, children }: Rea
           </SlotView>
         );
       })}
-      <View style={homeUnder ? [styles.layer, { top: -top }] : styles.layer} pointerEvents="box-none">
-        {children}
-      </View>
       {open ? (
         <MiniAppView
           key={pool.launch}
           {...launch}
           frame={place}
+          shape={shape}
           slot={launchSlot(pool)}
           outlet={outlet}
           natives={natives}
@@ -342,10 +369,26 @@ export function MiniAppStage({ launch, onFrame, covered = false, children }: Rea
   );
 }
 
-/** The native view around one WebView, for that WebView's whole life. While it waits it is unseen, takes
- *  no touch, is out of the accessibility tree and, on Android, takes no focus from a hardware keyboard
- *  or D-pad, which stops at any visible or invisible view (#198). */
-function SlotView({ waiting, children }: Readonly<{ waiting: boolean; children: React.ReactNode }>) {
+interface SlotViewProps {
+  waiting: boolean;
+  /** Where the launch's app is; `null` while the WebView waits. */
+  shape: AppShape | null;
+  /** Home is under the app: its touches are `ShapeTouches`'s. */
+  moving: boolean;
+  /** The app is going back into its tile: Home is what is read. */
+  leaving: boolean;
+  reduceMotion: boolean;
+  /** What the keyboard covers of the page. */
+  bottom: number;
+  background: string;
+  children: React.ReactNode;
+}
+
+/** The native view around one WebView, for that WebView's whole life, cut and moved with the app's shape
+ *  once a launch has it (`AppClip`). While it waits it is unseen, takes no touch, is out of the
+ *  accessibility tree and, on Android, takes no focus from a hardware keyboard or D-pad, which stops at
+ *  any visible or invisible view (#198). */
+function SlotView({ waiting, shape, moving, leaving, reduceMotion, bottom, background, children }: Readonly<SlotViewProps>) {
   const view = useRef<ViewInstance>(null);
   useLayoutEffect(() => {
     const tag = waiting ? findNodeHandle(view.current) : null;
@@ -353,16 +396,19 @@ function SlotView({ waiting, children }: Readonly<{ waiting: boolean; children: 
     WhimWebView?.setFocusBlocked(tag, true);
     return () => WhimWebView?.setFocusBlocked(tag, false);
   }, [waiting]);
+  const unread = waiting || leaving;
   return (
     <View
       ref={view}
       collapsable={false}
-      style={waiting ? styles.waitingSlot : styles.slot}
-      pointerEvents={waiting ? 'none' : 'auto'}
-      accessibilityElementsHidden={waiting}
-      importantForAccessibility={waiting ? 'no-hide-descendants' : 'auto'}
+      style={waiting ? styles.waitingSlot : styles.layer}
+      pointerEvents={waiting || moving ? 'none' : 'auto'}
+      accessibilityElementsHidden={unread}
+      importantForAccessibility={unread ? 'no-hide-descendants' : 'auto'}
     >
-      {children}
+      <AppClip page shape={shape} reduceMotion={reduceMotion}>
+        <View style={[styles.page, { backgroundColor: background, paddingBottom: bottom }]} collapsable={false}>{children}</View>
+      </AppClip>
     </View>
   );
 }
@@ -371,6 +417,8 @@ function SlotView({ waiting, children }: Readonly<{ waiting: boolean; children: 
 interface MiniAppViewProps extends MiniAppLaunch {
   /** The stage's own view, which the opening and closing measure from. */
   frame: PlaceRef;
+  /** Where the app is, which its WebView's slot moves with too. */
+  shape: AppShape;
   /** The WebView bound to this launch; none on a failure surface. */
   slot: PoolSlot | undefined;
   outlet: React.MutableRefObject<LaunchOutlet | null>;
@@ -385,135 +433,67 @@ interface MiniAppViewProps extends MiniAppLaunch {
   onPinned: (pinned: ShellTokens | null) => void;
 }
 
-/** Where the app's tile is drawn, from the stage's top-left, and the stage's size, as last measured. */
-interface TileAt {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-  readonly frameWidth: number;
-  readonly frameHeight: number;
-}
-
 // Spring configs as module constants: a worklet never calls `springConfig` (motion.ts).
 const MORPH = springConfig('morph');
 const SMOOTH = springConfig('smooth');
+const FADE = timing('fadeIn');
 
-/** Frames a tile going back in must hold still on before its plate shows there. */
-const TILE_SETTLE_FRAMES = 3;
+/** How long a closing app waits for Home to have laid its tile out before it fades out instead. */
+const TILE_WAIT_MS = 400;
 
-/** The same place, give or take half a point. */
-const sameTileAt = (a: TileAt, b: TileAt) => {
-  'worklet';
-  return Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5;
-};
-
-const clamp01 = (v: number) => {
-  'worklet';
-  return Math.min(1, Math.max(0, v));
-};
-
-/** Whether a closing app's `bg` is within `points` of its tile on every side, or, under Reduce Motion,
- *  has faded to `opacity`. */
-function closeWithin(k: number, at: TileAt | null, reduced: boolean, points: number, opacity: number): boolean {
-  'worklet';
-  if (reduced) return k <= opacity;
-  if (at === null) return false;
-  const span = Math.max(Math.abs(at.x), Math.abs(at.y), Math.abs(at.frameWidth - at.x - at.width), Math.abs(at.frameHeight - at.y - at.height));
-  return clamp01(k) * span <= points;
-}
-
-/** Whether the `bg` going back in, `k` of the way from the tile `at` to the stage, is drawn where it
- *  lands: faded out under Reduce Motion, else every edge within half a point of the tile's. Unmeasured,
- *  the `bg` is the whole stage (`shapeOf`), which is far from landed. */
-function closeLanded(k: number, at: TileAt | null, reduced: boolean): boolean {
-  'worklet';
-  return closeWithin(k, at, reduced, 0.5, 1 / 255);
-}
-
-const lerp = (a: number, b: number, p: number) => {
-  'worklet';
-  return a + (b - a) * p;
-};
+/** What a close is doing: nothing (no close), waiting for its tile's place, or on its way, into the
+ *  tile or, with none to go into, fading where it is. */
+type Close = 'none' | 'waiting' | 'into' | 'fading';
 
 interface MorphInputs {
   morph: AppMorph | undefined;
   appId: string;
   frame: PlaceRef;
+  shape: AppShape;
   reduceMotion: boolean;
-  look: OpeningLook;
+  /** This launch has not painted, nor failed. */
+  booting: boolean;
   failed: boolean;
 }
 
-/** M2 and M3 (`AppMorph`) over the opening state (task 18.3): how far the app's `bg` has grown, how
- *  much of it covers the page and where the tile is (`shape`, drawn by `BgShape`); the plate's opacity and its place on the tile
- *  (`plateMove`, "Opening…" under it: `labelMove`), centred when the app came from no tile; the orb,
- *  which comes and goes with the app. The page is revealed once the `bg` covers the screen and this
- *  launch has painted (or the 600 ms cap passed). */
-function useAppMorph({ morph, appId, frame, reduceMotion, look, failed }: MorphInputs) {
+/** M2 and M3 (`AppMorph`) over the opening state (task 18.3): drives the app's `shape`, which its page
+ *  and the stand-in over it are drawn in, how much of the stand-in shows (`standInStyle`), and the orb,
+ *  which comes and goes with the app. */
+function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed }: MorphInputs) {
   const fromTile = morph?.fromTile === true;
   const leaving = morph?.leaving === true;
   const homeUnder = morph?.homeUnder === true;
   const latest = useRef(morph);
   latest.current = morph;
   const tile = useAnchorEntry(morph === undefined ? undefined : appAnchor(appId))?.ref ?? null;
-  // 0 the tile, 1 the screen. Under Reduce Motion the `bg` keeps the screen's size, and this is how
-  // much of it shows.
-  const grown = useSharedValue(fromTile ? 0 : 1);
-  // 1 while the page is covered, 0 once it shows.
-  const veil = useSharedValue(1);
-  const plate = useSharedValue(1);
+  const { grown, tileAt, revealed } = shape;
+  useEffect(() => () => cancelAnimation(grown), [grown]);
+  // 1 until this launch has painted: the stand-in covers the page. `uncovered` once it has faded.
+  const unpainted = useSharedValue(1);
+  const [uncovered, setUncovered] = useState(false);
   // The orb comes in once the app covers the screen and goes as it leaves.
   const orbShown = useSharedValue(fromTile ? 0 : 1);
-  const tileAt = useSharedValue<TileAt | null>(null);
-  // Leaving, whether the tile has been measured in one place on `TILE_SETTLE_FRAMES` frames in a row
-  // (`tileStill`: how many, and the last one's `grown`, which tells one frame from the next).
-  const tileSettled = useSharedValue(true);
-  const tileStill = useSharedValue({ frames: 0, k: Number.NaN });
+  const close = useSharedValue<Close>('none');
+  // How much of `TILE_WAIT_MS` a close has waited; moving, it has the tile looked for on every frame.
+  const waited = useSharedValue(0);
   const [covered, setCovered] = useState(!fromTile);
+  // It has covered the screen once.
+  const [arrived, setArrived] = useState(!fromTile);
 
-  // Where the tile is: measured once as the app comes out of it, kept once Home has gone (every view a
-  // frame moves is a commit of its own, and the page paints its first frame meanwhile); on every frame
-  // it goes back into it, where Home under it may still be settling: Home is drawn afresh under the
-  // app, and its first frames can lay the tile out higher than it ends up (by the status bar and a
-  // navigation bar: 108 pt on an iOS 27 simulator, 117 dp on an Android emulator, for one or two
-  // frames), so the plate fades in there only once the tile has held still. Under Reduce Motion going
-  // back is the cross-fade alone, with no plate.
-  const reducedNow = useRef(reduceMotion);
-  reducedNow.current = reduceMotion;
-  const tileSettledNow = useCallback(() => {
-    if (latest.current?.leaving === true && !reducedNow.current) plate.value = withTiming(1, timing('fadeIn'));
-  }, [plate]);
-  useAnimatedReaction(
-    () => (Number.isFinite(grown.value) && tile !== null && (leaving || tileAt.value === null) ? placeIn(frame, tile) : null),
-    (at) => {
-      if (at === null) return;
-      const before = tileAt.value;
-      tileAt.value = at;
-      if (tileSettled.value) return;
-      const k = grown.value;
-      const still = tileStill.value;
-      if (before === null || !sameTileAt(before, at)) tileStill.value = { frames: 1, k };
-      else if (k !== still.k) tileStill.value = { frames: still.frames + 1, k };
-      if (tileStill.value.frames < TILE_SETTLE_FRAMES) return;
-      tileSettled.value = true;
-      scheduleOnRN(tileSettledNow);
-    },
-  );
   const coveredNow = useCallback(() => {
     setCovered(true);
+    setArrived(true);
     latest.current?.onCovered();
   }, []);
-  const veiled = useCallback(() => latest.current?.onVeiled(), []);
-  // The close waits for a finger that is on the `bg` (`BgTouches`): a view that goes away under one never
-  // hears it lift, and React Native then gives the next tap, wherever it lands, to no one. Lifting, it
-  // turns the app back out like any other tap there; a touch the system takes away lets the close end.
+  // The close waits for a finger that is on the app (`ShapeTouches`): a view that goes away under one
+  // never hears it lift, and React Native then gives the next tap, wherever it lands, to no one. Lifting,
+  // it turns the app back out like any other tap there; a touch the system takes away lets the close end.
   const [touch] = useState(() => ({ down: false, closeDue: false }));
   const closed = useCallback(() => {
     if (touch.down) touch.closeDue = true;
     else latest.current?.onClosed();
   }, [touch]);
-  const onBgTouch = useCallback((phase: BgTouch) => {
+  const onTouch = useCallback((phase: ShapeTouch) => {
     touch.down = phase === 'down';
     if (touch.down) return;
     const due = touch.closeDue;
@@ -521,8 +501,37 @@ function useAppMorph({ morph, appId, frame, reduceMotion, look, failed }: MorphI
     if (phase === 'tapped' && latest.current?.leaving === true) latest.current.onReopen();
     else if (due) latest.current?.onClosed();
   }, [touch]);
+
+  // Where the tile is: measured once as the app comes out of it, kept once Home has gone (every view a
+  // frame moves is a commit of its own, and the page paints its first frame meanwhile); on every frame
+  // it goes back into it, where Home under it may still be settling: Home is drawn afresh under the app,
+  // and its first frames can lay the tile out higher than it ends up (by the status bar and a navigation
+  // bar: 108 pt on an iOS 27 simulator, 117 dp on an Android emulator, for one or two frames), while the
+  // app has hardly moved. A close sets out on the frame its tile is first found.
   useAnimatedReaction(
-    () => grown.value >= 1,
+    () => {
+      const wanted = tile !== null && close.value !== 'fading' && (close.value !== 'none' || tileAt.value === null);
+      return { at: Number.isFinite(grown.value) && wanted ? placeIn(frame, tile) : null, over: waited.value >= 1 };
+    },
+    ({ at, over }) => {
+      if (at !== null) tileAt.value = at;
+      if (close.value !== 'waiting' || (at === null && !over)) return;
+      const done = (finished?: boolean) => {
+        'worklet';
+        if (finished) scheduleOnRN(closed);
+      };
+      if (at !== null) {
+        close.value = 'into';
+        grown.value = withSpring(0, SMOOTH, done);
+        return;
+      }
+      close.value = 'fading';
+      tileAt.value = null;
+      grown.value = withTiming(0, FADE, done);
+    },
+  );
+  useAnimatedReaction(
+    () => grown.value >= 1 && !leaving,
     (now, before) => {
       if (now && before !== true) scheduleOnRN(coveredNow);
     },
@@ -545,63 +554,52 @@ function useAppMorph({ morph, appId, frame, reduceMotion, look, failed }: MorphI
     if (leaving) closed();
   }, [failed, leaving, grown, closed]);
 
+  // The page shows from its own paint on, wherever the app has got to (under Reduce Motion, one fade
+  // after the other: first the stand-in over Home, then the page); one that paints while it goes back in
+  // stays under the stand-in, unless it is turned back out.
+  const covering = booting || (reduceMotion && !arrived);
   useEffect(() => {
-    if (leaving) return;
-    veil.value = look.revealed && covered ? withTiming(0, timing('fadeIn', reduceMotion)) : 1;
-  }, [veil, look.revealed, covered, leaving, reduceMotion]);
-  useEffect(() => {
-    if (leaving) return;
-    plate.value = look.plate ? 1 : withTiming(0, timing('fadeIn', reduceMotion));
-  }, [plate, look.plate, leaving, reduceMotion]);
+    if (leaving || covering) return;
+    revealed.value = true;
+    unpainted.value = withTiming(0, timing('fadeIn', reduceMotion), (finished?: boolean) => {
+      'worklet';
+      if (finished) scheduleOnRN(setUncovered, true);
+    });
+  }, [unpainted, revealed, covering, leaving, reduceMotion]);
   useEffect(() => {
     const shown = covered && !leaving ? 1 : 0;
     if (orbShown.value !== shown) orbShown.value = withTiming(shown, timing(shown === 1 ? 'fadeIn' : 'fadeOut', reduceMotion));
   }, [orbShown, covered, leaving, reduceMotion]);
 
-  // Leaving: the page goes under the `bg` first (§4.3 rule 4), so the launcher can draw Home under the
-  // app; then back into the tile from wherever it is, the plate coming back where the tile is. A tap on
-  // the tile mid-way (`leaving` false again) turns it back out from there.
+  // Leaving: once Home is under it, back into the tile from wherever it is, the page still live. A tap on
+  // it mid-way (`leaving` false again) turns it back out from there.
   const left = useRef(false);
   useEffect(() => {
     if (failed) return;
     if (!leaving) {
       if (!left.current) return;
       left.current = false;
+      close.value = 'none';
       grown.value = reduceMotion ? withTiming(1, timing('fadeIn', true)) : withSpring(1, MORPH);
       return;
     }
+    if (!homeUnder) return;
     left.current = true;
-    if (!homeUnder) {
-      tileAt.value = null;
-      tileSettled.value = false;
-      tileStill.value = { frames: 0, k: Number.NaN };
-      if (veil.value >= 1) {
-        veiled();
-        return;
-      }
-      veil.value = withTiming(1, timing('fadeOut', reduceMotion), (finished?: boolean) => {
+    setCovered(false);
+    if (reduceMotion) {
+      grown.value = withTiming(0, timing('fadeIn', true), (finished?: boolean) => {
         'worklet';
-        if (finished) scheduleOnRN(veiled);
+        if (finished) scheduleOnRN(closed);
       });
       return;
     }
-    setCovered(false);
-    // Back while it still comes out: Home never left, so its tile has not moved, and the plate (gone
-    // with the page's paint) comes back there at once rather than after the tile holds still.
-    if (tileSettled.value) tileSettledNow();
-    const done = (finished?: boolean) => {
-      'worklet';
-      if (finished) scheduleOnRN(closed);
-    };
-    if (reduceMotion) {
-      grown.value = withTiming(0, timing('fadeIn', true), done);
-      return;
-    }
-    grown.value = withSpring(0, SMOOTH, done);
+    close.value = 'waiting';
+    waited.value = 0;
+    waited.value = withTiming(1, { duration: TILE_WAIT_MS });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leaving, homeUnder, failed]);
   // The close ends on the frame it is seen to land: Reanimated 4.6 ends `smooth` at 6e-9 of its
-  // starting energy, ~0.35 s after the `bg` is within half a point of the tile, and until the close
+  // starting energy, ~0.35 s after the app is within half a point of the tile, and until the close
   // ends Android back is held (`BackWhileMoving`) and a Reload refused. The animation's end stays the
   // fallback (`onClosed` ends only the launch still leaving).
   useAnimatedReaction(
@@ -611,47 +609,11 @@ function useAppMorph({ morph, appId, frame, reduceMotion, look, failed }: MorphI
     },
   );
 
-  const plateStyle = useAnimatedStyle(() => ({ opacity: plate.value }));
-  // The plate sits where the tile is, at its drawn size, for an app that came out of it or is going
-  // back into it, and is not drawn until the tile has been measured (going back, measured settled);
-  // centred otherwise.
-  const onTile = fromTile || leaving;
-  const plateMove = useAnimatedStyle(() => {
-    const at = tileAt.value;
-    if (at === null) return { opacity: onTile ? 0 : 1, transform: [{ translateX: 0 }, { translateY: 0 }, { scale: 1 }] };
-    const dx = at.x + at.width / 2 - at.frameWidth / 2;
-    const dy = at.y + at.height / 2 - at.frameHeight / 2;
-    return { opacity: leaving && !tileSettled.value ? 0 : 1, transform: [{ translateX: dx }, { translateY: dy }, { scale: at.width / TILE_SIDE.grid }] };
-  });
-  const labelMove = useAnimatedStyle(() => {
-    const at = tileAt.value;
-    if (at === null) return { opacity: onTile ? 0 : 1, transform: [{ translateX: 0 }, { translateY: 0 }] };
-    const dx = at.x + at.width / 2 - at.frameWidth / 2;
-    const dy = at.y + at.height - (at.frameHeight + TILE_SIDE.grid) / 2;
-    return { opacity: leaving && !tileSettled.value ? 0 : 1, transform: [{ translateX: dx }, { translateY: dy }] };
-  });
+  const standInStyle = useAnimatedStyle(() => ({ opacity: Math.max(unpainted.value, handOver(grown.value, tileAt.value, reduceMotion)) }));
   const orbStyle = useAnimatedStyle(() => ({ opacity: orbShown.value }));
   // Fading out or faded, the orb takes no touch and is out of the accessibility tree.
   const orbOn = covered && !leaving;
-  return { shape: { grown, veil, tileAt, reduceMotion }, onBgTouch, plateStyle, plateMove, labelMove, orbStyle, orbOn, moving };
-}
-
-/** Where the app's `bg` is, `k` of the way from the tile `at` to the stage, and its corner radius;
- *  `full` when it is the whole stage (grown, or with no tile to grow from, or under Reduce Motion,
- *  where only its opacity moves). */
-function shapeOf(k: number, at: TileAt | null, reduced: boolean) {
-  'worklet';
-  if (reduced || at === null || k >= 1) return { full: true, x: 0, y: 0, w: 1, h: 1, r: 0, fw: 1, fh: 1 };
-  return {
-    full: false,
-    x: lerp(at.x, 0, k),
-    y: lerp(at.y, 0, k),
-    w: lerp(at.width, at.frameWidth, k),
-    h: lerp(at.height, at.frameHeight, k),
-    r: lerp(TILE.corner * at.width, 0, k),
-    fw: at.frameWidth,
-    fh: at.frameHeight,
-  };
+  return { onTouch, standInStyle, uncovered, orbStyle, orbOn, moving };
 }
 
 /** A layer that takes touches where it draws something and is read, or, `on` false, neither. */
@@ -660,91 +622,43 @@ const reachOf = (on: boolean) =>
     ? { pointerEvents: 'box-none' as const, accessibilityElementsHidden: false, importantForAccessibility: 'auto' as const }
     : { pointerEvents: 'none' as const, accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const };
 
-/** A finger on the app's `bg` (`BgTouches`): put down, lifted as a tap, or gone without one (it lifted
- *  after a swipe, the system took the touch, or the view went). */
-type BgTouch = 'down' | 'tapped' | 'lost';
+/** A finger on the moving app (`ShapeTouches`): put down, lifted as a tap, or gone without one (it
+ *  lifted after a swipe, the system took the touch, or the view went). */
+type ShapeTouch = 'down' | 'tapped' | 'lost';
 
-/** How near its tile a closing app's `bg` is, or how faint under Reduce Motion, when Home takes the
- *  touches inside it: ~0.15 s before the close ends. */
+/** How near its tile a closing app is, or how faint under Reduce Motion, when Home takes the touches
+ *  inside it: ~0.15 s before the close ends. */
 const TILE_TAKES_TOUCH = { points: 8, opacity: 0.1 };
 
 /** Farther than any screen is wide. */
 const OFF_STAGE = 100_000;
 
-/** The corner discs are drawn at this diameter and scaled uniformly to the corner's radius. */
-const CORNER_DISC = 64;
-
-interface BgShapeProps {
-  grown: SharedValue<number>;
-  veil: SharedValue<number>;
-  tileAt: SharedValue<TileAt | null>;
+interface ShapeTouchesProps {
+  shape: AppShape;
   reduceMotion: boolean;
-  color: string;
+  on: boolean;
+  leaving: boolean;
+  onTouch: (phase: ShapeTouch) => void;
 }
 
-/**
- * The app's `bg` growing out of its tile (M2) and back into it (M3), which is also what covers the page
- * until it is revealed. Moved by transforms only (§4.3 rule 4's default): animating a view's size goes
- * through a layout commit on every frame, which on Android delayed the page's first paint by two
- * frames (`tapToPaintMs`, emulator, 71 → 102 ms). The rounded rect is drawn as two plain bars,
- * stretched (no rounded shape is ever scaled unevenly), and four discs at its corners, scaled
- * evenly to the radius. Its opacity only ever moves while it is the whole stage, drawn by one bar.
- */
-const BgShape = React.memo(function BgShapeView({ grown, veil, tileAt, reduceMotion, color }: Readonly<BgShapeProps>) {
-  const across = useAnimatedStyle(() => {
-    const s = shapeOf(clamp01(grown.value), tileAt.value, reduceMotion);
-    const opacity = s.full ? veil.value * clamp01(grown.value) : veil.value;
-    return { opacity, transform: [{ translateX: s.x }, { translateY: s.full ? 0 : s.y + s.r }, { scaleX: s.full ? 1 : s.w / s.fw }, { scaleY: s.full ? 1 : (s.h - 2 * s.r) / s.fh }] };
-  });
-  const down = useAnimatedStyle(() => {
-    const s = shapeOf(clamp01(grown.value), tileAt.value, reduceMotion);
-    if (s.full) return { opacity: 0, transform: [{ translateX: 0 }, { translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] };
-    return { opacity: veil.value, transform: [{ translateX: s.x + s.r }, { translateY: s.y }, { scaleX: (s.w - 2 * s.r) / s.fw }, { scaleY: s.h / s.fh }] };
-  });
-  return (
-    <>
-      <Animated.View style={[styles.shapeBar, { backgroundColor: color }, across]} pointerEvents="none" />
-      <Animated.View style={[styles.shapeBar, { backgroundColor: color }, down]} pointerEvents="none" />
-      {CORNERS.map((corner) => (
-        <Corner key={corner.join()} corner={corner} grown={grown} veil={veil} tileAt={tileAt} reduceMotion={reduceMotion} color={color} />
-      ))}
-    </>
-  );
-});
-
-/** Which corner a disc rounds: 0 the leading or top side, 1 the trailing or bottom side. */
-const CORNERS = [[0, 0], [1, 0], [0, 1], [1, 1]] as const;
-
-function Corner({ corner: [right, bottom], grown, veil, tileAt, reduceMotion, color }: Readonly<BgShapeProps & { corner: readonly [number, number] }>) {
-  const style = useAnimatedStyle(() => {
-    const s = shapeOf(clamp01(grown.value), tileAt.value, reduceMotion);
-    if (s.full) return { opacity: 0, transform: [{ translateX: 0 }, { translateY: 0 }, { scale: 0 }] };
-    return {
-      opacity: veil.value,
-      transform: [{ translateX: s.x + right * (s.w - 2 * s.r) }, { translateY: s.y + bottom * (s.h - 2 * s.r) }, { scale: (2 * s.r) / CORNER_DISC }],
-    };
-  });
-  return <Animated.View style={[styles.shapeCorner, { backgroundColor: color }, style]} pointerEvents="none" />;
-}
-
-/** What takes the touches inside the app's `bg` while Home is drawn under it (`AppMorph`): one view,
- *  untinted, moved and scaled over the stage as the `bg` is, so a touch lands on it wherever the `bg` is
- *  drawn on that frame and on Home everywhere else. Its corners are square: the `bg`'s rounded ones
+/** What takes the touches inside the app's shape while Home is drawn under it (`AppMorph`): one view,
+ *  untinted, moved and scaled over the stage as the shape is, so a touch lands on it wherever the app is
+ *  drawn on that frame and on Home everywhere else. Its corners are square: the app's rounded ones
  *  are at most a tile's. It stays until a finger on it has lifted, though Home has gone from under it
  *  (`on` false): see `closed` in `useAppMorph`. A close all but over (`TILE_TAKES_TOUCH`) leaves the
  *  touches to Home: the tile does the same with a tap (`openFromHome`), and is still there after the
  *  close has ended, when a touch on its way to this view would find it gone. A finger that moved past the
  *  drag slop from where it was put down is a swipe, no tap, but it is still waited for. */
-function BgTouches({ grown, tileAt, reduceMotion, on, leaving, onTouch }: Readonly<Omit<BgShapeProps, 'veil' | 'color'> & { on: boolean; leaving: boolean; onTouch: (phase: BgTouch) => void }>) {
+function ShapeTouches({ shape: { grown, tileAt }, reduceMotion, on, leaving, onTouch }: Readonly<ShapeTouchesProps>) {
   const place = useAnimatedStyle(() => {
     if (leaving && closeWithin(grown.value, tileAt.value, reduceMotion, TILE_TAKES_TOUCH.points, TILE_TAKES_TOUCH.opacity)) return { transform: [{ translateX: OFF_STAGE }, { translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] };
-    const s = shapeOf(clamp01(grown.value), tileAt.value, reduceMotion);
+    const s = shapeOf(grown.value, tileAt.value, reduceMotion);
     return { transform: [{ translateX: s.x }, { translateY: s.y }, { scaleX: s.w / s.fw }, { scaleY: s.h / s.fh }] };
   });
   const [down, setDown] = useState(false);
   // Where the finger was put down, while what it does can still be a tap.
   const tapFrom = useRef<{ x: number; y: number } | null>(null);
-  const touched = (phase: BgTouch) => {
+  const touched = (phase: ShapeTouch) => {
     setDown(phase === 'down');
     onTouch(phase);
   };
@@ -752,7 +666,7 @@ function BgTouches({ grown, tileAt, reduceMotion, on, leaving, onTouch }: Readon
   if (!on && !down) return null;
   return (
     <Animated.View
-      style={[styles.shapeBar, place]}
+      style={[styles.shapeTouches, place]}
       onStartShouldSetResponder={() => true}
       onResponderGrant={({ nativeEvent: { pageX, pageY } }) => {
         tapFrom.current = { x: pageX, y: pageY };
@@ -779,7 +693,7 @@ function BackWhileMoving({ onBack }: Readonly<{ onBack: () => void }>) {
 
 export default function MiniAppView({
   record, bundleSource, engineAppId, tappedAt, onExit, onOpenSheet, sheetOpen, onCloseSheet, installedApp, orb,
-  onReload, onAskFix, behind, morph, frame, slot, outlet, natives, channels, onFailed, onOpened, onPinned,
+  onReload, onAskFix, behind, morph, frame, shape, slot, outlet, natives, channels, onFailed, onOpened, onPinned,
 }: Readonly<MiniAppViewProps>) {
   const slotKey = slot?.key ?? null;
   // The WebView this launch's host controls is looked up when used: the one bound to the launch
@@ -814,13 +728,12 @@ export default function MiniAppView({
   // (beta-1 D5), computed from this delivery's bottom safe-area inset; the loader keeps that out
   // of the bundle-visible theme.
   const tokens = useTokens();
-  const { tint, icon } = tileOf(installedApp);
+  const { tint } = tileOf(installedApp);
   const theme = useMemo(() => themeFrame(tokens, tint), [tokens, tint]);
   const bottomInset = useSafeAreaInsets().bottom;
   const deliveredKey = useRef<number | null>(null);
   // The WebView the theme was delivered into, and the phone's settings it was built from.
   const [delivered, setDelivered] = useState<{ key: number; tokens: ShellTokens } | null>(null);
-  const deliveredFor = delivered?.key ?? null;
   const deliverInto = (key: number) => {
     if (loadEndAction(deliveredKey.current, key) === 'duplicate') {
       log.debug(CHANNELS.app, 'duplicate onLoadEnd for a delivered realm, not delivering again', {
@@ -861,7 +774,7 @@ export default function MiniAppView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slotKey, host.onMessage, host.webViewGone, outlet]);
 
-  // The frame (design-system-v1 18g): everything drawn in the app's area -- container, cover, plate,
+  // The frame (design-system-v1 18g): everything drawn in the app's area -- container, stand-in,
   // "Opening…", the failure screens -- and the shell's status-bar strip keep the settings the realm
   // was delivered with, as the page does (app-launcher "Settings changed while an app runs apply next
   // time"; system.md: one `bg`, no live theme frame). Before the delivery they follow the phone. A
@@ -887,33 +800,27 @@ export default function MiniAppView({
   }, [failed, onFailed]);
 
   // The opening state (M2, design-system-v1 task 18.3). The WebView stays mounted and drawn from the
-  // start, under an opaque `bg` cover, so the page keeps loading and its double-rAF `paint` is never
-  // throttled by a hidden view; the cover fades out over `fade-in` once this launch's signal
-  // (`paintMs`, generation-fenced) arrives or the 600 ms cap passes. Above it the app's tile-sized
-  // plate holds until the paint, with "Opening…" under it after 1.5 s. Both timers are keyed by the
-  // bound WebView. The label counts from the bind; the cap from the delivery, because a page still
-  // loading paints the default light canvas until the delivered theme reaches it (a light frame in
-  // dark mode, measured on iOS). Under Reduce Motion the fade is itself the replacement (§4.5), so it
-  // is played, not skipped.
-  const [capFor, setCapFor] = useState<number | null>(null);
+  // start, under the opaque stand-in, so the page keeps loading and its double-rAF `paint` is never
+  // throttled by a hidden view; the stand-in fades out over `fade-in` once this launch's signal
+  // (`paintMs`, generation-fenced) arrives, and only then: an unpainted page is empty, and with no paint
+  // the startup deadline fails the launch. "Opening…" joins it 1.5 s after the bind, by a timer keyed by
+  // the bound WebView. Under Reduce Motion the fade is itself the replacement (§4.5), so it is played,
+  // not skipped.
   const [labelFor, setLabelFor] = useState<number | null>(null);
   useEffect(() => {
     if (slotKey === null) return undefined;
     const label = setTimeout(() => setLabelFor(slotKey), OPENING_LABEL_AFTER_MS);
     return () => clearTimeout(label);
   }, [slotKey]);
-  useEffect(() => {
-    if (slotKey === null || deliveredFor !== slotKey) return undefined;
-    const cap = setTimeout(() => setCapFor(slotKey), OPENING_REVEAL_CAP_MS);
-    return () => clearTimeout(cap);
-  }, [slotKey, deliveredFor]);
-  const look = openingLook(surface, { cap: slotKey !== null && capFor === slotKey, label: slotKey !== null && labelFor === slotKey });
-  const { shape, onBgTouch, plateStyle, plateMove, labelMove, orbStyle, orbOn, moving } = useAppMorph({
+  const booting = surface === 'boot';
+  const reduceMotion = frameTokens.reduceMotion;
+  const { onTouch, standInStyle, uncovered, orbStyle, orbOn, moving } = useAppMorph({
     morph,
     appId: installedApp.id,
     frame,
-    reduceMotion: frameTokens.reduceMotion,
-    look,
+    shape,
+    reduceMotion,
+    booting,
     failed,
   });
 
@@ -976,30 +883,24 @@ export default function MiniAppView({
 
   return (
     <>
-      {/* The opening state, drawn OVER a WebView that stays mounted and keeps loading -- a realm
-          reset is a recreate, never a re-inject (spike2 §5), so it must never gate the mount. Both
-          layers define all four insets, so they span the root's full border-box (the root already
-          sits below the status bar). `pointerEvents="none"` keeps the orb's guaranteed exit
-          reachable throughout the wait. */}
-      <BgShape {...shape} color={bg} />
-      <Animated.View
-        style={[styles.layer, styles.opening, plateStyle]}
-        pointerEvents="none"
-        accessibilityRole={look.plate ? 'progressbar' : undefined}
-        accessibilityLabel={look.plate ? COPY.appBootA11yLabel : undefined}
-        accessibilityElementsHidden={!look.plate}
-        importantForAccessibility={look.plate ? 'auto' : 'no-hide-descendants'}
-      >
-        <Animated.View style={plateMove}>
-          <TilePlate size="grid" state="ready" tint={tint} glyph={icon} tokens={frameTokens} />
-        </Animated.View>
-        {look.label ? (
-          <Animated.View style={[styles.openingLabel, labelMove]}>
-            <Text tokens={frameTokens} type="callout" color="text-2" style={styles.centred}>{COPY.appBootLabel}</Text>
+      {/* The stand-in, drawn OVER a WebView that stays mounted and keeps loading -- a realm reset is a
+          recreate, never a re-inject (spike2 §5), so it must never gate the mount -- and in the same
+          shape. It takes no touch, so the orb's guaranteed exit stays reachable throughout the wait. */}
+      <View style={styles.layer} pointerEvents="none">
+        <AppClip shape={shape} reduceMotion={reduceMotion}>
+          <Animated.View
+            style={[styles.layer, standInStyle]}
+            needsOffscreenAlphaCompositing
+            accessibilityRole={booting ? 'progressbar' : undefined}
+            accessibilityLabel={booting ? COPY.appBootA11yLabel : undefined}
+            accessibilityElementsHidden={!booting}
+            importantForAccessibility={booting ? 'auto' : 'no-hide-descendants'}
+          >
+            <AppStandIn app={installedApp} tokens={frameTokens} shape={shape} reduceMotion={reduceMotion} opening={!uncovered && slotKey !== null && labelFor === slotKey} />
           </Animated.View>
-        ) : null}
-      </Animated.View>
-      <BgTouches grown={shape.grown} tileAt={shape.tileAt} reduceMotion={shape.reduceMotion} on={morph?.homeUnder === true} leaving={morph?.leaving === true} onTouch={onBgTouch} />
+        </AppClip>
+      </View>
+      <ShapeTouches shape={shape} reduceMotion={reduceMotion} on={morph?.homeUnder === true} leaving={morph?.leaving === true} onTouch={onTouch} />
       <Animated.View style={[styles.layer, orbStyle]} {...reachOf(orbOn)}>
         <Orb appId={installedApp.id} {...orb} onOpen={onOpenSheet} />
       </Animated.View>
@@ -1010,7 +911,7 @@ export default function MiniAppView({
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  slot: { flex: 1 },
+  page: { flex: 1 },
   waitingSlot: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: 0 },
   errorRoot: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: LAYOUT.gutter },
   errorTitle: { textAlign: 'center', marginBottom: SPACE[3] },
@@ -1018,12 +919,6 @@ const styles = StyleSheet.create({
   // The one action, the full width.
   errorAction: { alignSelf: 'stretch' },
   layer: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
-  // The app's `bg` (`BgShape`): two bars laid out over the whole stage and four corner discs, each
-  // moved and scaled from its top-left.
-  shapeBar: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, transformOrigin: 'left top' },
-  shapeCorner: { position: 'absolute', top: 0, left: 0, width: CORNER_DISC, height: CORNER_DISC, borderRadius: CORNER_DISC / 2, transformOrigin: 'left top' },
-  opening: { alignItems: 'center', justifyContent: 'center' },
-  // Under the centred plate without moving it: the words appear late, and the plate must not jump.
-  openingLabel: { position: 'absolute', top: '50%', left: SPACE[6], right: SPACE[6], marginTop: TILE_SIDE.grid / 2 + SPACE[3] },
-  centred: { textAlign: 'center' },
+  // Laid out over the whole stage, moved and scaled from its top-left (`ShapeTouches`).
+  shapeTouches: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, transformOrigin: 'left top' },
 });

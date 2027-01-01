@@ -482,18 +482,19 @@ Reanimated's `duration`/`dampingRatio` mode.
    or drag came while it moved; one still growing keeps the place it grows from when its page is replaced.
 3. **Same path out as in**, faster out: a morph opens with `morph`, closes with `smooth`.
 4. **No JS-driven layout per frame.** Transform and opacity by default; shell reflow uses Reanimated
-   layout transitions. M2 and M3 move by transforms only: two straight bars stretched to the shape's
-   width and height, and four uniformly scaled corner discs, because a per-frame size animation
-   commits the shadow tree on every frame and delayed the app's first paint by ~2 frames. M5 and M6
-   may animate one leaf's insets and radii on the UI thread (the sheet's paint and shadow); its card moves
-   by transforms and corner radii. The SDK uses FLIP. No non-uniform scale on a rounded shape or on text.
+   layout transitions. M2 and M3 move the app itself: laid out once at full size, scaled evenly to the
+   shape's width and cut to it by two nested boxes (transforms and a corner radius only), because a
+   per-frame size animation lays the view tree out on every frame and delayed the app's first paint by
+   ~2 frames. M5 and M6 may animate one leaf's insets and radii on the UI thread (the sheet's paint and
+   shadow); its card moves by transforms and corner radii. The SDK uses FLIP. No non-uniform scale on a
+   rounded shape or on text.
    **What moves shows its content the whole way, in and out: no blank surface ever grows, shrinks, rises
-   or falls.** A container that grows out of a place carries its real content, laid out at its final
-   size (again only as a keyboard moves), scaled uniformly with the shape's width, top first, and cut to the shape, so nothing draws outside
-   it and no text rewraps. It is whole from a tenth of the way on; before that it cross-fades with the
-   place's own face, which is whole while the container is not. Closing plays the same picture back, and a
-   turn mid-way goes on from the frame it is on. Content cleared as its container closes stays on it until
-   it has gone.
+   or falls.** A container that grows out of a place carries its real content (an app with no page yet, its
+   stand-in), laid out at its final size (again only as a keyboard moves), scaled uniformly with the
+   shape's width, top first, and cut to the shape, so nothing draws outside it and no text rewraps. A sheet
+   is whole from a tenth of the way on; before that it cross-fades with the place's own face, which is
+   whole while the sheet is not. Closing plays the same picture back, and a turn mid-way goes on from the
+   frame it is on. Content cleared as its container closes stays on it until it has gone.
 5. **Press:** scale 0.97 (buttons, rows), 0.96 (tiles, cards, chips), 0.92 (icon buttons) on touch-down
    with `instant`, release with `snappy`; 10 pt off the control cancels, back re-presses.
 6. **Drags** track 1:1 after 10 pt slop. Release projects `current + (v/1000)·0.998/(1−0.998)`, snaps to
@@ -517,8 +518,8 @@ Numbers are stable; R-numbers are the animation research's (`docs/research/anima
 |---|---|---|---|---|---|
 | M1 (R2) Press | Touch-down on any pressable | Scale per §4.3 rule 5 | `instant` / `snappy` | Drag off cancels | Opacity 0.7 over 100 ms |
 | M15 (R12) Selection | Chip, switch, segment, checkbox, stepper | Chip fill (`color`), knob/thumb x, check stroke drawn over 160 ms, stepper digit rolls 6 px | `snappy` (rAF spring in apps) | New value retargets with velocity | Instant state, colour fade kept |
-| M2 (R3) Open an app | Tap a ready tile | A `bg` container grows from the tile rect to the screen (transforms only, §4.3 rule 4: two stretched straight bars and four uniformly scaled corner discs); the tint stays a tile-sized plate with its glyph and fades as the app paints. The pooled warm WebView stays hidden until this launch's generation-stamped `paint` (decision #75), cap 600 ms, then fades in over 160 ms. "Opening…" only after 1.5 s | `morph` | Back reverses from the current frame | 160 ms cross-fade |
-| M3 (R4) Close an app | Orb → "Back to your apps"; Android back at depth 0 | The reverse into the tile; not finger-tracked | `smooth` | Reopening retargets | Cross-fade |
+| M2 (R3) Open an app | Tap a ready tile | The app grows out of the tile rect to the screen (§4.3 rule 4), its top at the shape's top. Until this launch's generation-stamped `paint` (decision #75) it shows the stand-in: the app's icon on its `bg`, the tile at first, then 96 in the middle of the shape. On the paint the stand-in fades out over 160 ms, mid-growth too, and the page grows on; there is no cap, an unpainted page is never shown. "Opening…" under the icon only after 1.5 s | `morph` | Back reverses from the current frame | 160 ms cross-fade |
+| M3 (R4) Close an app | Orb → "Back to your apps"; Android back at depth 0 | The live page shrinks into the tile, still showing what was on screen; the stand-in fades in over it on the last of the way (from 45% out to 12%) and is the tile when it lands. The realm ends after that. With no tile to go into, the page fades; not finger-tracked | `smooth` | Reopening retargets | Cross-fade |
 | M20 (R9) Honest light | Stream activity | Glow and flicker on the making mark, ambient lights, ghost tile, changing ring, orb (§4.6) | Smoothing spring 0.6 s | Continuous | Still intensity per state, cross-faded |
 | M6 Composer → Describe | Tap the composer | The capsule grows into the sheet, its page on it all the way (§4.3 rule 4); the placeholder stays in place and fades; the keyboard rises on its own curve | `morph` | Swipe down returns into the bar | Cross-fade |
 | M7 (R10) Describe → Plan | Continue | Plan pushes in from the trailing edge; the description travels to the top as the quote | `smooth` | Back reverses | Cross-fade |

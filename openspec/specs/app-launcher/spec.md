@@ -324,7 +324,7 @@ When composing the grid from pending-build records and installed-app records, an
 - **THEN** the grid shows exactly one tile for that id, not two
 
 ### Requirement: Opening an app shows an immediate busy affordance
-Tapping a ready app's tile SHALL show a busy affordance on that tile immediately (the tile dims and reads busy to assistive technology), persisting while the app's active bundle is read, until the app starts growing out of its tile or the open attempt fails. From then on "Opening an app grows out of its tile and waits for the realm's paint" governs the plate, the WebView's reveal and the "Opening…" label. A tap MUST NOT be allowed to read as unregistered while the app's active bundle is being read, and while the tile is busy a second tap SHALL start no second open and a long-press SHALL open no menu.
+Tapping a ready app's tile SHALL show a busy affordance on that tile immediately (the tile dims and reads busy to assistive technology), persisting while the app's active bundle is read, until the app starts growing out of its tile or the open attempt fails. From then on "Opening an app grows out of its tile and waits for the realm's paint" governs what shows, the WebView's reveal and the "Opening…" label. A tap MUST NOT be allowed to read as unregistered while the app's active bundle is being read, and while the tile is busy a second tap SHALL start no second open and a long-press SHALL open no menu.
 
 #### Scenario: A slow open still looks alive
 - **WHEN** the user taps an app tile and reading its active bundle takes noticeably long
@@ -610,12 +610,29 @@ While a change to an open app is being made the app SHALL stay open on its curre
 
 ### Requirement: Opening an app grows out of its tile and waits for the realm's paint
 
-Opening a ready tile SHALL grow a `bg` container from the tile to the screen while the tint stays a tile-sized plate with its glyph, and the WebView SHALL stay hidden until both the opening signal for that launch has arrived (the generation-stamped `paint` of `sandbox-rendering`, or the 600 ms cap) and the growing container covers the screen, then fade in. "Opening…" SHALL appear under the plate only after 1.5 s. A launch failure SHALL replace the opening state. Closing SHALL shrink the app back into its tile. One WebView SHALL be kept warm in a pool, and opening SHALL NOT regress tap-to-first-paint.
+Opening a ready tile SHALL grow the app out of the tile to the screen and closing SHALL shrink it back, and what moves SHALL show its content the whole way: the app's live page, or, where there is none yet, the stand-in (the app's icon on its `bg`), never an empty surface.
+
+Opening, the page SHALL stay unseen under the stand-in until the opening signal for that launch has arrived (the generation-stamped `paint` of `sandbox-rendering`), however long that takes, then show at once, also while the app still grows; "Opening…" SHALL join the icon only after 1.5 s, and a launch failure SHALL replace the opening state. Closing, the page SHALL keep running and showing what was on screen, never covered, reset or resized, until the icon takes its place over the last of the way; its realm SHALL end once the app is in its tile. Every state in which an app's area would otherwise be empty SHALL show the same stand-in. One WebView SHALL be kept warm in a pool, and opening SHALL NOT regress tap-to-first-paint.
 
 #### Scenario: A stale paint does not release the opening
 
 - **WHEN** a `paint` from a previous launch reaches the host after a new launch has bound
-- **THEN** the new launch keeps its WebView hidden until its own `paint` or the 600 ms cap
+- **THEN** the new launch keeps its WebView hidden until its own `paint`
+
+#### Scenario: A page that paints early grows
+
+- **WHEN** an app opened from its tile paints before it covers the screen
+- **THEN** its live page shows from then on, and it is the page that goes on growing
+
+#### Scenario: An app that is slow to paint
+
+- **WHEN** an app has not painted by the time it covers the screen
+- **THEN** its icon stays on its `bg`, "Opening…" joining it after 1.5 s, until the page paints or the launch fails
+
+#### Scenario: Leaving a running app
+
+- **WHEN** the person leaves an app for Home
+- **THEN** the page shrinks into its tile still showing what was on screen, and its realm is torn down after that, once
 
 #### Scenario: Dark mode never flashes colour
 

@@ -1776,6 +1776,12 @@ function LauncherShell({
     if (screen.sheet !== undefined) setScreen({ ...screen, sheet: undefined });
     setStageMorph((m) => ({ at: tappedAt, homeUnder: m?.at === tappedAt && m.homeUnder, leaving: true }));
   };
+  // Home goes under an app being left in a render of its own, after the one that lets the Whim sheet go:
+  // drawing Home afresh takes a few frames, and the tap is answered before them.
+  const leavingAlone = morphNow?.leaving === true && !morphNow.homeUnder;
+  useEffect(() => {
+    if (leavingAlone) setStageMorph((m) => (m?.leaving === true ? { ...m, homeUnder: true } : m));
+  }, [leavingAlone]);
   /** A tile on Home: the app it opens, out of the tile. Its own app's tile, while that app is going
    *  back into it, turns it back out (M3 "Reopening retargets"); while it is coming out, nothing. */
   const openFromHome = (app: InstalledApp, fromTile?: boolean) => {
@@ -4207,7 +4213,6 @@ function LauncherShell({
         homeUnder: morphNow?.homeUnder === true,
         leaving: morphNow?.leaving === true,
         onCovered: () => setStageMorph((m) => (m?.at === tappedAt && !m.leaving ? { ...m, homeUnder: false } : m)),
-        onVeiled: () => setStageMorph((m) => (m?.at === tappedAt && m.leaving ? { ...m, homeUnder: true } : m)),
         // Only for the launch on screen: one replaced while it went back in (another tile tapped) ends nothing.
         onClosed: () => {
           const now = morphRef.current;

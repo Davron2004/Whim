@@ -735,6 +735,11 @@ export async function runHomeGridUiTests(h: Harness): Promise<void> {
       h.eq(drawnOpacity('Timer'), 0.7, 'and still dimmed after a press');
       await updateHome(tree, { apps: [TIMER, app('Dice', 2)], appBusy: {} });
       h.eq(drawnOpacity('Timer'), 1, 'back at full strength when the work ends');
+      // An app that opens at once grows out of its tile a few frames after the tap: a tile already at its
+      // full dim by then would flash under it.
+      const from = animations.length;
+      await updateHome(tree, { apps: [TIMER, app('Dice', 2)], appBusy: { Timer: 'open' } });
+      h.ok(animations.slice(from).some((a) => isStep(a) && a.kind === 'timing' && Math.abs(Number(a.to) - 0.7) < 1e-9 && a.config?.duration === 160), 'and it dims with fade-in, from the tap on, not in one frame');
     } finally { await unmountScreen(tree); }
   });
 
