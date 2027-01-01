@@ -128,8 +128,10 @@ export function wrapBundle(bundleSrc, callAfter) {
 export function buildSrcdoc({ parts, channel, bakedBundle }) {
   // `overscroll-behavior` (issue #342): this document is what scrolls a mini-app, and it keeps every
   // drag to itself. Chained, a drag that starts past its edge goes to the page around it for the rest
-  // of the touch, so turning the finger back scrolled nothing. loader.js lifts it while that page can
-  // be panned itself (`__whimPan`), which a zoomed app's own edges are reached by.
+  // of the touch, so turning the finger back scrolled nothing. While that page can be panned itself
+  // (`__whimPan`), loader.js sets `--whim-page-pan: auto`, which lifts this rule and a sheet's own
+  // (src/sdk/surfaces.tsx): a zoomed app's edges are reached that way. On `body` too, because before
+  // Chromium 140 the viewport takes the rule from there; `!important`, so an app's styles can't undo it.
   // syscall.js (the capability-bridge marshaller) sits just before the loader: its message
   // listener must be live before the loader posts `hello` (the host replies with the init
   // frame carrying the generation this realm stamps onto syscalls).
@@ -147,7 +149,7 @@ export function buildSrcdoc({ parts, channel, bakedBundle }) {
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">\n' +
     '<meta http-equiv="Content-Security-Policy" content="' + LOCKED_CSP + '">\n' +
     '<title>whim-mini-app</title>\n' +
-    '<style>' + canvasRule(PAGE_BG) + 'html{overscroll-behavior:none}#whim-root{height:100%}</style>\n' +
+    '<style>' + canvasRule(PAGE_BG) + 'html,body{overscroll-behavior:var(--whim-page-pan,none)!important}#whim-root{height:100%}</style>\n' +
     '</head><body>\n' + body + '</body></html>'
   );
 }
@@ -262,7 +264,8 @@ function orchestrationScript(cfg) {
     '  window.__whimRelaySysret = relaySysret;\n' +
     // Whether this page can itself be panned: it shows less than all of itself, because the person
     // zoomed in or iOS's keyboard covers its end (or it has the diagnostics below the app). The
-    // mini-app's realm is told, so a drag past the app's edge goes on to this page then, and only then.
+    // mini-app's realm is told, so a drag past the app's edge goes on to this page then, and only then:
+    // on every change, and always in answer to `hello`, as a change told just before it can be stale.
     '  var vv = window.visualViewport, pannable = false;\n' +
     '  function canPan(){ var e=document.scrollingElement; return SHOW_DIAG || (!!vv && !!e && (e.scrollHeight-vv.height>1 || e.scrollWidth-vv.width>1)); }\n' +
     '  function tellPan(){ try{ if(iframe&&iframe.contentWindow) iframe.contentWindow.postMessage(JSON.stringify({__whimPan:pannable}),"*"); }catch(e){} }\n' +
@@ -313,7 +316,7 @@ function orchestrationScript(cfg) {
     // iframe, and the loader's `hello` is always the first one (it is posted while the srcdoc parses,
     // before any app code exists). A second `hello` can only come from app code or a document the
     // iframe navigated to, so it is a forgery attempt: rejected, never answered.
-    "    if(m.__whimHarness===true && m.kind==='hello'){ if(!fromIframe || helloAnswered || !nonce){ rejectForgery(m); return; } helloAnswered=true; try{ var initF={__whimHostInit:true,nonce:nonce,gen:GEN}; if(pendingTheme) initF.theme=pendingTheme; iframe.contentWindow.postMessage(JSON.stringify(initF),'*'); }catch(e){} pannable=canPan(); if(pannable) tellPan(); return; }\n" +
+    "    if(m.__whimHarness===true && m.kind==='hello'){ if(!fromIframe || helloAnswered || !nonce){ rejectForgery(m); return; } helloAnswered=true; try{ var initF={__whimHostInit:true,nonce:nonce,gen:GEN}; if(pendingTheme) initF.theme=pendingTheme; iframe.contentWindow.postMessage(JSON.stringify(initF),'*'); }catch(e){} pannable=canPan(); tellPan(); return; }\n" +
     "    if(m.__whimUiEvent===true){ if(ev.source!==(iframe&&iframe.contentWindow)) return; toRN({kind:'ui-event',trusted:false,payload:m}); rnLog('UI-EVENT '+(m.type||'?')+' '+(m.label||'')); return; }\n" +
     // nav seam (launcher-shell / #5 D4): an SDK nav-depth HINT from our iframe. Source-verify it
     // came from OUR iframe (like syscall), then relay to RN STAMPED with the generation the host

@@ -1114,8 +1114,10 @@ export function Modal({ visible, title, onClose, children }: ModalProps) {
           style: {
             padding: `${space('md')} ${LAYOUT.gutter}px ${bottom}`,
             overflowY: 'auto',
-            // A scroll inside the sheet never chains to the screen under it.
-            overscrollBehavior: 'contain',
+            // A scroll inside the sheet never chains to the screen under it, except while the page
+            // around the app can be panned (the runtime then sets the property to `auto`): zoomed or
+            // under iOS's keyboard, the sheet's own end is reached by panning that page.
+            overscrollBehavior: 'var(--whim-page-pan, contain)',
           },
         },
         // The column is inside the scroller, not the scroller itself: there, a `List` taller than the

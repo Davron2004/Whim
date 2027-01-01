@@ -681,7 +681,7 @@ works with no optional props. Type tokens multiply by `fontScale`; layouts grow 
 `-webkit-tap-highlight-color: transparent`; text stays selectable. The runtime page sets
 `color-scheme: light dark` and, for the app's page, `overscroll-behavior: none` (`auto` while the page around it
 can be panned: zoomed, or under iOS's keyboard); the host's WebView never bounces, so an app that fits never
-moves. `Modal` content sets `contain`.
+moves. `Modal` content sets `contain`, with the same exception.
 
 | Change | What |
 |---|---|
