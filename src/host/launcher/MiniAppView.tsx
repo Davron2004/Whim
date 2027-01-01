@@ -45,7 +45,8 @@ import { COPY } from './copy';
 import { miniAppSurface, OPENING_LABEL_AFTER_MS } from './boot-state';
 import { AppClip, type AppShape } from './AppClip';
 import { AppStandIn } from './AppStandIn';
-import { closeLanded, closeWithin, handOver, openWithin, shapeOf, type TileAt } from './app-shape';
+import { HomeDim } from './HomeDim';
+import { closeLanded, closeWithin, handOver, openWithin, shapeOf, withStrip, type TileAt } from './app-shape';
 import {
   EMPTY_POOL,
   launchFailed,
@@ -114,7 +115,8 @@ export interface MiniAppLaunch {
  * shows over it, and it comes back over the last of the way into the tile. The page is never covered,
  * reset or resized on the way out, and its realm ends only once it is in its tile (`onClosed`). The
  * launcher draws Home under the app while either runs (`homeUnder`), and takes it away once the app
- * covers the screen.
+ * covers the screen. Home is dimmed under it as far as it is out of the tile (`HomeDim`), which is what
+ * shows its edge; for that the app covers the status-bar strip as well.
  * Meanwhile the app takes every touch inside its shape and Home only those outside it (§4.3 rule 2): one
  * inside it does nothing while the app comes out, until the page takes it (`TOUCH_TURNS_OVER`), and turns
  * it back out while it goes back in.
@@ -302,6 +304,7 @@ export function MiniAppStage({ launch, onFrame, covered = false, children }: Rea
       <View style={homeUnder ? [styles.layer, { top: -top }] : styles.layer} pointerEvents="box-none">
         {children}
       </View>
+      {homeUnder ? <HomeDim shape={shape} reduceMotion={(pinned ?? tokens).reduceMotion} /> : null}
       {/* Every WebView, waiting or bound, is this one element: the same page, the same settings, the
           same native view manager (whose network refusal, decision #74, every instance gets). Its
           slot, a native view for the WebView's whole life, carries its place, visibility, touch and
@@ -394,6 +397,7 @@ function SlotView({ waiting, shape, leaving, reduceMotion, bottom, background, c
     WhimWebView?.setFocusBlocked(tag, true);
     return () => WhimWebView?.setFocusBlocked(tag, false);
   }, [waiting]);
+  const strip = useSafeAreaInsets().top;
   const unread = waiting || leaving;
   return (
     <View
@@ -407,7 +411,7 @@ function SlotView({ waiting, shape, leaving, reduceMotion, bottom, background, c
       importantForAccessibility={unread ? 'no-hide-descendants' : 'auto'}
     >
       <AppClip page shape={shape} reduceMotion={reduceMotion}>
-        <View style={[styles.page, { backgroundColor: background, paddingBottom: bottom }]} collapsable={false}>{children}</View>
+        <View style={[styles.page, { backgroundColor: background, paddingTop: strip, paddingBottom: bottom }]} collapsable={false}>{children}</View>
       </AppClip>
     </View>
   );
@@ -465,6 +469,8 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
   const homeUnder = morph?.homeUnder === true;
   const latest = useRef(morph);
   latest.current = morph;
+  // The stage reaches up over the status-bar strip; `frame` is the app's area under it.
+  const strip = useSafeAreaInsets().top;
   const tile = useAnchorEntry(morph === undefined ? undefined : appAnchor(appId))?.ref ?? null;
   const { grown, tileAt, revealed } = shape;
   useEffect(() => () => cancelAnimation(grown), [grown]);
@@ -511,7 +517,8 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
   useAnimatedReaction(
     () => {
       const wanted = tile !== null && close.value !== 'fading' && (close.value !== 'none' || tileAt.value === null);
-      return { at: Number.isFinite(grown.value) && wanted ? placeIn(frame, tile) : null, over: waited.value >= 1 };
+      const at = Number.isFinite(grown.value) && wanted ? placeIn(frame, tile) : null;
+      return { at: at === null ? null : withStrip(at, strip), over: waited.value >= 1 };
     },
     ({ at, over }) => {
       if (at !== null) tileAt.value = at;
@@ -550,9 +557,13 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
   // A failure surface replaces the opening at once, over the whole screen; leaving it goes at once.
   useEffect(() => {
     if (!failed) return;
+    // No tile to go into any more, and none is looked for: nothing of the shape, nor of Home's dim over
+    // the strip, is left beside it.
+    close.value = 'fading';
+    tileAt.value = null;
     grown.value = 1;
     if (leaving) closed();
-  }, [failed, leaving, grown, closed]);
+  }, [failed, leaving, grown, tileAt, close, closed]);
 
   // The page shows from its own paint on, wherever the app has got to (under Reduce Motion, one fade
   // after the other: first the stand-in over Home, then the page); one that paints while it goes back in
@@ -660,6 +671,7 @@ function ShapeTouches({ shape: { grown, tileAt, revealed }, reduceMotion, on, le
     const s = shapeOf(grown.value, tileAt.value, reduceMotion);
     return { transform: [{ translateX: s.x }, { translateY: s.y }, { scaleX: s.w / s.fw }, { scaleY: s.h / s.fh }] };
   });
+  const strip = useSafeAreaInsets().top;
   const [down, setDown] = useState(false);
   // Where the finger was put down, while what it does can still be a tap.
   const tapFrom = useRef<{ x: number; y: number } | null>(null);
@@ -671,7 +683,7 @@ function ShapeTouches({ shape: { grown, tileAt, revealed }, reduceMotion, on, le
   if (!on && !down) return null;
   return (
     <Animated.View
-      style={[styles.shapeTouches, place]}
+      style={[styles.shapeTouches, { top: -strip }, place]}
       onStartShouldSetResponder={() => true}
       onResponderGrant={({ nativeEvent: { pageX, pageY } }) => {
         tapFrom.current = { x: pageX, y: pageY };

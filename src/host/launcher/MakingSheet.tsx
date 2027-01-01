@@ -45,9 +45,11 @@ export interface MakingSheetProps {
    *  (`SheetAnchor`): the composer for a description begun there (M6), the run's own tile while it is
    *  made (M5). Kept from the last page shown, so a close goes back into the place it was showing. */
   anchor?: string;
+  /** The app under the sheet leaves with it, into its tile on Home, which dims for itself (`Sheet`). */
+  scrimFirst?: boolean;
 }
 
-export function MakingSheet({ content, onClose, anchor }: Readonly<MakingSheetProps>) {
+export function MakingSheet({ content, onClose, anchor, scrimFirst }: Readonly<MakingSheetProps>) {
   // What the sheet showed last, kept so a close animates that page out.
   const last = useRef<SheetContent | null>(null);
   const lastAnchor = useRef<string | undefined>(undefined);
@@ -57,7 +59,7 @@ export function MakingSheet({ content, onClose, anchor }: Readonly<MakingSheetPr
   }
   const shown = last.current;
   return (
-    <Sheet visible={content !== null} onClose={onClose} detent={shown?.detent ?? 'large'} anchor={lastAnchor.current}>
+    <Sheet visible={content !== null} onClose={onClose} detent={shown?.detent ?? 'large'} anchor={lastAnchor.current} scrimFirst={scrimFirst}>
       {shown ? <Pages shown={shown} /> : null}
     </Sheet>
   );

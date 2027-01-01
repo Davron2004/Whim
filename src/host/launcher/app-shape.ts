@@ -10,7 +10,9 @@
  */
 import { TILE, TILE_SIDE } from '../ui/AppTile-geometry';
 
-/** Where the app's tile is drawn, from the stage's top-left, and the stage's size, as last measured. */
+/** Where the app's tile is drawn, from the stage's top-left, and the stage's size, as last measured.
+ *  The stage is the screen: the app's area and the status-bar strip over it (`withStrip`), which an open
+ *  app's `bg` fills too, so the app covers all of Home and none of its dim is left over the strip. */
 export interface TileAt {
   readonly x: number;
   readonly y: number;
@@ -19,6 +21,12 @@ export interface TileAt {
   readonly frameWidth: number;
   readonly frameHeight: number;
 }
+
+/** A place measured in the app's area, in the stage, whose top is `strip` points higher. */
+export const withStrip = (at: TileAt, strip: number): TileAt => {
+  'worklet';
+  return { ...at, y: at.y + strip, frameHeight: at.frameHeight + strip };
+};
 
 export const clamp01 = (v: number) => {
   'worklet';
@@ -118,4 +126,12 @@ export function openWithin(k: number, at: TileAt | null, reduced: boolean, point
 export function closeLanded(k: number, at: TileAt | null, reduced: boolean): boolean {
   'worklet';
   return closeWithin(k, at, reduced, 0.5, 1 / 255);
+}
+
+/** How much of Home's scrim shows under the app: as far as the app is out of its tile. None with no tile
+ *  to come from or go to, or under Reduce Motion: a cross-fade lifts nothing off Home, and a dim under a
+ *  half-seen page would only darken it on the way. */
+export function homeDim(k: number, at: TileAt | null, reduced: boolean): number {
+  'worklet';
+  return reduced || at === null ? 0 : clamp01(k);
 }
