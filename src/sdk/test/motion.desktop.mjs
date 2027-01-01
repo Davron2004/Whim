@@ -511,9 +511,13 @@ async function sheet({ tag, realm, pair }) {
   const present = await realm.evaluate(() => window.__probe.started(() => window.__probe.find.button('Open sheet').click()));
   pair('sheet present', present, { fade: true });
   await settle(realm);
-  const dismiss = await realm.evaluate(() => window.__probe.started(() => window.__probe.find.label('Close').click()));
+  // Asked in one go: the exit is short, and a busy machine can take longer than that to ask again.
+  const { dismiss, drawn } = await realm.evaluate(async () => ({
+    dismiss: await window.__probe.started(() => window.__probe.find.label('Close').click()),
+    drawn: Boolean(document.querySelector('[role="dialog"]')),
+  }));
   pair('sheet dismiss', dismiss, { fade: true });
-  check(`${tag} sheet dismiss: drawn until it is gone`, await realm.evaluate(() => Boolean(document.querySelector('[role="dialog"]'))), 'unmounted at once');
+  check(`${tag} sheet dismiss: drawn until it is gone`, drawn, 'unmounted at once');
   await until(() => realm.evaluate(() => !document.querySelector('[role="dialog"]')), 2000);
   check(`${tag} sheet dismiss: then gone`, await realm.evaluate(() => !document.querySelector('[role="dialog"]')), 'still mounted');
   // An app that clears what the sheet shows as it closes it: the sheet leaves with it still there.
