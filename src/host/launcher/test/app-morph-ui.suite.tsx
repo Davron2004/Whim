@@ -26,12 +26,13 @@ import { TilePlate } from '../../ui/AppTile';
 import { TILE, TILE_SIDE } from '../../ui/AppTile-geometry';
 import { springConfig, timingOf } from '../../ui/tokens-pure';
 import { resetNativeStorage } from './native-storage';
-import { accessibilitySettings, Dimensions, emitAccessibility, hardwareBack, injectedScripts, setColorScheme, signed, StyleSheet } from './native-host';
+import { accessibilitySettings, Dimensions, emitAccessibility, hardwareBack, injectedScripts, Platform, setColorScheme, signed, StyleSheet } from './native-host';
 import { Easing, makeMutable, withSpring, withTiming } from 'react-native-reanimated';
 import { animations, elapse, elapseSprings, holdAnimations, isStep, measuring, ReduceMotion, runningAnimations, viewTagOf, type Step } from './native-reanimated';
 import { stackMoveEnds, stackUnmountsMidMove } from './native-screens';
 import { boundWebView, button, captureTimeouts, hostType, press, renderScreen, unmountScreen } from './react-screen';
 import { settle, waitFor } from './rendered-launcher';
+import { keyboardWindow, moveKeyboard, resetKeyboard } from './native-keyboard-controller';
 import { SYSCALL_VERSION } from '../../bridge/contract';
 import { STARTUP_DEADLINE_MS } from '../boot-state';
 import { AppCrashed } from '../AppCrashed';
@@ -61,6 +62,10 @@ const dice: InstalledApp = { id: 'dice', name: 'Dice', createdAt: 1, lineageId: 
 /** Every host view's ref holds its element, so `measure` can tell the stage and each tile apart. */
 const nodeMock = (element: React.ReactElement) => ({
   element,
+  measure: (done: (...at: number[]) => void) => {
+    const at = placeOf({ element });
+    if (at) done(at.x, at.y, at.width, at.height, at.pageX, at.pageY);
+  },
 });
 function placeOf(node: unknown): Rect | undefined {
   const { props } = (node as { element: React.ReactElement<Record<string, unknown>> }).element;
@@ -1243,6 +1248,56 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
       await TestRenderer.act(async () => release());
       h.ok(!appOpen(tree) && homeShown(tree), 'where it ends');
     });
+  });
+
+  await h.test('M3: a screen reader has left the page as soon as the app leaves, and has it again when the app is turned back out', async () => {
+    const pageRead = (tree: Tree) => webViewLine(tree).every((n) => n.props.accessibilityElementsHidden !== true && n.props.importantForAccessibility !== 'no-hide-descendants');
+    await withLauncher(async ({ tree }) => {
+      await tapTile(tree, 'Timer');
+      await paint(tree);
+      h.ok(pageRead(tree), 'open, the page is read');
+      const release = holdAnimations();
+      await TestRenderer.act(async () => { hardwareBack(); });
+      const [slot] = webViewLine(tree).slice(-1);
+      h.eq([slot.props.accessibilityElementsHidden, slot.props.importantForAccessibility], [true, 'no-hide-descendants'], 'leaving, it is skipped on both platforms: Home is what is read');
+      await closeSetsOut();
+      await TestRenderer.act(async () => elapseSprings(150));
+      await tapTile(tree, 'Timer');
+      h.ok(pageRead(tree), 'turned back out, it is read again');
+      await TestRenderer.act(async () => release());
+    });
+  });
+
+  await h.test('M3: an app left with the keyboard up keeps its page as it was laid out, though the keyboard goes while it shrinks; turned back out, the page gets its room back', async () => {
+    const before = { OS: Platform.OS, Version: Platform.Version };
+    try {
+      Object.assign(Platform, { OS: 'android', Version: 34 });
+      await withLauncher(async ({ tree }) => {
+        await tapTile(tree, 'Timer');
+        await paint(tree);
+        const whole = JSON.stringify(webViewLaidOut(tree));
+        await TestRenderer.act(async () => { moveKeyboard(keyboardWindow.height - 500); });
+        const typing = JSON.stringify(webViewLaidOut(tree));
+        h.ok(typing !== whole, 'the page ends above the keyboard');
+        const release = holdAnimations();
+        await TestRenderer.act(async () => { hardwareBack(); });
+        await closeSetsOut();
+        await TestRenderer.act(async () => { moveKeyboard(0); });
+        const seen: string[] = [];
+        for (let i = 0; i < 5; i++) {
+          await TestRenderer.act(async () => elapseSprings(30));
+          seen.push(JSON.stringify(webViewLaidOut(tree)));
+        }
+        h.ok(appOpen(tree) && homeShown(tree), 'the keyboard goes as the app shrinks');
+        h.eq(seen.filter((layout) => layout !== typing), [], 'and the page is not laid out again');
+        await tapTile(tree, 'Timer');
+        h.eq(JSON.stringify(webViewLaidOut(tree)), whole, 'turned back out, it has the whole screen again');
+        await TestRenderer.act(async () => release());
+      });
+    } finally {
+      Object.assign(Platform, before);
+      resetKeyboard();
+    }
   });
 
 }
