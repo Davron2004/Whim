@@ -483,6 +483,35 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
     });
   });
 
+  await h.test('M2: an app whose tile is not measured yet shows nothing until it is, then sets out from the tile: no frame of it in the middle of the screen', async () => {
+    await withLauncher(async ({ tree }) => {
+      const release = holdAnimations();
+      let missing = 3;
+      measuring.rectOf = (node) => (placeOf(node) === TIMER_TILE && missing > 0 ? rect(0, 0, 0, 0) : placeOf(node));
+      await tapTile(tree, 'Timer');
+      const frames: { missing: boolean; shape: ReturnType<typeof shapeOf> }[] = [];
+      for (let i = 0; i < 8; i++) {
+        await TestRenderer.act(async () => { elapseSprings(16); elapse(16); });
+        frames.push({ missing: missing > 0, shape: shapeOf(tree) });
+        missing -= 1;
+      }
+      h.eq(frames.filter((f) => f.missing).map((f) => f.shape.opacity), [0, 0, 0], 'nothing of the app is seen over Home');
+      const first = frames.find((f) => !f.missing)!;
+      h.ok(first.shape.opacity === 1 && first.shape.w < TIMER_TILE.width * 1.6 && frames.at(-1)!.shape.w > first.shape.w, `then it grows, from its tile (${first.shape.w.toFixed(0)} pt wide at first)`);
+      await TestRenderer.act(async () => release());
+      h.eq(insetsOf(tree), FULL, 'to the whole screen');
+    });
+    await withLauncher(async ({ tree }) => {
+      const release = holdAnimations();
+      measuring.rectOf = (node) => (placeOf(node) === TIMER_TILE ? rect(0, 0, 0, 0) : placeOf(node));
+      await tapTile(tree, 'Timer');
+      for (let i = 0; i < 40 && shapeOf(tree).opacity === 0; i++) await TestRenderer.act(async () => { elapseSprings(16); elapse(16); });
+      h.ok(shapeOf(tree).opacity > 0, 'an app whose tile is never found opens all the same');
+      await TestRenderer.act(async () => release());
+      h.eq([insetsOf(tree), homeShown(tree)], [FULL, false], 'and covers the screen');
+    });
+  });
+
   await h.test('M2: a page that paints while the app grows shows from then on, still growing, above Home; a paint stamped for another launch shows nothing', async () => {
     await withLauncher(async ({ tree }) => {
       const release = holdAnimations();

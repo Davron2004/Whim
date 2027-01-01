@@ -442,12 +442,14 @@ const MORPH = springConfig('morph');
 const SMOOTH = springConfig('smooth');
 const FADE = timing('fadeIn');
 
-/** How long a closing app waits for Home to have laid its tile out before it fades out instead. */
+/** How long an app waits for its tile to be found before it fades instead: closing, for Home to have
+ *  laid it out; opening, for the first frame that can measure it. */
 const TILE_WAIT_MS = 400;
 
-/** What a close is doing: nothing (no close), waiting for its tile's place, or on its way, into the
- *  tile or, with none to go into, fading where it is. */
-type Close = 'none' | 'waiting' | 'into' | 'fading';
+/** What the app is doing about its tile: nothing (it is out of it), waiting for its place to come out of
+ *  it (`coming`) or to go back into it (`waiting`), or on its way back, into the tile or, with none to go
+ *  into, fading where it is. */
+type Close = 'none' | 'coming' | 'waiting' | 'into' | 'fading';
 
 interface MorphInputs {
   morph: AppMorph | undefined;
@@ -480,7 +482,7 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
   // The orb comes in once the app covers the screen and goes as it leaves.
   const orbShown = useSharedValue(fromTile ? 0 : 1);
   const close = useSharedValue<Close>('none');
-  // How much of `TILE_WAIT_MS` a close has waited; moving, it has the tile looked for on every frame.
+  // How much of `TILE_WAIT_MS` the app has waited; moving, it has the tile looked for on every frame.
   const waited = useSharedValue(0);
   const [covered, setCovered] = useState(!fromTile);
   // It has covered the screen once.
@@ -513,7 +515,8 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
   // it goes back into it, where Home under it may still be settling: Home is drawn afresh under the app,
   // and its first frames can lay the tile out higher than it ends up (by the status bar and a navigation
   // bar: 108 pt on an iOS 27 simulator, 117 dp on an Android emulator, for one or two frames), while the
-  // app has hardly moved. A close sets out on the frame its tile is first found.
+  // app has hardly moved. Out and in, the app sets out on the frame its tile is first found: moving
+  // before that, it was seen for a frame where an app with no tile fades in, its icon faint mid-screen.
   useAnimatedReaction(
     () => {
       const wanted = tile !== null && close.value !== 'fading' && (close.value !== 'none' || tileAt.value === null);
@@ -522,6 +525,10 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
     },
     ({ at, over }) => {
       if (at !== null) tileAt.value = at;
+      if (close.value === 'coming' && (at !== null || over)) {
+        close.value = 'none';
+        grown.value = withSpring(1, MORPH);
+      }
       if (close.value !== 'waiting' || (at === null && !over)) return;
       const done = (finished?: boolean) => {
         'worklet';
@@ -550,7 +557,13 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
 
   // Out of the tile from the first frame the app is drawn: once, as the launch mounts.
   useLayoutEffect(() => {
-    if (fromTile) grown.value = reduceMotion ? withTiming(1, timing('fadeIn', true)) : withSpring(1, MORPH);
+    if (!fromTile) return;
+    if (reduceMotion) {
+      grown.value = withTiming(1, timing('fadeIn', true));
+      return;
+    }
+    close.value = 'coming';
+    waited.value = withTiming(1, { duration: TILE_WAIT_MS });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
