@@ -41,6 +41,7 @@ $D stop                # before deleting the simulator
 - `launch`, `activate`, `terminate`: start, foreground or kill Whim.
 - `tapText <label>`, `longText <label>`: tap or press an element found by label or identifier, waiting up to 5 seconds and scrolling it into view.
 - `tap <x> <y>`, `long <x> <y> [seconds]`, `drag <x1> <y1> <x2> <y2>`: by coordinates, in points.
+- `path <x> <y> <t> <x> <y> <t> ... [| <second finger's points>]`: one unbroken touch through the points, each reached `t` seconds from the start; with `|`, two fingers (a pinch). It doesn't wait for the app to go idle, so it works while a mini-app is open, where the verbs above may hang. Allow about 3 seconds after a launch: an earlier touch is lost.
 - `type <text>`: type into the focused field.
 - `exists <label>`, `hittable <label>`, `frame <label>`: query one element.
 - `waitFor <label>`: wait up to 6 seconds for it; prints `yes` or `no`.
