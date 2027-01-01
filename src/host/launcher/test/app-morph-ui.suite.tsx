@@ -34,7 +34,7 @@ import { boundWebView, button, captureTimeouts, hostType, press, renderScreen, u
 import { settle, waitFor } from './rendered-launcher';
 import { keyboardWindow, moveKeyboard, resetKeyboard } from './native-keyboard-controller';
 import { SYSCALL_VERSION } from '../../bridge/contract';
-import { STARTUP_DEADLINE_MS } from '../boot-state';
+import { OPENING_LABEL_AFTER_MS, STARTUP_DEADLINE_MS } from '../boot-state';
 import { AppCrashed } from '../AppCrashed';
 import { log } from '../../logging';
 import { Dispatcher } from '../../bridge/dispatcher';
@@ -1378,4 +1378,36 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
     });
   });
 
+  await h.test('M3: an app left while it still says "Opening…" takes the words with its icon: both are moved and scaled by one view that spans the stand-in', async () => {
+    await withLauncher(async ({ tree, clock }) => {
+      await tapTile(tree, 'Timer');
+      await deliver(tree);
+      await TestRenderer.act(async () => clock.fire(OPENING_LABEL_AFTER_MS));
+      /** Every move of `node` inside the stand-in, and whether what moves it spans the stand-in. */
+      const moves = (node: Node) => {
+        const by: unknown[] = [];
+        for (let n: Node | null = node; n && n.type !== AppStandIn; n = n.parent) {
+          if (typeof n.type !== 'string' || !flat(n)?.transform) continue;
+          const s = flat(n);
+          by.push({ ...transformOf(n), spans: s.position === 'absolute' && [s.top, s.right, s.bottom, s.left].every((v) => v === 0) });
+        }
+        return by;
+      };
+      const words = () => standIn(tree).findAll((n) => hostType(n) === 'Text' && n.children.includes(COPY.appBootLabel))[0];
+      h.ok(words() !== undefined, 'the words are under the icon');
+      const release = holdAnimations();
+      await TestRenderer.act(async () => { hardwareBack(); });
+      await closeSetsOut();
+      const seen = new Set<string>();
+      for (let i = 0; i < 6; i++) {
+        await TestRenderer.act(async () => elapseSprings(30));
+        const [icon, label] = [moves(standIn(tree).findByType(TilePlate)), moves(words())];
+        h.eq(label, icon, `+${(i + 1) * 30} ms: the words move exactly as the icon does`);
+        h.ok(icon.length === 1 && (icon[0] as { spans: boolean }).spans, `+${(i + 1) * 30} ms: about the same point`);
+        seen.add(JSON.stringify(icon));
+      }
+      h.eq(seen.size, 6, 'on every frame of the way');
+      await TestRenderer.act(async () => release());
+    });
+  });
 }
