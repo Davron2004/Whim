@@ -821,6 +821,8 @@ const KEYBOARD_ASK_FRAMES = 120;
  *  asks again: past a keyboard's rise (about 250 ms at 60 Hz), so a show cut short with nothing
  *  reported after its start does not leave the field without one. */
 const KEYBOARD_RISE_FRAMES = 30;
+/** Frames after which a keyboard a field asked for as it mounted is not coming: it has stopped asking. */
+export const KEYBOARD_WAIT_FRAMES = KEYBOARD_ASK_FRAMES + KEYBOARD_RISE_FRAMES;
 
 /**
  * Android: focuses `input` and asks for its keyboard once a frame until the keyboard is up. The

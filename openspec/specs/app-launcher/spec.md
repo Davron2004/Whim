@@ -828,7 +828,12 @@ Every launcher screen and sheet page with a text input SHALL keep the focused fi
 #### Scenario: Describe opens with its field focused
 
 - **WHEN** the making sheet opens on the Describe page for a new app
-- **THEN** the field is focused with the keyboard up, and the idea chips show once the keyboard is down while the field is empty
+- **THEN** the field is focused with the keyboard up, and no idea chip shows on the way in, only to go as the keyboard comes
+
+#### Scenario: The idea chips show with the keyboard down
+
+- **WHEN** the user puts the keyboard away on the Describe page with the field empty, or the phone shows no keyboard
+- **THEN** the idea chips show, moving nothing else on the page, and go as the keyboard comes back; a keyboard going down with a closing sheet brings none
 
 #### Scenario: Every input screen
 
