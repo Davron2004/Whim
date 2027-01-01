@@ -1529,7 +1529,7 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
     }
   });
 
-  await h.test('M3: an app that dies while it goes back into its tile, painted or not, ends the close at once: no commit ever draws the crash screen over Home; one that had crashed before is left with that screen up until Home is there', async () => {
+  await h.test('M3: an app that dies while it goes back into its tile, painted or not, ends the close at once, or as soon as the finger on it lifts, whose next tap is then not lost: no commit ever draws the crash screen over Home; one that had crashed before is left with that screen up until Home is there', async () => {
     const crash = (tree: Tree) => ({ nativeEvent: { data: signed(boundWebView(tree), { kind: 'error', trusted: true, payload: { where: 'render', name: 'LedgerError' } }) } });
     const deaths: Record<string, (tree: Tree) => void> = {
       'a fatal error': (tree) => boundWebView(tree).props.onMessage(crash(tree)),
@@ -1538,20 +1538,38 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
     };
     for (const [how, die] of Object.entries(deaths)) {
       for (const painted of [true, false]) {
-        for (const finger of [false, true]) {
+        for (const finger of [null, 'lifts', 'lifts late', 'is taken away'] as const) {
           await withLauncher(async ({ tree }) => {
-            const name = `${how}, ${painted ? 'painted' : 'unpainted'}${finger ? ', a finger on it' : ''}`;
+            const name = `${how}, ${painted ? 'painted' : 'unpainted'}${finger ? `, a finger on it that ${finger}` : ''}`;
             await tapTile(tree, 'Timer');
             if (painted) await paint(tree);
             else await deliver(tree);
             const release = holdAnimations();
             await shrinkTo(tree, 0.5);
-            if (finger) await putDown(touchAt(tree, ...shapeCentre(tree)) as Node);
+            const at = shapeCentre(tree);
+            const under = touchAt(tree, ...at) as Node;
+            const tag = viewTagOf(under);
+            if (finger) await putDown(under);
             const drawn: string[] = [];
             onCommit = () => { if (crashed(tree)) drawn.push('crash screen'); else if (!homeShown(tree)) drawn.push('no Home'); };
             await TestRenderer.act(async () => die(tree));
             h.eq(drawn, [], `${name}: nothing but Home is ever drawn in its place`);
-            h.ok(!appOpen(tree) && homeShown(tree), `${name}: and the launch has ended on Home, its spring cut short`);
+            if (finger) {
+              h.eq(tree.root.findAllByType(AppStandIn).length + tree.root.findAllByType(Orb).length, 0, `${name}: nor its icon or orb`);
+              h.eq(touchAt(tree, ...at), 'home', `${name}: a new touch where it was is Home’s`);
+              if (finger === 'lifts late') await TestRenderer.act(async () => release());
+              // React Native gives the next tap to no one when the view a finger is on goes before it lifts.
+              const heard = holdsTouch(tree, tag);
+              if (heard) await TestRenderer.act(async () => (finger === 'is taken away' ? under.props.onResponderTerminate() : under.props.onResponderRelease()));
+              await settle();
+              h.eq(drawn, [], `${name}: nor once it ${finger}`);
+              h.ok(!appOpen(tree) && homeShown(tree), `${name}: and then the launch has ended on Home`);
+              onCommit = () => undefined;
+              if (heard) await tapTile(tree, 'Dice');
+              h.ok(appOpen(tree), `${name}: the next tap, on a tile, opens its app`);
+            } else {
+              h.ok(!appOpen(tree) && homeShown(tree), `${name}: and the launch has ended on Home, its spring cut short`);
+            }
             await TestRenderer.act(async () => release());
           });
         }
