@@ -26,13 +26,13 @@ export type BackEvent =
   | { type: 'backPress'; overlayOpen?: boolean }
   | { type: 'timeout' };
 
-/** What a back press resolves to. `ignore` = no realm bound (the launcher owns that press).
- *  `close-overlay` = a host sheet was open; the host closes it and the realm never sees the
- *  press. */
-export type BackAction = 'exit' | 'forward' | 'ignore' | 'close-overlay';
+/** What a back press resolves to. `close-overlay` = a host sheet was open; the host closes it and the
+ *  realm never sees the press. */
+export type BackAction = 'exit' | 'forward' | 'close-overlay';
 
 export interface BackState {
-  /** A realm is bound (false before the first reset; the launcher handles back at home). */
+  /** A realm is bound (false before the first reset: a press then leaves the app, which is still
+   *  opening or was refused). */
   bound: boolean;
   /** The realm generation the machine currently trusts (stale reports are fenced against it). */
   generation: number;
@@ -64,9 +64,8 @@ function clampDepth(d: number, fallback: number): number {
  *  (mini-app-back-navigation delta "A host sheet takes back first"). */
 function resolveBackPress(state: BackState, overlayOpen: boolean | undefined): BackStep {
   if (overlayOpen) return { state, action: 'close-overlay' };
-  if (!state.bound) return { state, action: 'ignore' };
-  // Depth 0 (or never reported): the user is at the app root → exit immediately.
-  if (state.depth <= 0) return { state, action: 'exit' };
+  // No realm yet, or depth 0 (or never reported), the app's root → exit immediately.
+  if (!state.bound || state.depth <= 0) return { state, action: 'exit' };
   // Depth > 0 but a prior pop went unacknowledged (escape armed by timeout) OR is still
   // outstanding (the natural double-tap reflex): exit unconditionally. The claim bought the app
   // at most one forwarded pop.
@@ -133,12 +132,12 @@ export class BackPolicy {
   }
 
   /** Resolve a system-back press. `overlayOpen` (default false) reports whether a host sheet
-   *  currently covers the realm — the host acts on the returned action (exit / forward / ignore /
+   *  currently covers the realm — the host acts on the returned action (exit / forward /
    *  close-overlay). */
   backPress(overlayOpen = false): BackAction {
     const r = step(this.s, { type: 'backPress', overlayOpen });
     this.s = r.state;
-    return r.action ?? 'ignore';
+    return r.action ?? 'exit';
   }
 
   /** The unhandled-press window elapsed (host timer fired). */

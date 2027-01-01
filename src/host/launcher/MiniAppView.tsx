@@ -537,8 +537,8 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
     },
   );
 
-  // Android back while it comes out of its tile turns it round, even before its realm is bound (when
-  // the app's own back policy would leave Whim); while it goes back in, back has nothing more to do.
+  // Android back while it comes out of its tile turns it round, never asking the app (`back-policy`);
+  // while it goes back in, back has nothing more to do.
   const moving = morph !== undefined && (!covered || leaving);
 
   // Out of the tile from the first frame the app is drawn: once, as the launch mounts.
@@ -770,7 +770,10 @@ export default function MiniAppView({
         host.webViewGone();
       },
     };
-    if (slotKey !== null && loadedWhenBound) deliver.current(slotKey);
+    if (slotKey !== null) {
+      if (loadedWhenBound) deliver.current(slotKey);
+      else host.awaitPage(engineAppId);
+    }
     return () => {
       boundKey.current = null;
       outlet.current = null;

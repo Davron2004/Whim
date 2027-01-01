@@ -17,10 +17,9 @@ events; the machine only reduces state and emits an action.
     report sheet) currently covers the realm.
   - `timeout()` — the host's unhandled-press window (the 400 ms constant, host-side) elapsed
     with no depth decrease since the last forwarded pop.
-- **Action (output of `backPress`):** `exit` | `forward` | `ignore` | `close-overlay`.
+- **Action (output of `backPress`):** `exit` | `forward` | `close-overlay`.
   - `exit` → tear the realm down, return to the launcher.
   - `forward` → post a `nav-back` request into the realm (the SDK pops its stack).
-  - `ignore` → do nothing (no realm bound).
   - `close-overlay` → close the host sheet; neither forwarded nor counted (`overlayOpen` was set).
 - **State:** `{ generation, depth, awaitingPop, escapeArmed, bound }`.
 
@@ -62,8 +61,8 @@ events; the machine only reduces state and emits an action.
     `backPress()` → `exit`.
 
 ### No realm bound
-12. Before any `reset`, `backPress()` → `ignore` (the launcher's own back handling owns this
-    case — the policy does not claim a press when no app is running).
+12. Before any `reset`, `backPress()` → `exit`: the app is open but its page has not loaded, or its
+    launch was refused, and the press leaves it for the launcher, never Whim itself.
 
 ### A host sheet takes back first (store-launch-compliance chain-5)
 13. `backPress(overlayOpen: true)` → `close-overlay`, unconditionally — regardless of depth or

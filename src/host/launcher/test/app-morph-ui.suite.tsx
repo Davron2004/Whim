@@ -1345,4 +1345,37 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
     });
   });
 
+  await h.test('M2: an app whose WebView never loads its page is not waited for without end: back leaves it for Home while its icon is up, after the sheet if that is open, and the startup deadline, running from the open, fails it', async () => {
+    await withLauncher(async ({ tree, clock }) => {
+      await tapTile(tree, 'Timer');
+      h.ok(appOpen(tree) && !homeShown(tree) && contentSeen(tree) === 'icon', 'its icon covers the screen, nothing delivered');
+      await press(button(tree, COPY.orbMenuOpenLabel));
+      h.ok(tree.root.findByType(MiniAppView).props.sheetOpen === true, 'the Whim sheet is up');
+      let taken = false;
+      await TestRenderer.act(async () => { taken = hardwareBack(); });
+      h.ok(taken && appOpen(tree) && tree.root.findByType(MiniAppView).props.sheetOpen === false, 'back closes the sheet first');
+      await TestRenderer.act(async () => { taken = hardwareBack(); });
+      await settle();
+      h.ok(taken, 'the next back is Whim’s: Android does not leave Whim on it');
+      h.ok(!appOpen(tree) && homeShown(tree), 'it goes Home');
+      h.eq(clock.count(STARTUP_DEADLINE_MS), 0, 'and no deadline is left behind');
+    });
+    await withLauncher(async ({ tree, clock }) => {
+      await tapTile(tree, 'Timer');
+      h.eq(clock.count(STARTUP_DEADLINE_MS), 1, 'the startup deadline runs before the page has loaded');
+      log.buffer.clear();
+      await TestRenderer.act(async () => clock.fire(STARTUP_DEADLINE_MS));
+      h.ok(crashed(tree), 'and with no load at all it fails the launch to the crash screen');
+      const [record] = log.buffer.snapshot().filter((r) => r.level === 'error');
+      h.eq(record?.fields, { where: 'paint-timeout', errorClass: 'StartupDeadline', appId: 'timer' }, 'recorded under the app');
+    });
+    await withLauncher(async ({ tree, clock }) => {
+      await tapTile(tree, 'Timer');
+      await deliver(tree);
+      h.eq(clock.count(STARTUP_DEADLINE_MS), 1, 'the delivery starts the one deadline again rather than adding another');
+      await paintAt(tree, deliveredGeneration());
+      h.eq(clock.count(STARTUP_DEADLINE_MS), 0, 'and the paint ends it');
+    });
+  });
+
 }

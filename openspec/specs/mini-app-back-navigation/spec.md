@@ -8,7 +8,8 @@ TBD - created by archiving change launcher-shell. Update Purpose after archive.
 Android system back SHALL be the primary exit from a running mini-app (#42): while the
 mini-app reports navigation depth greater than zero, a back press MUST be forwarded into the
 realm as a pop request; at depth zero (or when no depth was ever reported), a back press MUST
-exit to the launcher. While a host-layer sheet (the report sheet) is open over the mini-app, a
+exit to the launcher, and so MUST one before the app's realm is bound, while its opening state is
+up. While a host-layer sheet (the report sheet) is open over the mini-app, a
 back press MUST close that sheet and MUST be neither forwarded nor counted toward the
 guaranteed-exit policy; once the sheet is closed, back behaves as above.
 
@@ -17,6 +18,11 @@ guaranteed-exit policy; once the sheet is closed, back behaves as above.
 - **WHEN** a mini-app that never reports navigation depth is running and the user presses
   system back
 - **THEN** the host exits to the launcher immediately
+
+#### Scenario: Back before the app has loaded
+
+- **WHEN** an opened app's page has not loaded yet and the user presses system back
+- **THEN** the host returns to the launcher, and Whim itself is not left
 
 #### Scenario: Back pops before it exits
 
