@@ -60,6 +60,7 @@ function Home() {
   const [items, setItems] = useState<Item[]>([{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }, { id: 'c', name: 'Gamma' }]);
   const [plain, setPlain] = useState<string[]>(['One', 'Two']);
   const [open, setOpen] = useState(false);
+  const [picked, setPicked] = useState<Item | null>(null);
   const [progress, setProgress] = useState(0.2);
   const [remind, setRemind] = useState(false);
   const [stretch, setStretch] = useState(false);
@@ -72,6 +73,7 @@ function Home() {
         <Button label="Press me" variant="secondary" />
         <Button label="Push" onPress={() => nav.navigate('Second')} />
         <Button label="Open sheet" variant="secondary" onPress={() => setOpen(true)} />
+        <Button label="Pick" variant="secondary" onPress={() => setPicked(items[0])} />
         <Button label="Toast" variant="secondary" onPress={() => toast('Hello')} />
         <Button label="Add" variant="secondary" onPress={() => setItems([...items, { id: 'd', name: 'Delta' }])} />
         <Button label="Remove B" variant="secondary" onPress={() => setItems(items.filter((i) => i.id !== 'b'))} />
@@ -91,6 +93,7 @@ function Home() {
         </Card>
       </Stack>
       <Modal visible={open} title="Sheet" onClose={() => setOpen(false)}><Text>Inside</Text></Modal>
+      <Modal visible={picked !== null} title={picked?.name} onClose={() => setPicked(null)}>{picked ? <Text>About {picked.name}</Text> : null}</Modal>
     </Screen>
   );
 }
@@ -509,6 +512,16 @@ async function sheet({ tag, realm, pair }) {
   check(`${tag} sheet dismiss: drawn until it is gone`, await realm.evaluate(() => Boolean(document.querySelector('[role="dialog"]'))), 'unmounted at once');
   await until(() => realm.evaluate(() => !document.querySelector('[role="dialog"]')), 2000);
   check(`${tag} sheet dismiss: then gone`, await realm.evaluate(() => !document.querySelector('[role="dialog"]')), 'still mounted');
+  // An app that clears what the sheet shows as it closes it: the sheet leaves with it still there.
+  await realm.evaluate(() => window.__probe.find.button('Pick').click());
+  await settle(realm);
+  const leaving = await realm.evaluate(async () => {
+    window.__probe.find.label('Close').click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return document.querySelector('[role="dialog"]')?.textContent ?? 'unmounted';
+  });
+  check(`${tag} sheet dismiss: leaves with what it showed, though the app has cleared it`, /Alpha.*About Alpha/.test(leaving), leaving);
+  await settle(realm);
 }
 
 /** M11 sheet drag: 1:1 after the slop, back when it won't reach, away on a fling */

@@ -252,6 +252,11 @@ The SDK SHALL play its motion with the springs of the token module, compiled at 
 - **WHEN** a `Modal` opens with `reduceMotion: false` and again with `reduceMotion: true`
 - **THEN** the first SHALL produce a running slide animation and the second only a cross-fade
 
+#### Scenario: A Modal leaves with its content on it
+
+- **WHEN** an app clears what a `Modal` shows in the same step that sets `visible` to `false`
+- **THEN** the sheet SHALL leave with the title and content it last showed
+
 ### Requirement: SDK controls emit no haptics
 
 No SDK component SHALL trigger a haptic. An app SHALL get haptics only through `cues.haptic`.

@@ -952,6 +952,11 @@ export function Modal({ visible, title, onClose, children }: ModalProps) {
   latestClose.current = onClose;
   const close = React.useCallback(() => latestClose.current(), []);
   const motion = useSheetMotion(visible, close);
+  // An app that closes the sheet often clears what it showed in the same step; the sheet leaves with what
+  // it last had on it, never empty.
+  const shown = React.useRef({ title, children });
+  if (visible) shown.current = { title, children };
+  const last = shown.current;
   const { ref: closePressRef, ...closePress } = usePressMotion('icon');
   React.useEffect(() => {
     if (!visible) return undefined;
@@ -1031,8 +1036,8 @@ export function Modal({ visible, title, onClose, children }: ModalProps) {
         flexShrink: 0,
       },
     },
-    title
-      ? React.createElement('h2', { key: 'title', style: { margin: 0, ...typeStyle('title2'), color: textColor('text') } }, title)
+    last.title
+      ? React.createElement('h2', { key: 'title', style: { margin: 0, ...typeStyle('title2'), color: textColor('text') } }, last.title)
       : React.createElement('span', { key: 'title' }),
     closeButton,
   );
@@ -1069,7 +1074,7 @@ export function Modal({ visible, title, onClose, children }: ModalProps) {
         ref: motion.sheetRef,
         role: 'dialog',
         'aria-modal': true,
-        ...(title ? { 'aria-label': title } : {}),
+        ...(last.title ? { 'aria-label': last.title } : {}),
         onClick: (e: { stopPropagation: () => void }) => e.stopPropagation(),
         style: {
           position: 'relative',
@@ -1118,7 +1123,7 @@ export function Modal({ visible, title, onClose, children }: ModalProps) {
         React.createElement(
           'div',
           { style: { display: 'flex', flexDirection: 'column', gap: space('md') } },
-          React.createElement(inSheetContext().Provider, { value: true }, children),
+          React.createElement(inSheetContext().Provider, { value: true }, last.children),
         ),
       ),
     ),
