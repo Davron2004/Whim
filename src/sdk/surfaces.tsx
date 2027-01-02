@@ -1142,8 +1142,9 @@ export function Modal({ visible, title, onClose, children }: ModalProps) {
             overflowY: 'auto',
             // A drag past the sheet's end stays the sheet's, so turning the finger back scrolls it at
             // once, except while the page around the app can be panned (the runtime then sets the
-            // property to `auto`): zoomed or under iOS's keyboard, the sheet's own end is reached by
-            // panning that page. The screen under it never moves, in either case: `useHeldDocument`.
+            // property to `auto`): zoomed, the sheet's own end is reached by panning that page. iOS hands
+            // the drag to the app's document alone, whether or not that can scroll, so there the sheet
+            // stops at its end. The screen under it never moves, in either case: `useHeldDocument`.
             overscrollBehavior: 'var(--whim-page-pan, contain)',
           },
         },
