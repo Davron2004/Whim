@@ -1543,7 +1543,7 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
     }
   });
 
-  await h.test('M3: an app that dies while it goes back into its tile, painted or not, ends the close at once, or as soon as the finger on it lifts, whose next tap is then not lost: no commit ever draws the crash screen over Home; one that had crashed before is left with that screen up until Home is there', async () => {
+  await h.test('M3: an app that dies while it goes back into its tile, painted or not, goes on into it as its icon, never an empty card, and no commit draws the crash screen over Home; a finger on it turns nothing back out, is waited for, and loses no later tap; its tile tapped shows that it crashed; one that had crashed before is left with that screen up until Home is there', async () => {
     const crash = (tree: Tree) => ({ nativeEvent: { data: signed(boundWebView(tree), { kind: 'error', trusted: true, payload: { where: 'render', name: 'LedgerError' } }) } });
     const deaths: Record<string, (tree: Tree) => void> = {
       'a fatal error': (tree) => boundWebView(tree).props.onMessage(crash(tree)),
@@ -1560,36 +1560,63 @@ export async function runAppMorphUiTests(h: Harness): Promise<void> {
             if (painted) await paint(tree);
             else await deliver(tree);
             const release = holdAnimations();
-            await shrinkTo(tree, 0.5);
+            await shrinkTo(tree, 0.7);
             const at = shapeCentre(tree);
             const under = touchAt(tree, ...at) as Node;
             const tag = viewTagOf(under);
             if (finger) await putDown(under);
             const drawn: string[] = [];
-            onCommit = () => { if (crashed(tree)) drawn.push('crash screen'); else if (!homeShown(tree)) drawn.push('no Home'); };
+            onCommit = () => {
+              if (crashed(tree)) drawn.push('crash screen');
+              else if (!homeShown(tree)) drawn.push('no Home');
+              // The page the dead app leaves is its bare `bg`: a card with nothing on it, unless its icon is over it.
+              else if (appOpen(tree) && tree.root.findAllByType(AppStandIn).length === 0) drawn.push('an empty card');
+            };
+            const shape = shapeOf(tree);
             await TestRenderer.act(async () => die(tree));
-            h.eq(drawn, [], `${name}: nothing but Home is ever drawn in its place`);
-            if (finger) {
-              h.eq(tree.root.findAllByType(AppStandIn).length + tree.root.findAllByType(Orb).length, 0, `${name}: nor its icon or orb`);
-              h.eq(touchAt(tree, ...at), 'home', `${name}: a new touch where it was is Home’s`);
-              if (finger === 'lifts late') await TestRenderer.act(async () => release());
-              // React Native gives the next tap to no one when the view a finger is on goes before it lifts.
-              const heard = holdsTouch(tree, tag);
-              if (heard) await TestRenderer.act(async () => (finger === 'is taken away' ? under.props.onResponderTerminate() : under.props.onResponderRelease()));
-              await settle();
-              h.eq(drawn, [], `${name}: nor once it ${finger}`);
-              h.ok(!appOpen(tree) && homeShown(tree), `${name}: and then the launch has ended on Home`);
-              onCommit = () => undefined;
-              if (heard) await tapTile(tree, 'Dice');
-              h.ok(appOpen(tree), `${name}: the next tap, on a tile, opens its app`);
-            } else {
-              h.ok(!appOpen(tree) && homeShown(tree), `${name}: and the launch has ended on Home, its spring cut short`);
+            h.eq(drawn, [], `${name}: only its icon is ever drawn in its place`);
+            h.eq(insetsOf(tree), { top: round(shape.y), left: round(shape.x), right: round(STAGE.width - shape.x - shape.w), bottom: round(STAGE.height - shape.y - shape.h) }, `${name}: it is where it was`);
+            await TestRenderer.act(async () => elapse(FADE_IN_MS));
+            h.ok(contentSeen(tree) === 'icon' && grownFrom(tree, TIMER_TILE) > 0.5, `${name}: more than half-way out, its icon has come in over the empty page (${contentSeen(tree)})`);
+            if (finger === 'lifts late') {
+              await TestRenderer.act(async () => release());
+              h.ok(holdsTouch(tree, tag) && contentSeen(tree) === 'icon', `${name}: in its tile, the finger still down, the icon stands on it`);
+              h.eq(iconRect(tree), iconAt(TIMER_TILE), `${name}: exactly`);
             }
+            if (finger) {
+              // React Native gives the next tap to no one when the view a finger is on goes before it lifts.
+              await TestRenderer.act(async () => (finger === 'is taken away' ? under.props.onResponderTerminate() : under.props.onResponderRelease()));
+              await settle();
+              h.ok(homeShown(tree) && !crashed(tree), `${name}: a dead app is not turned back out`);
+            }
+            if (finger !== 'lifts late') {
+              const frames = await watch(tree, TIMER_TILE);
+              h.ok(frames.length > 5 && frames.every((f, i) => f.content === 'icon' && (i === 0 || f.k <= frames[i - 1].k)), `${name}: the icon goes on into the tile (${frames.length} frames)`);
+            }
+            await TestRenderer.act(async () => release());
+            h.eq(drawn, [], `${name}: nor anything else on the rest of the way`);
+            h.ok(!appOpen(tree) && homeShown(tree), `${name}: and the launch ends on Home`);
+            onCommit = () => undefined;
+            await tapTile(tree, 'Dice');
+            h.ok(appOpen(tree), `${name}: the next tap, on a tile, opens its app`);
             await TestRenderer.act(async () => release());
           });
         }
       }
     }
+    await withLauncher(async ({ tree }) => {
+      await tapTile(tree, 'Timer');
+      await paint(tree);
+      const release = holdAnimations();
+      await shrinkTo(tree, 0.5);
+      await TestRenderer.act(async () => boundWebView(tree).props.onMessage(crash(tree)));
+      await tapTile(tree, 'Timer');
+      await TestRenderer.act(async () => release());
+      h.ok(crashed(tree) && !homeShown(tree), 'its tile tapped while it goes in, it is back with its crash screen');
+      await TestRenderer.act(async () => { hardwareBack(); });
+      await settle();
+      h.ok(!appOpen(tree) && homeShown(tree), 'which leaves for Home at once');
+    });
     await withLauncher(async ({ tree }) => {
       await tapTile(tree, 'Timer');
       await paint(tree);
