@@ -80,7 +80,7 @@ function tap(button: ReactTestInstance): void {
   act(() => renderer.unmount());
 }
 
-// ── Stepper: holding repeats after 400 ms at 8 a second, and stops at the bound ─
+// ── Stepper: a tap steps as it ends; holding steps at 400 ms, then 8 a second, up to the bound ─
 {
   const clock = installFakeClock();
   try {
@@ -88,14 +88,19 @@ function tap(button: ReactTestInstance): void {
     const renderer = mount(<Controlled<number> initial={0} log={log} render={(v, set) => <Stepper value={v} max={6} onChange={set} />} />);
     const increase = (): ReactTestInstance => stepperButton(renderer.root, 'Increase');
     act(() => increase().props.onPointerDown());
-    assert.deepStrictEqual(log, [1], 'the press steps at once');
+    assert.deepStrictEqual(log, [], 'the press alone steps nothing');
     act(() => clock.advance(399));
-    assert.deepStrictEqual(log, [1], 'nothing more before 400 ms');
+    assert.deepStrictEqual(log, [], 'nor does holding it under 400 ms');
     act(() => clock.advance(1 + 125 * 2));
-    assert.deepStrictEqual(log, [1, 2, 3], 'then a step every 125 ms');
-    act(() => increase().props.onPointerUp());
+    assert.deepStrictEqual(log, [1, 2, 3], 'then a step, and one more every 125 ms');
+    act(() => {
+      increase().props.onPointerUp();
+      increase().props.onClick({ detail: 1 });
+    });
     act(() => clock.advance(1000));
-    assert.deepStrictEqual(log, [1, 2, 3], 'releasing stops the repeat');
+    assert.deepStrictEqual(log, [1, 2, 3], 'releasing stops the repeat, and the click of that release is no step');
+    act(() => increase().props.onClick({ detail: 0 }));
+    assert.deepStrictEqual(log, [1, 2, 3, 4], 'a screen reader steps right after');
 
     act(() => increase().props.onPointerDown());
     act(() => clock.advance(400 + 125 * 10));
@@ -116,7 +121,7 @@ function tap(button: ReactTestInstance): void {
     act(() => stepperButton(renderer.root, 'Increase').props.onPointerDown());
     act(() => renderer.unmount());
     assert.deepStrictEqual(clock.pending(), 0, 'no timer outlives the stepper');
-    assert.deepStrictEqual(log, [1], 'and nothing more is reported');
+    assert.deepStrictEqual(log, [], 'and nothing is reported');
   } finally {
     clock.restore();
   }
