@@ -342,6 +342,21 @@ function Home() {
 }
 export default defineApp({ name: 'Slides', initial: 'Home', screens: { Home }, capabilities: [] });
 `);
+/** Two sheets of a screen that can go from under them, and one on a screen pushed over it. */
+const HELD_BY_SHEETS = await bundleSource(`import { defineApp, Screen, Modal, Text, nav, useState } from 'vc-sdk';
+const none = () => undefined;
+function Sheets({ one, two }: { one: boolean; two: boolean }) {
+  return <><Modal visible={one} title="One" onClose={none}><Text>First</Text></Modal><Modal visible={two} title="Two" onClose={none}><Text>Second</Text></Modal></>;
+}
+function useSheets() {
+  const [up, setUp] = useState({ one: false, two: false, there: true });
+  Object.assign(globalThis, { __up: (next: object) => setUp({ ...up, ...next }), __nav: nav });
+  return up.there ? <Sheets one={up.one} two={up.two} /> : null;
+}
+function Home() { return <Screen title="Home">{useSheets()}</Screen>; }
+function Next() { return <Screen title="Next">{useSheets()}</Screen>; }
+export default defineApp({ name: 'Sheets', initial: 'Home', screens: { Home, Next }, capabilities: [] });
+`);
 const TIP_SPLITTER = await bundleSource(await readFile(join(ROOT, 'fixtures/tip-splitter.app.tsx'), 'utf8'));
 
 const dir = await mkdtemp(join(tmpdir(), 'whim-motion-'));
@@ -1523,6 +1538,34 @@ async function dragsWhatIsGone(browser, engine) {
   await page.close();
 }
 
+/** The app under a sheet scrolls again however the sheet went, and not while another is up. */
+async function letsGoOfTheApp(browser) {
+  const { page, realm, errors } = await openRealm(browser, DRAG_THEME, { app: HELD_BY_SHEETS, ready: 'Home', viewport: DRAG_PHONE });
+  const up = async (next) => {
+    await realm.evaluate((n) => globalThis.__up(n), next);
+    await sleep(50);
+    return realm.evaluate(() => document.documentElement.style.overflow);
+  };
+  const go = async (way) => {
+    await realm.evaluate((w) => (w === 'back' ? globalThis.__nav.back() : globalThis.__nav.navigate(w)), way);
+    await sleep(900);
+    return realm.evaluate(() => `${document.documentElement.style.overflow}|${document.querySelector('h1, [role="heading"]')?.textContent ?? ''}|${document.querySelectorAll('[role="dialog"]').length}`);
+  };
+  const seen = { up: await up({ one: true }), unmounted: await up({ there: false }) };
+  check('sheet hold: a sheet taken out while it is up lets go of the app', seen.up === 'hidden' && seen.unmounted === '', JSON.stringify(seen));
+  await up({ one: false, there: true });
+  const two = [await up({ one: true }), await up({ two: true }), await up({ one: false }), await up({ two: false })];
+  check('sheet hold: of two sheets, the last to go lets go of it', two.join() === 'hidden,hidden,hidden,', JSON.stringify(two));
+  const both = [await up({ one: true, two: true }), await up({ there: false })];
+  check('sheet hold: and two taken out at once do', both.join() === 'hidden,', JSON.stringify(both));
+  const pushed = [await up({ one: true, two: false, there: true }), await go('Next')];
+  check('sheet hold: a screen pushed over an open sheet scrolls', pushed[0] === 'hidden' && pushed[1].startsWith('|') && pushed[1].endsWith('|0'), JSON.stringify(pushed));
+  const back = [await up({ one: true }), await go('back')];
+  check('sheet hold: and so does the one a person goes back to from under one', back[0] === 'hidden' && back[1].startsWith('|') && back[1].endsWith('|0'), JSON.stringify(back));
+  check('sheet hold: no page error as sheets go', errors.length === 0, errors.join('; '));
+  await page.close();
+}
+
 /** An app shorter than the phone has nowhere to scroll, not by a pixel: the examples and two more
  *  apps, on a whole-pixel phone and on one whose height is a fraction of a CSS pixel. Layout only: a
  *  WebView that bounces moves such an app all the same, which mini-app-host-ui's props and a phone check. */
@@ -1752,6 +1795,7 @@ try {
     for (const reduceMotion of [false, true]) await slidesAKnob(browser, { platform, reduceMotion });
   }
   await stepsAsATapEnds(browser);
+  await letsGoOfTheApp(browser);
   const all = (name) => CHART_LABELS[name].map((_, i) => i);
   const narrow = { short: all('short'), phrases: all('phrases'), words: [0, 2, 4] };
   const phone = await chartLabelsAtScale(browser, { fontScale: 1, width: 360, shown: narrow });
