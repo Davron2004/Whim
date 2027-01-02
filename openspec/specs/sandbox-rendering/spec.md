@@ -79,7 +79,7 @@ The runtime SHALL keep the host-supplied bottom inset free at the end of whateve
 - **THEN** `Screen` pads exactly as before
 
 ### Requirement: A drag moves the app, never the page around it
-The mini-app's own page, or an open `Modal`'s content, SHALL be the only thing an unzoomed drag scrolls, on both platforms: the host's WebView SHALL NOT bounce or stretch past its page, and, where the engine supports `overscroll-behavior` (every supported Android WebView; iOS from 16), the mini-app's page SHALL keep a drag that starts past its own edge, and an open `Modal`'s content a drag past its own. While a `Modal` is open, the page under it SHALL stay where it was scrolled, wherever on the scrim or the sheet a drag begins, whether or not the sheet has anything to scroll, and zoomed in or not. While the page around the app can itself be panned (the person zoomed in, or iOS's keyboard covers its end), a drag past either edge, or on an open `Modal` where there is nothing to scroll, SHALL go on to that page.
+The mini-app's own page, or an open `Modal`'s content, SHALL be the only thing an unzoomed drag scrolls, on both platforms: the host's WebView SHALL NOT bounce or stretch past its page, and, where the engine supports `overscroll-behavior` (every supported Android WebView; iOS from 16), the mini-app's page SHALL keep a drag that starts past its own edge, and an open `Modal`'s content a drag past its own. While a `Modal` is open, the page under it SHALL stay where it was scrolled, wherever on the scrim or the sheet a drag begins, whether or not the sheet has anything to scroll, and zoomed in or not. While the page around the app can itself be panned (the person zoomed in, or iOS's keyboard covers its end), a drag past either edge, or on an open `Modal` where there is nothing to scroll, SHALL go on to that page. iOS hands a drag on from the app's page only: there, a drag on the content of a `Modal` that scrolls SHALL scroll it to its own end and no further, and the page pans from outside that content (the scrim, and sideways anywhere).
 
 #### Scenario: An app that fits the phone
 - **WHEN** a person drags up or down in an app shorter than the screen
@@ -94,7 +94,7 @@ The mini-app's own page, or an open `Modal`'s content, SHALL be the only thing a
 - **THEN** the app under it has not moved, and scrolls again from there
 
 #### Scenario: Zoomed in under a sheet
-- **WHEN** a person zooms in while a `Modal` is open and keeps dragging up, then down
+- **WHEN** a person zooms in while a `Modal` is open and keeps dragging up, then down (on iOS, one with nothing to scroll)
 - **THEN** they reach the end and then the top of the page, and the app under the sheet has not scrolled
 
 #### Scenario: Zoomed in
@@ -105,9 +105,13 @@ The mini-app's own page, or an open `Modal`'s content, SHALL be the only thing a
 - **WHEN** iOS's keyboard is up and a person drags a tall app to its end
 - **THEN** its last element shows above the keyboard
 
-#### Scenario: An open sheet
-- **WHEN** a person drags a `Modal` taller than the phone to its end, zoomed in or with iOS's keyboard up
+#### Scenario: An open sheet on Android
+- **WHEN** a person drags a `Modal` taller than the phone to its end, zoomed in
 - **THEN** its last element can be brought into view
+
+#### Scenario: An open sheet on iOS
+- **WHEN** a person has dragged a `Modal` taller than the phone to its end, zoomed in or with the keyboard up, and drags up on its content again
+- **THEN** nothing moves, and its last element comes into view once the keyboard is closed or the person zooms out
 
 ### Requirement: A focused mini-app input stays visible
 The runtime SHALL scroll a focused editable element into view when it gains focus and when the viewport resizes while it has focus.
