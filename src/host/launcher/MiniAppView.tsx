@@ -16,8 +16,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { findNodeHandle, Platform, StyleSheet, View } from 'react-native';
 import type { ViewInstance } from 'react-native';
-import Animated, { cancelAnimation, makeMutable, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
+import Animated, { cancelAnimation, makeMutable, ReduceMotion, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import { scheduleOnRN, type FixedSynchronizable } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from '../webview';
 import WhimWebView from '../../native/NativeWhimWebView';
@@ -131,6 +131,8 @@ export interface AppMorph {
    *  (its tile tapped mid-way) reopens it from there. */
   leaving: boolean;
   /** The app covers the screen: Home under it can go. */
+  /** Positive while Home is where it stays (`HomePlace`): the app sets out for its tile only then. */
+  homeInPlace: FixedSynchronizable<number>;
   onCovered: () => void;
   /** Leaving, the app is back in its tile (or has faded, with no tile to go into): the launch ends. */
   onClosed: () => void;
@@ -442,9 +444,12 @@ const MORPH = springConfig('morph');
 const SMOOTH = springConfig('smooth');
 const FADE = timing('fadeIn');
 
+const REDUCED_FADE = timing('fadeIn', true);
 /** How long an app waits for its tile to be found before it fades instead: closing, for Home to have
- *  laid it out; opening, for the first frame that can measure it. */
+ *  laid it out and scrolled to it; opening, for the first frame that can measure it. A wait, no motion: it
+ *  lasts as long under Reduce Motion. */
 const TILE_WAIT_MS = 400;
+const TILE_WAIT = { duration: TILE_WAIT_MS, reduceMotion: ReduceMotion.Never };
 
 /** What the app is doing about its tile: nothing (it is out of it), waiting for its place to come out of
  *  it (`coming`) or to go back into it (`waiting`), or on its way back, into the tile or, with none to go
@@ -472,6 +477,7 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
   const leaving = morph?.leaving === true;
   const homeUnder = morph?.homeUnder === true;
   const latest = useRef(morph);
+  const homeInPlace = morph?.homeInPlace;
   latest.current = morph;
   const lostNow = useRef(lost);
   lostNow.current = lost;
@@ -486,7 +492,7 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
   // The orb comes in once the app covers the screen and goes as it leaves.
   const orbShown = useSharedValue(fromTile ? 0 : 1);
   const close = useSharedValue<Close>('none');
-  // How much of `TILE_WAIT_MS` the app has waited; moving, it has the tile looked for on every frame.
+  // How much of `TILE_WAIT` the app has waited; moving, it has the tile looked for on every frame.
   const waited = useSharedValue(0);
   const [covered, setCovered] = useState(!fromTile);
   // It has covered the screen once.
@@ -516,37 +522,39 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
   }, [touch]);
 
   // Where the tile is: measured once as the app comes out of it, kept once Home has gone (every view a
-  // frame moves is a commit of its own, and the page paints its first frame meanwhile); on every frame
-  // it goes back into it, where Home under it may still be settling: Home is drawn afresh under the app,
-  // and its first frames can lay the tile out higher than it ends up (by the status bar and a navigation
-  // bar: 108 pt on an iOS 27 simulator, 117 dp on an Android emulator, for one or two frames), while the
-  // app has hardly moved. Out and in, the app sets out on the frame its tile is first found: moving
-  // before that, it was seen for a frame where an app with no tile fades in, its icon faint mid-screen.
+  // frame moves is a commit of its own, and the page paints its first frame meanwhile); on every frame it
+  // goes back into it. Out and in, the app sets out on the frame its tile is first found: moving before
+  // that, it was seen for a frame where an app with no tile fades in, its icon faint mid-screen. Going in,
+  // it is also whole until Home, drawn afresh under it, is where it stays (`homeInPlace`): its first frames
+  // can lay the tile out higher than it ends up (108 pt on an iOS 27 simulator, 117 dp on an Android
+  // emulator), and a tile out of view is found at its old place until Home's scroll to it has come through.
+  // The app flew there, off the screen, and turned round, and Home was seen to jump.
   useAnimatedReaction(
     () => {
       const wanted = tile !== null && close.value !== 'fading' && (close.value !== 'none' || tileAt.value === null);
       const at = Number.isFinite(grown.value) && wanted ? placeIn(frame, tile) : null;
-      return { at: at === null ? null : withStrip(at, strip), over: waited.value >= 1 };
+      return { at: at === null ? null : withStrip(at, strip), over: waited.value >= 1, still: homeInPlace === undefined || homeInPlace.getDirty() > 0 };
     },
-    ({ at, over }) => {
+    ({ at, over, still }) => {
+      if (close.value === 'waiting' && !still && !over) return;
       if (at !== null) tileAt.value = at;
       if (close.value === 'coming' && (at !== null || over)) {
         close.value = 'none';
         grown.value = withSpring(1, MORPH);
       }
-      if (close.value !== 'waiting' || (at === null && !over)) return;
+      if (close.value !== 'waiting' || (at === null && !over && !reduceMotion)) return;
       const done = (finished?: boolean) => {
         'worklet';
         if (finished) scheduleOnRN(closed);
       };
-      if (at !== null) {
+      if (at !== null && !reduceMotion) {
         close.value = 'into';
         grown.value = withSpring(0, SMOOTH, done);
         return;
       }
       close.value = 'fading';
       tileAt.value = null;
-      grown.value = withTiming(0, FADE, done);
+      grown.value = withTiming(0, reduceMotion ? REDUCED_FADE : FADE, done);
     },
   );
   useAnimatedReaction(
@@ -568,7 +576,7 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
       return;
     }
     close.value = 'coming';
-    waited.value = withTiming(1, { duration: TILE_WAIT_MS });
+    waited.value = withTiming(1, TILE_WAIT);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -620,16 +628,9 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
     if (!homeUnder) return;
     left.current = true;
     setCovered(false);
-    if (reduceMotion) {
-      grown.value = withTiming(0, timing('fadeIn', true), (finished?: boolean) => {
-        'worklet';
-        if (finished) scheduleOnRN(closed);
-      });
-      return;
-    }
     close.value = 'waiting';
     waited.value = 0;
-    waited.value = withTiming(1, { duration: TILE_WAIT_MS });
+    waited.value = withTiming(1, TILE_WAIT);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leaving, homeUnder, failed]);
   // The close ends on the frame it is seen to land: Reanimated 4.6 ends `smooth` at 6e-9 of its

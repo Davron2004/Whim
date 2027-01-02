@@ -4226,6 +4226,7 @@ function LauncherShell({
         fromTile: running.fromTile === true,
         homeUnder: morphNow?.homeUnder === true,
         leaving: morphNow?.leaving === true,
+        homeInPlace: homePlace.inPlace,
         onCovered: () => setStageMorph((m) => (m?.at === tappedAt && !m.leaving ? { ...m, homeUnder: false } : m)),
         // Only for the launch on screen: one replaced while it went back in (another tile tapped) ends nothing.
         onClosed: () => {

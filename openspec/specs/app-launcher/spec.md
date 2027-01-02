@@ -610,7 +610,7 @@ While a change to an open app is being made the app SHALL stay open on its curre
 
 ### Requirement: Home comes back where it was left
 
-Home SHALL come back at the scroll position and with the search words it was left with, from its first drawn frame and with no scroll to be seen, however the person returns to it: closing an app, History, Settings, a report, a sheet or a full screen. The position SHALL be kept for the life of the process only, never saved. It SHALL stop at the grid's end when the grid has got shorter, and SHALL be given up for the top at another text size or window width. The tile an app goes back into, and the tile of a run, or of the app it made, while its sheet is open, SHALL be in view: when the grid no longer has it there Home SHALL scroll to it at once, without animation, and a search that hides it SHALL end.
+Home SHALL come back at the scroll position and with the search words it was left with, from its first drawn frame and with no scroll to be seen, however the person returns to it: closing an app, History, Settings, a report, a sheet or a full screen. The position SHALL be kept for the life of the process only, never saved. It SHALL stop at the grid's end when the grid has got shorter, and SHALL be given up for the top at another text size or window width. The tile an app goes back into, and the tile of a run, or of the app it made, while its sheet is open, SHALL be in view: when the grid no longer has it there Home SHALL scroll to it at once, without animation, and a search that hides it SHALL end. A closing app SHALL cover that scroll: it SHALL stay whole until Home is where it will stay, for at most 400 ms, and only then set out (or, under Reduce Motion, fade).
 
 #### Scenario: Closing an app opened far down the grid
 
@@ -620,7 +620,7 @@ Home SHALL come back at the scroll position and with the search words it was lef
 #### Scenario: The tile has moved out of view
 
 - **WHEN** an app is closed whose tile is not in view at the kept position, such as one opened by a link, or moved by apps made or deleted meanwhile
-- **THEN** Home is drawn scrolled to that tile and the app shrinks into it, rather than fading
+- **THEN** Home is scrolled to that tile under the whole app, the scroll is never seen, and the app then shrinks straight into the tile, rather than toward where it was before the scroll, or fading
 
 #### Scenario: Apps deleted meanwhile
 
