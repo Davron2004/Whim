@@ -1192,6 +1192,19 @@ function installTouches() {
       const hits = Object.keys(globalThis.__hits).filter((k) => globalThis.__hits[k] !== before[k]);
       return { hits: hits.join(), seen };
     },
+    /** The same on `el`, which a render takes out of the page once the finger is down; the click is on `control`. */
+    async playOnGone(el, control, path) {
+      let now = point(1, [60, 60]);
+      send(el, 'touchstart', { touches: [now], changedTouches: [now] });
+      globalThis.__renew();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      for (const [dx, dy] of path) {
+        now = point(1, [60 + dx, 60 + dy]);
+        send(el, 'touchmove', { touches: [now], changedTouches: [now] }, { bubbles: true, cancelable: false });
+      }
+      if (!send(el, 'touchend', { touches: [], changedTouches: [now] }).defaultPrevented) send(control, 'click', { detail: 1 });
+      return !el.isConnected;
+    },
   };
 }
 
@@ -1493,6 +1506,23 @@ async function stepsAsATapEnds(browser) {
   await page.close();
 }
 
+/** What a finger landed on is rendered anew before it moves: the swipe is a drag all the same, though the page no
+ *  longer hears of it, and a finger that stays still taps what is there now. */
+async function dragsWhatIsGone(browser, engine) {
+  const { page, realm } = await openRealm(browser, { ...DRAG_THEME, platform: 'ios' }, { app: SLIDES, ready: 'Laps', viewport: DRAG_PHONE, touch: true });
+  await realm.evaluate(installTouches);
+  const play = (path) => realm.evaluate(async (p) => {
+    const words = [...document.querySelectorAll('span')].find((el) => el.textContent === 'Fresh');
+    const card = words.parentElement;
+    globalThis.__log.length = 0;
+    const gone = await globalThis.__touches.playOnGone(words, card, p);
+    return { gone, hits: globalThis.__log.length };
+  }, path);
+  const [swiped, still] = [await play([[0, 8], [0, 20]]), await play([])];
+  check(`drag or tap (${engine}): a swipe on what a render takes away mid-touch taps nothing; a still finger does`, swiped.gone && still.gone && swiped.hits === 0 && still.hits === 1, JSON.stringify({ swiped, still }));
+  await page.close();
+}
+
 /** An app shorter than the phone has nowhere to scroll, not by a pixel: the examples and two more
  *  apps, on a whole-pixel phone and on one whose height is a fraction of a CSS pixel. Layout only: a
  *  WebView that bounces moves such an app all the same, which mini-app-host-ui's props and a phone check. */
@@ -1717,6 +1747,7 @@ try {
   await fitsExactly(browser);
   await dragsDontTap(browser, 'Chromium');
   await realDragsDontTap(browser);
+  await dragsWhatIsGone(browser, 'Chromium');
   for (const platform of ['ios', 'android']) {
     for (const reduceMotion of [false, true]) await slidesAKnob(browser, { platform, reduceMotion });
   }
