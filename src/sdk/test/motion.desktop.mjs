@@ -1356,6 +1356,107 @@ async function underAFinger(browser, theme) {
   };
 }
 
+/** A switch's knob is slid by a finger, as on both platforms (system.md §7.2). */
+async function slidesAKnob(browser, theme) {
+  const tag = `${theme.platform}/${theme.reduceMotion ? 'reduced' : 'full'} slide:`;
+  const { page, realm, errors, send, swipe, logged, scrollsFrom } = await underAFinger(browser, theme);
+  /** Where a switch's knob is drawn: its middle, from where it is when off. */
+  const knob = (name) => realm.evaluate(([label, off]) => {
+    const track = document.querySelector(`[aria-label="${label}"]`).lastElementChild;
+    const [t, k] = [track, track.firstElementChild].map((el) => el.getBoundingClientRect());
+    return Math.round((k.left + k.width / 2 - t.left - off) * 10) / 10;
+  }, [name, theme.platform === 'ios' ? 14 : 16]);
+  const at = async (name) => {
+    const r = await realm.evaluate((label) => {
+      const k = document.querySelector(`[aria-label="${label}"]`).lastElementChild.firstElementChild.getBoundingClientRect();
+      return { x: k.left + k.width / 2, y: k.top + k.height / 2 };
+    }, name);
+    return [Math.round(r.x), Math.round(r.y)];
+  };
+  const checked = () => realm.evaluate(() => document.querySelector('[aria-label="Remind"]').getAttribute('aria-checked'));
+  /** A finger on `name`'s knob that goes `dx` slowly and rests there. */
+  const slide = async (name, dx) => {
+    const [x, y] = await at(name);
+    await swipe(Array.from({ length: Math.abs(dx) + 1 }, (_, i) => [x + Math.sign(dx) * i, y]));
+    await sleep(150);
+  };
+  const near = (a, b) => Math.abs(a - b) <= 0.6;
+
+  await slide('Remind', 18);
+  const short = await knob('Remind');
+  await send('touchEnd');
+  // Under Reduce Motion it is back at once.
+  await sleep(theme.reduceMotion ? 0 : 700);
+  const back = await knob('Remind');
+  const none = await logged();
+  check(`${tag} the knob follows the finger from 10 px on, and let go before the middle goes back, changing nothing`, near(short, 8) && back === 0 && none === '[]', JSON.stringify({ short, back, none }));
+
+  await slide('Remind', 24);
+  const past = [await knob('Remind'), await logged(), await checked()];
+  await send('touchEnd');
+  await sleep(700);
+  const on = [await knob('Remind'), await logged(), await checked()];
+  check(`${tag} let go past the middle it is on, changed once and only then`, near(past[0], 14) && past[1] === '[]' && past[2] === 'false' && on.join() === '20,[["remind",true]],true', JSON.stringify({ past, on }));
+
+  await slide('Remind', 40);
+  const beyond = await knob('Remind');
+  await send('touchEnd');
+  check(`${tag} a knob at its end stays there under a finger that goes on`, beyond === 20 && (await logged()) === '[]', String(beyond));
+
+  const [x, y] = await at('Remind');
+  const began = Date.now() / 1000;
+  await send('touchStart', x, y, began);
+  await send('touchMove', x - 16, y, began + 0.02);
+  await send('touchMove', x - 18, y, began + 0.03);
+  await send('touchEnd', undefined, undefined, began + 0.035);
+  await sleep(700);
+  const flicked = [await knob('Remind'), await logged()];
+  check(`${tag} a flick sets the side it goes to, short of the middle`, flicked.join() === '0,[["remind",false]]', JSON.stringify(flicked));
+
+  await slide('Remind', 24);
+  const before = await knob('Remind');
+  await realm.evaluate(() => globalThis.__setRemind(true));
+  await sleep(200);
+  const under = await knob('Remind');
+  await send('touchEnd');
+  await sleep(700);
+  const kept = [await knob('Remind'), await logged()];
+  check(`${tag} a value that changes under the finger doesn't move the knob from it`, near(before, 14) && near(under, 14) && kept.join() === '20,[]', JSON.stringify({ before, under, kept }));
+
+  await slide('Remind', -24);
+  await send('touchCancel');
+  await sleep(700);
+  const taken = [await knob('Remind'), await logged()];
+  check(`${tag} a touch that is taken away changes nothing`, taken.join() === '20,[]', JSON.stringify(taken));
+
+  await slide('Locked', 34);
+  const far = await knob('Locked');
+  await send('touchEnd');
+  await sleep(700);
+  const refused = [await knob('Locked'), await logged()];
+  check(`${tag} a change the app refuses springs back`, far === 20 && refused.join() === '0,[["locked",true]]', JSON.stringify({ far, refused }));
+
+  await realm.getByRole('switch', { name: 'Remind' }).tap();
+  const tapped = await logged();
+  await realm.getByRole('switch', { name: 'Remind' }).focus();
+  await page.keyboard.press('Space');
+  const typed = await logged();
+  await sleep(700);
+  check(`${tag} a tap and a key toggle once`, tapped === '[["remind",false]]' && typed === '[["remind",true]]', JSON.stringify({ tapped, typed }));
+
+  const left = await realm.evaluate(() => document.querySelector('[aria-label="Remind"]').getBoundingClientRect().left + 20);
+  await swipe(Array.from({ length: 16 }, (_, i) => [left + 4 * i, y]));
+  await send('touchEnd');
+  check(`${tag} a swipe along the label is no slide`, (await logged()) === '[]', 'changed');
+
+  const [sx, sy] = await at('Remind');
+  const scrolled = await scrollsFrom(sx, sy);
+  const still = [await knob('Remind'), await logged()];
+  check(`${tag} a finger that goes up from the switch scrolls the page and changes nothing`, scrolled > 40 && still.join() === '20,[]', JSON.stringify({ scrolled, still }));
+  check(`${tag} no page error`, errors.length === 0, errors.join('; '));
+  await page.close();
+}
+
 /** A stepper steps as a tap ends, or while it is held (system.md §7.2). */
 async function stepsAsATapEnds(browser) {
   const tag = 'stepper:';
@@ -1616,6 +1717,9 @@ try {
   await fitsExactly(browser);
   await dragsDontTap(browser, 'Chromium');
   await realDragsDontTap(browser);
+  for (const platform of ['ios', 'android']) {
+    for (const reduceMotion of [false, true]) await slidesAKnob(browser, { platform, reduceMotion });
+  }
   await stepsAsATapEnds(browser);
   const all = (name) => CHART_LABELS[name].map((_, i) => i);
   const narrow = { short: all('short'), phrases: all('phrases'), words: [0, 2, 4] };

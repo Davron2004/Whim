@@ -512,7 +512,8 @@ Reanimated's `duration`/`dampingRatio` mode.
    arms only once it is half of the way to the threshold and 10 pt on from its nearest point (re-arming
    too); the release points back once it projects more than 10 pt back (≈ 20 pt/s). A release that was
    not armed commits only if it passes itself, with the haptic on that frame; a cancelled drag never
-   commits. Other drags (Toast) decide on release alone. Position alone never commits.
+   commits. Other drags (Toast) decide on release alone. Position alone never commits, but for a switch's
+   knob, whose way is too short to project: it stays in its track, and sets the nearer side or a flick's.
 7. **Haptics land on the frame they confirm.** SDK motion carries no haptics.
 8. **Text never animates in.** Back on shell screens is the native stack's; Whim never redraws it.
 
@@ -707,7 +708,7 @@ No export is removed; every installed bundle keeps working.
 | `Stepper` (new) | `label?`, `value`, `onChange`, `min = 0`, `max?`, `step = 1`. Label left; a `fill` capsule group with `minus`, tabular `subtitle` value, `plus`, buttons 44 × 36 visual in 44/48 boxes; the capsule grows with the value to keep 5.5 pt of fill above and below its line. From 135% a label that doesn't fit beside the capsule goes above it. A tap steps as it ends; a hold steps at 400 ms, then at 8/s; bounds disable. Digit roll M15. Role `spinbutton`, buttons "Decrease"/"Increase" |
 | `DateInput` (new) | `label?`, `value: number \| null` (epoch ms), `onChange`, `mode: 'date' \| 'time' \| 'datetime' = 'date'`. Locale-formatted field with `calendar`/`clock`; opens the native picker; `date` mode stores local midnight |
 | `Picker` (new) | `label?`, `options: string[]`, `value`, `onChange`, `placeholder?`; field with `chevron-down`, native list. 2–4 options: the reference points to `SegmentedControl` |
-| `Switch` | iOS or Material shape from `platform`. Off: iOS a `border` track + `thumb` knob, Material a `fill` track in a `border` outline + `text-2` knob, so the off track's edge holds 3:1 on every surface it sits on (`bg`, `surface`, `sheet`, and `sheet-group` inside a `Modal`) in both schemes (WCAG 1.4.11; the floor wins over iOS mimicry); on tint track + on-tint knob; rAF spring; whole row is the target, label `body` `text`. Role `switch` |
+| `Switch` | iOS or Material shape from `platform`. Off: iOS a `border` track + `thumb` knob, Material a `fill` track in a `border` outline + `text-2` knob, so the off track's edge holds 3:1 on every surface it sits on (`bg`, `surface`, `sheet`, and `sheet-group` inside a `Modal`) in both schemes (WCAG 1.4.11; the floor wins over iOS mimicry); on tint track + on-tint knob; rAF spring; whole row is the target, label `body` `text`. A finger slides the knob along the track (§4.3 rule 6); past the middle, or flicked faster than 100 pt/s, it sets that side on release. Role `switch` |
 | `Checkbox` | 24 pt, `r-sm`, 2 px `border`; checked: tint fill, on-tint `check` drawn over 160 ms; whole row, 44/48 high. Role `checkbox` |
 | `Slider` | 6 pt `border` track (3:1 on every surface, a `Modal`'s `sheet-group` included), tint fill, 28 pt `thumb`; optional label and tabular value; `touch-action: none`; pointer capture 1:1; tap springs the thumb (rAF) |
 | `SegmentedControl` | `fill` capsule track 36 visual (44/48 target), `thumb` under the selected option, labels `callout` 600 `text`; rAF thumb. From 135% one option per line, each a full target, in an `r-lg` track with the thumb concentric in it and sliding vertically. Role `radiogroup` |

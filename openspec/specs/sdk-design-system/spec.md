@@ -63,7 +63,7 @@ Every SDK component, including the additions of this change (`Icon`, `Stepper`, 
 - **THEN** its wrappers SHALL retain unique React keys and rendering SHALL emit no duplicate-key diagnostic
 
 ### Requirement: A finger that drags does not tap
-A touch that has moved more than 10 px from where it landed SHALL be a drag and not a tap, on both platforms and for everything a mini-app shows, a `Modal`'s content and scrim included: the press feedback lets go and does not come back, a held `Stepper` stops repeating, and neither a click nor a step follows. A touch that stays within 10 px SHALL tap. An activation no touch made (a mouse, a keyboard, a screen reader) SHALL always land. What follows the finger itself (a `Slider`, a `Modal`'s own drag, a scroll) and text selection SHALL keep working.
+A touch that has moved more than 10 px from where it landed SHALL be a drag and not a tap, on both platforms and for everything a mini-app shows, a `Modal`'s content and scrim included: the press feedback lets go and does not come back, a held `Stepper` stops repeating, and neither a click nor a step follows. A touch that stays within 10 px SHALL tap. An activation no touch made (a mouse, a keyboard, a screen reader) SHALL always land. What follows the finger itself (a `Slider`, a `Switch`'s knob, a `Modal`'s own drag, a scroll) and text selection SHALL keep working.
 
 #### Scenario: A short swipe on a button
 - **WHEN** a person puts a finger on a button in an app that fits the phone, moves it 15 px any way and lifts it, even back where it landed
@@ -84,6 +84,21 @@ A touch that has moved more than 10 px from where it landed SHALL be a drag and 
 #### Scenario: Right after a drag
 - **WHEN** a person taps, or a screen reader or a keyboard activates a control, right after a drag
 - **THEN** the control acts
+
+### Requirement: A switch's knob slides under a finger
+A `Switch` SHALL be set by sliding its knob as well as by a tap, on both platforms: past the slop, a finger that goes sideways from the track SHALL carry the knob along it, and letting go SHALL set the side the knob is nearer to, or the one a flick goes to. `onChange` SHALL be called once, at the release, and only when the side is another one; the knob SHALL then spring to the side the app's `value` names, at once under Reduce Motion. A finger that goes up or down from it SHALL scroll the page and change nothing.
+
+#### Scenario: Slid past the middle
+- **WHEN** a person slides the knob of a switch that is off past the middle of its track and lets go
+- **THEN** `onChange` is called with `true` once, as the finger lifts, and the knob goes on to its end
+
+#### Scenario: Let go too soon, or refused
+- **WHEN** the finger rests and lets go before the middle, or the app keeps the old `value`
+- **THEN** the knob springs back
+
+#### Scenario: Scrolling from a switch
+- **WHEN** the finger that lands on the track goes up or down
+- **THEN** the page scrolls and the switch stays as it was
 
 ### Requirement: Interactive components surface state only through declared callbacks
 
