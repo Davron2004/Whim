@@ -645,14 +645,15 @@ export function SegmentedControl({ options, value, onChange }: SegmentedControlP
 // ── Stepper ───────────────────────────────────────────────────────────────────
 // Label at the start; at the end a `fill` capsule 36 high holding minus, the tabular value and plus.
 // Each button is 44 wide and as tall as the platform's touch target, so the capsule is the visual
-// and the box around it is the target (system.md §7.2). Holding a button repeats after 400 ms at
-// 8 steps a second; a button at its bound is disabled.
+// and the box around it is the target (system.md §7.2). A tap steps as it ends, so a finger that scrolls
+// the page from here changes nothing; holding steps at 400 ms and goes on at 8 a second; a button at its
+// bound is disabled.
 const STEPPER_VISUAL_HEIGHT = LAYOUT.minHitVisual;
 const STEPPER_BUTTON_WIDTH = 44;
 /** The capsule's fill above and below the value's line, together, at the default text size; the capsule
  *  grows with the value to keep it. */
 const STEPPER_VALUE_ROOM = STEPPER_VISUAL_HEIGHT - TYPE_SCALE.title3.lineHeight;
-/** How long a press is held before it repeats, and the repeat period (8 a second). */
+/** How long a press is held before it steps by itself, and the repeat period (8 a second). */
 export const STEPPER_HOLD_MS = 400;
 export const STEPPER_REPEAT_MS = 125;
 
@@ -707,6 +708,8 @@ export function Stepper({ label, value, onChange, min = 0, max, step = 1 }: Step
   latest.current = current;
   const rollRef = useDigitRoll(current);
   const repeat = React.useRef<{ hold?: ReturnType<typeof setTimeout>; tick?: ReturnType<typeof setInterval> }>({});
+  /** The press now ending was held and has stepped, so its click is no step. */
+  const held = React.useRef(false);
 
   const stop = React.useCallback(() => {
     clearTimeout(repeat.current.hold);
@@ -724,14 +727,18 @@ export function Stepper({ label, value, onChange, min = 0, max, step = 1 }: Step
     return true;
   };
 
-  const startRepeat = (direction: 1 | -1): void => {
+  const startHold = (direction: 1 | -1, name: string): void => {
     stop();
+    held.current = false;
     unlessDragged(stop);
     const tick = (): void => {
       if (!stepBy(direction)) stop();
     };
     repeat.current.hold = setTimeout(() => {
+      held.current = true;
+      emitUiEvent('press', label ?? name);
       repeat.current.tick = setInterval(tick, STEPPER_REPEAT_MS);
+      tick();
     }, STEPPER_HOLD_MS);
   };
 
@@ -746,17 +753,16 @@ export function Stepper({ label, value, onChange, min = 0, max, step = 1 }: Step
         type: 'button',
         'aria-label': name,
         onPointerDown: () => {
-          if (disabled) return;
-          emitUiEvent('press', label ?? name);
-          if (stepBy(direction)) startRepeat(direction);
+          if (!disabled) startHold(direction, name);
         },
         onPointerUp: stop,
         onPointerLeave: stop,
         onPointerCancel: stop,
-        // A pointer press already stepped on pointerdown; only a keyboard activation (a click with
-        // no pointer, `detail` 0) steps here.
+        // A click with no pointer (`detail` 0: a keyboard, a screen reader) ends no hold.
         onClick: (e: { detail: number }) => {
-          if (disabled || e.detail !== 0) return;
+          const afterHold = held.current && e.detail !== 0;
+          held.current = false;
+          if (disabled || afterHold) return;
           emitUiEvent('press', label ?? name);
           stepBy(direction);
         },

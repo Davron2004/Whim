@@ -320,6 +320,28 @@ function Home() {
 }
 export default defineApp({ name: 'Taps', initial: 'Home', screens: { Home }, capabilities: [] });
 `);
+/** What a finger slides or holds, on a page that scrolls. Every change is in `__log`; `Locked` refuses its own. */
+const SLIDES = await bundleSource(`import { defineApp, Screen, Stack, Card, Switch, Stepper, Text, useState } from 'vc-sdk';
+const log: [string, unknown][] = [];
+function Home() {
+  const [remind, setRemind] = useState(false);
+  const [laps, setLaps] = useState(0);
+  const [drawn, setDrawn] = useState(0);
+  Object.assign(globalThis, { __log: log, __setRemind: setRemind, __renew: () => setDrawn(drawn + 1) });
+  return (
+    <Screen title="Slides">
+      <Stack>
+        <Switch label="Remind" value={remind} onChange={(b) => { log.push(['remind', b]); setRemind(b); }} />
+        <Switch label="Locked" value={false} onChange={(b) => { log.push(['locked', b]); }} />
+        <Stepper label="Laps" value={laps} onChange={(n) => { log.push(['laps', n]); setLaps(n); }} />
+        <Card onPress={() => { log.push(['fresh', drawn]); }}><Text key={drawn}>Fresh</Text></Card>
+        {Array.from({ length: 30 }, (_, i) => <Text key={i}>Line {String(i)}</Text>)}
+      </Stack>
+    </Screen>
+  );
+}
+export default defineApp({ name: 'Slides', initial: 'Home', screens: { Home }, capabilities: [] });
+`);
 const TIP_SPLITTER = await bundleSource(await readFile(join(ROOT, 'fixtures/tip-splitter.app.tsx'), 'utf8'));
 
 const dir = await mkdtemp(join(tmpdir(), 'whim-motion-'));
@@ -1219,9 +1241,9 @@ async function dragsDontTap(browser, engine) {
     await new Promise((resolve) => setTimeout(resolve, 900));
     fire('pointerup', {});
     fire('touchend', { touches: [], changedTouches: [{ identifier: 1, clientX: 300, clientY: 430 }] });
-    return globalThis.__hits.stepper - before;
+    return (globalThis.__hits.stepper ?? 0) - before;
   });
-  check(`${tag} a finger dragging off a stepper doesn't go on stepping`, stepped === 1, String(stepped));
+  check(`${tag} a finger dragging off a stepper doesn't go on stepping`, stepped === 0, String(stepped));
 
   const opener = realm.getByRole('button', { name: 'Sheet' });
   await opener.tap();
@@ -1299,6 +1321,73 @@ async function realDragsDontTap(browser) {
   await next().getByRole('button', { name: 'Press' }).tap();
   const seen = await next().evaluate(() => globalThis.__hits.button ?? 0);
   check(`${tag} an app swapped in under a dragging finger isn't tapped by it, and then can be`, unseen === 0 && seen === 1, JSON.stringify({ unseen, seen }));
+  check(`${tag} no page error`, errors.length === 0, errors.join('; '));
+  await page.close();
+}
+
+/** `SLIDES` under one real finger, which a caller moves with `send`, or with `swipe` along points 8 ms apart. */
+async function underAFinger(browser, theme) {
+  const opened = await openRealm(browser, { ...DRAG_THEME, ...theme }, { app: SLIDES, ready: 'Laps', viewport: DRAG_PHONE, touch: true });
+  const { page, realm } = opened;
+  const finger = await page.context().newCDPSession(page);
+  /** `timestamp`, in seconds: when it happened, for a speed that a busy machine doesn't change. */
+  const send = (type, x, y, timestamp) => finger.send('Input.dispatchTouchEvent', { type, timestamp, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{ x, y }] });
+  const swipe = async (points) => {
+    for (const [i, [x, y]] of points.entries()) {
+      await send(i === 0 ? 'touchStart' : 'touchMove', x, y);
+      await sleep(8);
+    }
+  };
+  return {
+    ...opened,
+    send,
+    swipe,
+    logged: () => realm.evaluate(() => JSON.stringify(globalThis.__log.splice(0))),
+    /** A finger that lands at `x`, `y` and goes up; answers how far the page scrolled. */
+    async scrollsFrom(x, y) {
+      await toTop(realm);
+      await swipe(Array.from({ length: 19 }, (_, i) => [x + (i > 0 ? 3 : 0), y - 5 * i]));
+      await send('touchEnd');
+      await sleep(100);
+      const far = await realm.evaluate(() => Math.round(globalThis.scrollY));
+      await toTop(realm);
+      return far;
+    },
+  };
+}
+
+/** A stepper steps as a tap ends, or while it is held (system.md §7.2). */
+async function stepsAsATapEnds(browser) {
+  const tag = 'stepper:';
+  const { page, realm, errors, send, logged, scrollsFrom } = await underAFinger(browser, { platform: 'android' });
+  const plus = await realm.getByRole('button', { name: 'Increase' }).boundingBox();
+  const [px, py] = [plus.x + plus.width / 2, plus.y + plus.height / 2];
+  const from = await scrollsFrom(px, py);
+  const swiped = await logged();
+  check(`${tag} a finger that scrolls the page from a stepper steps nothing`, from > 40 && swiped === '[]', JSON.stringify({ from, swiped }));
+  await send('touchStart', px, py);
+  await sleep(120);
+  const down = await logged();
+  await send('touchEnd');
+  await sleep(60);
+  const up = await logged();
+  check(`${tag} a tap on a stepper steps once, as it ends`, down === '[]' && up === '[["laps",1]]', JSON.stringify({ down, up }));
+  for (let i = 0; i < 5; i++) {
+    await send('touchStart', px, py);
+    await sleep(30);
+    await send('touchEnd');
+    await sleep(40);
+  }
+  await sleep(60);
+  const quick = await logged();
+  check(`${tag} five quick taps are five steps`, JSON.parse(quick).length === 5, quick);
+  await send('touchStart', px, py);
+  await sleep(730);
+  await send('touchEnd');
+  const during = JSON.parse(await logged());
+  await sleep(300);
+  const after = await logged();
+  check(`${tag} a held stepper steps on by itself, and letting go adds none`, during.length >= 2 && during.length <= 4 && after === '[]', JSON.stringify({ during, after }));
   check(`${tag} no page error`, errors.length === 0, errors.join('; '));
   await page.close();
 }
@@ -1527,6 +1616,7 @@ try {
   await fitsExactly(browser);
   await dragsDontTap(browser, 'Chromium');
   await realDragsDontTap(browser);
+  await stepsAsATapEnds(browser);
   const all = (name) => CHART_LABELS[name].map((_, i) => i);
   const narrow = { short: all('short'), phrases: all('phrases'), words: [0, 2, 4] };
   const phone = await chartLabelsAtScale(browser, { fontScale: 1, width: 360, shown: narrow });
