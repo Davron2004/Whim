@@ -650,15 +650,22 @@ function exitLanded({ y, height, fade, grown, place }: SheetMotion): boolean {
   return place.value === null ? unplacedOpacity(grown.value) <= 0 : grown.value <= IN_PLACE * SUNK;
 }
 
+/** A global of both runtimes that React Native's types leave out. */
+declare function queueMicrotask(callback: () => void): void;
+
 /** The exit has ended, on the UI thread: from this frame on nothing in the window is measured, and only
  *  then does JS hear it (`settled`) and take the window down. Once per exit: the spring that carried it
  *  runs on past the frame it is seen to land, and its own end, heard by JS as the sheet is shown again,
- *  would take that showing down. */
+ *  would take that showing down. JS hears it on the next frame, when this one has been drawn: heard on
+ *  this one, React could take the page's ember out while the face under it still stood. */
 function exitEnded(ended: SharedValue<boolean>, settled: () => void): void {
   'worklet';
   if (ended.value) return;
   ended.value = true;
-  scheduleOnRN(settled);
+  requestAnimationFrame(() => {
+    'worklet';
+    scheduleOnRN(settled);
+  });
 }
 
 /** The exit of a tapped close, from where the sheet is; `settled` once it has ended. */
@@ -947,10 +954,17 @@ function SheetFrame({ closing, motion, anchored, anchor, moving, lead, reduceMot
   // down to 6e-9 of where it set out: ~790 ms for `smooth`, where the card is within half a point of
   // off-screen by ~420 ms. Until the exit ends the `Modal` is presented and takes every touch, so a
   // tap on Home in between would land on nothing. The animation's own end stays the fallback.
+  // Told once every style has been worked out for the frame: written while they are, those worked out
+  // before this reaction would still draw the sheet and those after it not (the place's face a frame
+  // longer than the ember on it).
   useAnimatedReaction(
     () => closing && exitLanded(motion),
     (landed, before) => {
-      if (landed && before !== true) exitEnded(motion.ended, onSettled);
+      if (!landed || before === true) return;
+      queueMicrotask(() => {
+        'worklet';
+        exitEnded(motion.ended, onSettled);
+      });
     },
   );
   // The place, on every frame of the way: a press still lifting off it, or Home under it, may move it.
