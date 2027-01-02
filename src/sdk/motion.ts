@@ -98,6 +98,8 @@ export interface MotionElement {
   getBoundingClientRect(): { left: number; top: number; right: number; bottom: number; width: number; height: number };
   readonly offsetLeft: number;
   readonly offsetTop: number;
+  readonly offsetWidth: number;
+  readonly offsetHeight: number;
   readonly style: Record<string, string>;
 }
 
@@ -342,14 +344,27 @@ export interface SlideSpringOptions {
   follow?: (offset: number) => void;
 }
 
+export interface SlideSpring {
+  /** The element that slides. */
+  ref: (node: unknown) => void;
+  /** Stop it under a finger. Answers with how far from its place it is drawn. */
+  hold(): number;
+  /** While held, draw it `offset` from its place. */
+  place(offset: number): void;
+  /** Let it go: it springs to its place, or to the one a new value gives it, `velocity` px/s kept. */
+  release(velocity: number): void;
+}
+
 /**
  * Keep an element's on-screen position continuous when its layout position along `axis` moves
- * because `trigger` (the control's value) changed: the element is drawn where it was, through the
- * CSS `translate` property, and springs (`snappy`) to its new place with the velocity it already
- * had, so a new value mid-flight turns it around without a jump. It moves at once when `immediate()`
- * holds, under Reduce Motion, and when its layout moved for any other reason (a resize).
+ * because `trigger` (the control's value) changed: the element is drawn with its middle where it was,
+ * through the CSS `translate` property, and springs (`snappy`) to its new place with the velocity it
+ * already had, so a new value mid-flight turns it around without a jump. It moves at once when
+ * `immediate()` holds, under Reduce Motion, and when its layout moved for any other reason (a resize).
+ * One that a finger slides is held, placed and released by its control.
  */
-export function useSlideSpring(trigger: unknown, { axis = 'x', immediate, follow }: SlideSpringOptions = {}): (node: unknown) => void {
+export function useSlideSpring(trigger: unknown, { axis = 'x', immediate, follow }: SlideSpringOptions = {}): SlideSpring {
+  const held = React.useRef(false);
   const element = React.useRef<MotionElement | null>(null);
   const spring = React.useRef<SpringValue | null>(null);
   const lastPlace = React.useRef<number | null>(null);
@@ -357,21 +372,29 @@ export function useSlideSpring(trigger: unknown, { axis = 'x', immediate, follow
   const followRef = React.useRef(follow);
   followRef.current = follow;
 
-  React.useLayoutEffect(() => {
-    const el = element.current;
-    if (!el) return;
-    const place = axis === 'x' ? el.offsetLeft : el.offsetTop;
-    const previous = lastPlace.current;
-    const changed = !Object.is(trigger, lastTrigger.current);
-    lastPlace.current = place;
-    lastTrigger.current = trigger;
-    if (previous === null || previous === place) return;
+  const springOf = (): SpringValue => {
     spring.current ??= createSpring('snappy', (offset) => {
       const target = element.current;
       if (target) target.style.translate = offset === 0 ? '' : translateAlong(axis, offset);
       followRef.current?.(offset);
     });
-    const s = spring.current;
+    return spring.current;
+  };
+
+  React.useLayoutEffect(() => {
+    const el = element.current;
+    if (!el) return;
+    const place = axis === 'x' ? el.offsetLeft + el.offsetWidth / 2 : el.offsetTop + el.offsetHeight / 2;
+    const previous = lastPlace.current;
+    const changed = !Object.is(trigger, lastTrigger.current);
+    lastPlace.current = place;
+    lastTrigger.current = trigger;
+    if (previous === null || previous === place) return;
+    const s = springOf();
+    if (held.current) {
+      s.shift(previous - place);
+      return;
+    }
     if (!changed || immediate?.() || reduceMotion() || !supportsTranslateProperty()) {
       s.jump(0);
       return;
@@ -381,9 +404,30 @@ export function useSlideSpring(trigger: unknown, { axis = 'x', immediate, follow
   });
   React.useEffect(() => () => spring.current?.stop(), []);
 
-  return React.useCallback((node: unknown) => {
-    element.current = motionElement(node);
-  }, []);
+  return {
+    ref: React.useCallback((node: unknown) => {
+      element.current = motionElement(node);
+    }, []),
+    hold: () => {
+      held.current = true;
+      const s = springOf();
+      s.jump(s.value);
+      return s.value;
+    },
+    place: (offset) => springOf().jump(offset),
+    release: (velocity) => {
+      held.current = false;
+      if (reduceMotion() || !supportsTranslateProperty()) springOf().jump(0);
+      else springOf().to(0, velocity);
+    },
+  };
+}
+
+/** `velocity`, no faster than takes `snappy` straight to a place `distance` away: a critically damped
+ *  spring overshoots only above its natural frequency times the distance. */
+export function withoutOvershoot(velocity: number, distance: number): number {
+  const most = Math.sqrt(SPRINGS.snappy.stiffness) * Math.abs(distance);
+  return Math.min(most, Math.max(-most, velocity));
 }
 
 // ── Momentum (system.md §4.3 rule 6) ─────────────────────────────────────────

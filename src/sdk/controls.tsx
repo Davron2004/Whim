@@ -10,10 +10,10 @@ import * as React from 'react';
 import { space, radius, color, weight, textSize, textColor, activeTheme, own, FONT, LONG_WORDS, TABULAR_NUMS, WEIGHT, WORDS_BESIDE, type PaintRole } from './tokens';
 import { raisedShadow, stacks, touchTarget, typeStyle, useGroupSurface, type TypeStyle } from './kit';
 import { emitUiEvent } from './events';
-import { CONTROL_RESET, TAP_RESET, unlessDragged } from './press';
+import { CONTROL_RESET, TAP_RESET, TOUCH_SLOP, unlessDragged } from './press';
 import { Glyph } from './icon';
 import { LAYOUT, RADII, TYPE_SCALE } from '../design/tokens';
-import { colorTransition, fadeTiming, joinHandlers, motionElement, play, reduceMotion, springTiming, usePressMotion, useSlideSpring } from './motion';
+import { colorTransition, fadeTiming, joinHandlers, motionElement, play, reduceMotion, releaseVelocity, springTiming, usePressMotion, useSlideSpring, withoutOvershoot, type SlideSpring } from './motion';
 
 // ── Field anatomy (system.md §7.1, §7.2) ─────────────────────────────────────
 // The label every labelled control shares: `footnote` 600 in `text-muted`, 6 px above its field.
@@ -184,7 +184,7 @@ function rowLabel(label: string): React.ReactElement {
 // outlined 52 × 32 track whose knob grows from 16 to 24 when on. Off, the iOS track is `border`
 // under a `thumb` knob, and the Android track's outline is `border`: either way the off track holds
 // 3:1 against `surface` (WCAG 1.4.11). On, the track is the app's tint under an on-tint knob. The
-// knob springs to its side (M15) and the colours fade.
+// knob springs to its side (M15) and the colours fade. A finger slides the knob too.
 interface SwitchShape {
   width: number;
   height: number;
@@ -198,17 +198,109 @@ const SWITCH_SHAPE: Readonly<Record<'ios' | 'android', SwitchShape>> = {
   android: { width: 52, height: 32, border: 2, off: { size: 16, inset: 6 }, on: { size: 24, inset: 2 } },
 };
 
+/** How far to the side of the track a finger still has hold of the knob. */
+const GRIP_ROOM = 10;
+/** A release faster than this (px/s) goes the way the finger went; a slower one to the nearer side. */
+const FLICK_SPEED = 100;
+
+interface SlidePointer {
+  clientX: number;
+  clientY: number;
+  pointerId: number;
+  pointerType: string;
+  timeStamp: number;
+}
+interface KnobSlide {
+  down: SlidePointer;
+  last: SlidePointer;
+  /** Takes the wait for a drag back. */
+  ended: () => void;
+  /** From the slop on: where the finger took hold, and where the knob was then, from its off side. */
+  from: { finger: number; knob: number } | null;
+  /** Where the knob has been, from its off side. */
+  samples: { t: number; y: number }[];
+}
+
+/**
+ * The knob under a finger: past the slop, if the finger went sideways, it follows along the track's
+ * `travel`, and letting go sets the side it is nearer to or was flicked to, once. A finger that goes up
+ * or down is the page's. A mouse clicks, as on any control.
+ */
+function useKnobSlide(value: boolean, travel: number, knob: SlideSpring, set: (next: boolean) => void): Record<string, (e: SlidePointer) => void> {
+  const slide = React.useRef<KnobSlide | null>(null);
+  const latest = React.useRef(value);
+  latest.current = value;
+  const rest = (): number => (latest.current ? travel : 0);
+  const begin = (): void => {
+    const s = slide.current;
+    if (!s) return;
+    const across = s.last.clientX - s.down.clientX;
+    if (Math.abs(across) <= Math.abs(s.last.clientY - s.down.clientY)) {
+      slide.current = null;
+      return;
+    }
+    s.from = { finger: s.down.clientX + Math.sign(across) * Math.min(TOUCH_SLOP, Math.abs(across)), knob: rest() + knob.hold() };
+    s.samples.push({ t: s.down.timeStamp, y: s.from.knob });
+    follow(s, s.last);
+  };
+  const follow = (s: KnobSlide, e: SlidePointer): void => {
+    if (!s.from) return;
+    const at = Math.min(travel, Math.max(0, s.from.knob + e.clientX - s.from.finger));
+    s.samples.push({ t: e.timeStamp, y: at });
+    if (s.samples.length > 8) s.samples.shift();
+    knob.place(at - rest());
+  };
+  const end = (e: SlidePointer, lifted: boolean): void => {
+    const s = slide.current;
+    if (s?.down.pointerId !== e.pointerId) return;
+    slide.current = null;
+    s.ended();
+    if (!s.from) return;
+    if (!lifted) {
+      knob.release(0);
+      return;
+    }
+    follow(s, e);
+    const { y: at } = s.samples[s.samples.length - 1];
+    const velocity = releaseVelocity(s.samples);
+    const next = Math.abs(velocity) > FLICK_SPEED ? velocity > 0 : at > travel / 2;
+    knob.release(withoutOvershoot(velocity, (next ? travel : 0) - at));
+    if (next !== latest.current) set(next);
+  };
+  return {
+    onPointerDown: (e) => {
+      if (e.pointerType === 'mouse' || slide.current) return;
+      slide.current = { down: e, last: e, ended: unlessDragged(begin), from: null, samples: [] };
+    },
+    onPointerMove: (e) => {
+      const s = slide.current;
+      if (s?.down.pointerId !== e.pointerId) return;
+      s.last = e;
+      follow(s, e);
+    },
+    onPointerUp: (e) => end(e, true),
+    onPointerCancel: (e) => end(e, false),
+  };
+}
+
 export interface SwitchProps {
   label?: string;
   value: boolean;
   onChange?: (b: boolean) => void;
 }
 export function Switch({ label, value, onChange }: SwitchProps) {
-  const knobRef = useSlideSpring(value);
+  const slide = useSlideSpring(value);
   const { ref: trackRef, ...press } = usePressMotion('button');
   const platform = activeTheme().platform;
   const shape = SWITCH_SHAPE[platform];
   const inner = shape.width - shape.border * 2;
+  const travel = inner - shape.on.inset - shape.on.size / 2 - (shape.off.inset + shape.off.size / 2);
+  const set = (next: boolean): void => {
+    emitUiEvent('press', label ?? 'switch');
+    if (onChange) onChange(next);
+  };
+  const grip = useKnobSlide(value, travel, slide, set);
+  const gripRoom = (touchTarget() - shape.height) / 2 + shape.border;
   const knob = value ? shape.on : shape.off;
   const knobLeft = value ? inner - knob.size - knob.inset : knob.inset;
   const android = platform === 'android';
@@ -234,7 +326,7 @@ export function Switch({ label, value, onChange }: SwitchProps) {
       },
     },
     React.createElement('span', {
-      ref: knobRef,
+      ref: slide.ref,
       style: {
         position: 'absolute',
         top: `${knob.inset}px`,
@@ -247,6 +339,11 @@ export function Switch({ label, value, onChange }: SwitchProps) {
         transition: colorTransition('background-color'),
       },
     }),
+    // What a finger takes the knob by: the track and the room around it. Up and down stays the page's.
+    React.createElement('span', {
+      ...grip,
+      style: { position: 'absolute', top: `-${gripRoom}px`, bottom: `-${gripRoom}px`, left: `-${GRIP_ROOM}px`, right: 0, touchAction: 'pan-y pinch-zoom' },
+    }),
   );
   return controlRow(
     {
@@ -254,10 +351,7 @@ export function Switch({ label, value, onChange }: SwitchProps) {
       'aria-checked': value,
       'aria-label': label,
       ...press,
-      onClick: () => {
-        emitUiEvent('press', label ?? 'switch');
-        if (onChange) onChange(!value);
-      },
+      onClick: () => set(!value),
     },
     [...(label ? [rowLabel(label)] : []), track],
   );
@@ -411,7 +505,7 @@ export function Slider({ label, value, min = 0, max = 100, step = 1, onChange }:
   const pct = max > min ? ((clampedValue - min) / (max - min)) * 100 : 0;
   pctRef.current = pct;
   // The fill ends under the thumb wherever the spring has it.
-  const thumbRef = useSlideSpring(clampedValue, {
+  const { ref: thumbRef } = useSlideSpring(clampedValue, {
     immediate: () => draggingRef.current && !tapRef.current,
     follow: (offset) => {
       const fill = fillRef.current;
@@ -583,7 +677,7 @@ export function SegmentedControl({ options, value, onChange }: SegmentedControlP
   const label = typeStyle('callout', WEIGHT.semibold);
   const dark = activeTheme().scheme === 'dark';
   const selected = options.indexOf(value);
-  const thumbRef = useSlideSpring(selected, { axis: stacked ? 'y' : 'x' });
+  const { ref: thumbRef } = useSlideSpring(selected, { axis: stacked ? 'y' : 'x' });
   const inner = `(100% - ${SEGMENT_INSET * 2}px)`;
   const slotStart = `calc(${SEGMENT_INSET}px + ${inner} * ${selected} / ${options.length})`;
   const slotSize = `calc(${inner} / ${options.length})`;
