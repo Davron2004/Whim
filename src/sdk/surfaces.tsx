@@ -11,7 +11,7 @@ import * as React from 'react';
 import { space, radius, color, textSize, textColor, activeTheme, own, FONT, LONG_WORDS, TABULAR_NUMS, WEIGHT, WORDS_BESIDE, type SpaceToken, type RadiusToken } from './tokens';
 import { Glyph } from './icon';
 import { emitUiEvent } from './events';
-import { CONTROL_RESET, TAP_RESET, usePressed } from './press';
+import { CONTROL_RESET, TAP_RESET, TOUCH_SLOP, usePressed } from './press';
 import { chromeInsetContext } from './chrome-inset';
 import { gridStacksButtonsContext, inSheetContext, raisedShadow, stacks, tintSoft, touchTarget, typeStyle, useGroupSurface } from './kit';
 import { LAYOUT, RADII, STATUS, type StatusName } from '../design/tokens';
@@ -744,8 +744,6 @@ export function EmptyState({ icon, title, hint }: EmptyStateProps) {
 // motion starts from where the sheet is. Reduce Motion: a 160 ms cross-fade; a drag still tracks.
 const GRABBER = { width: 36, height: 5, top: 6 };
 const CLOSE_DISC = 30;
-/** How far a press on the grabber row moves before it is a drag (rule 6). */
-const DRAG_SLOP = 10;
 
 interface DragPointerEvent {
   clientY: number;
@@ -926,7 +924,7 @@ function useSheetMotion(visible: boolean, close: () => void): SheetMotion {
         d.samples.push({ t: e.timeStamp, y: e.clientY });
         if (d.samples.length > 8) d.samples.shift();
         if (!d.origin) {
-          if (Math.abs(e.clientY - d.startY) < DRAG_SLOP) return;
+          if (Math.abs(e.clientY - d.startY) < TOUCH_SLOP) return;
           spring.current?.stop();
           spring.current = null;
           d.origin = { pointerY: e.clientY, sheetY: hold() };

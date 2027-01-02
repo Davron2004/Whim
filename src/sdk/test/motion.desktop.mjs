@@ -25,8 +25,9 @@
 // WHIM_MOTION_CHROMIUM=<path to a Chromium binary> runs it on that engine instead: what a drag scrolls
 // differs between Chromium versions, and the app supports WebViews as old as MIN_WEBVIEW_CHROMIUM.
 /* global getComputedStyle, PointerEvent, DOMMatrix, NodeFilter -- used inside the browser frame through evaluate() */
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
 import { build as esbuild } from 'esbuild';
+import { existsSync } from 'node:fs';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -288,6 +289,36 @@ function Home() {
   );
 }
 export default defineApp({ name: 'Long words', initial: 'Home', screens: { Home }, capabilities: [] });
+`);
+/** One of each control a tap acts on, in an app that fits the phone, and the same in a sheet over it. Every
+ *  action counts under its control's name in `__hits`. */
+const TAPS = await bundleSource(`import { defineApp, Screen, Stack, Button, Card, Text, List, ListItem, Switch, Checkbox, SegmentedControl, Slider, Stepper, TextInput, Modal, useState } from 'vc-sdk';
+const hits: Record<string, number> = {};
+Object.assign(globalThis, { __hits: hits });
+const hit = (name: string) => () => { hits[name] = (hits[name] ?? 0) + 1; };
+const none = () => undefined;
+function Home() {
+  const [open, setOpen] = useState(false);
+  const [laps, setLaps] = useState(0);
+  return (
+    <Screen title="Taps">
+      <Stack gap="sm">
+        <Button label="Press" onPress={hit('button')} />
+        <Card onPress={hit('card')}><Text>Card</Text></Card>
+        <List><ListItem title="Row" onPress={hit('row')} /></List>
+        <Switch label="Remind" value={false} onChange={hit('switch')} />
+        <Checkbox label="Stretch" checked={false} onChange={hit('checkbox')} />
+        <SegmentedControl options={['Easy', 'Fast']} value="Easy" onChange={hit('segment')} />
+        <Slider label="Pace" value={50} onChange={hit('slider')} />
+        <Stepper label="Laps" value={laps} onChange={(n) => { hit('stepper')(); setLaps(n); }} />
+        <TextInput label="Note" value="words" onChange={none} />
+        <Button label="Sheet" variant="secondary" onPress={() => setOpen(true)} />
+      </Stack>
+      <Modal visible={open} title="Add" onClose={hit('close')}><Text>Inside</Text><Button label="Save" onPress={hit('save')} /></Modal>
+    </Screen>
+  );
+}
+export default defineApp({ name: 'Taps', initial: 'Home', screens: { Home }, capabilities: [] });
 `);
 const TIP_SPLITTER = await bundleSource(await readFile(join(ROOT, 'fixtures/tip-splitter.app.tsx'), 'utf8'));
 
@@ -1088,6 +1119,190 @@ async function helloTellsThePan(browser) {
   await page.close();
 }
 
+/** What each control of `TAPS` is found by; the last two are in its sheet. */
+const TAPPED = {
+  button: '#whim-root button', card: '[data-tap="card"]', row: '[data-tap="row"]', switch: '[role="switch"]', checkbox: '[role="checkbox"]',
+  segment: '[role="radio"]:not([aria-checked="true"])', save: '[role="dialog"] [data-tap="save"]', close: '[data-tap="scrim"]',
+};
+
+/** Installed in the realm of `TAPS`. Names its parts, and plays a touch as WebKit does where nothing scrolls:
+ *  moves and all, then a click of its own after up to 45 px, unless the end of the touch was refused. */
+function installTouches() {
+  const text = (t) => [...document.querySelectorAll('button, span')].find((el) => el.textContent === t);
+  const send = (el, type, props, init = { bubbles: true, cancelable: true }) => {
+    const e = Object.assign(new Event(type, init), props);
+    el.dispatchEvent(e);
+    return e;
+  };
+  const point = (identifier, [clientX, clientY]) => ({ identifier, clientX, clientY });
+  globalThis.__touches = {
+    name() {
+      text('Card').parentElement.dataset.tap = 'card';
+      text('Row').closest('[style*="cursor"]').dataset.tap = 'row';
+      const dialog = document.querySelector('[role="dialog"]');
+      if (!dialog) return;
+      text('Save').closest('button').dataset.tap = 'save';
+      dialog.previousElementSibling.dataset.tap = 'scrim';
+    },
+    /** `path`: the px from where the finger landed at each move. Answers with the hits it made. */
+    play(selector, path, { cancelled = false, second = false, whileDown = () => undefined } = {}) {
+      const el = document.querySelector(selector);
+      const r = el.getBoundingClientRect();
+      const at = ([dx, dy]) => [r.left + Math.min(40, r.width / 2) + dx, r.top + Math.min(20, r.height / 2) + dy];
+      const before = { ...globalThis.__hits };
+      const still = point(9, [5, 5]);
+      let now = point(1, at([0, 0]));
+      const touches = () => (second ? [still, now] : [now]);
+      if (second) send(document.body, 'touchstart', { touches: [still], changedTouches: [still] });
+      send(el, 'pointerdown', { clientX: now.clientX, clientY: now.clientY, pointerId: 1, pointerType: 'touch' });
+      send(el, 'touchstart', { touches: touches(), changedTouches: [now] });
+      for (const step of path) {
+        now = point(1, at(step));
+        send(el, 'pointermove', { clientX: now.clientX, clientY: now.clientY, pointerId: 1, pointerType: 'touch' });
+        send(el, 'touchmove', { touches: touches(), changedTouches: [now] }, { bubbles: true, cancelable: false });
+      }
+      const seen = whileDown(el);
+      const far = Math.max(0, ...path.slice(-1).map(([x, y]) => Math.hypot(x, y)));
+      send(el, cancelled ? 'pointercancel' : 'pointerup', { pointerId: 1, pointerType: 'touch' });
+      const end = send(el, cancelled ? 'touchcancel' : 'touchend', { touches: second ? [still] : [], changedTouches: [now] });
+      if (!cancelled && !end.defaultPrevented && far <= 45) send(el, 'click', { detail: 1 });
+      if (second) send(document.body, 'touchend', { touches: [], changedTouches: [still] });
+      const hits = Object.keys(globalThis.__hits).filter((k) => globalThis.__hits[k] !== before[k]);
+      return { hits: hits.join(), seen };
+    },
+  };
+}
+
+/** A finger that moved more than 10 px dragged and didn't tap (system.md §4.3 rule 5), whatever it was on.
+ *  Chromium drops such a tap itself and desktop WebKit takes no moving touch from outside, so iOS's sequence is
+ *  played in the page, on either engine. */
+async function dragsDontTap(browser, engine) {
+  const tag = `drag or tap (${engine}):`;
+  const { page, realm, errors } = await openRealm(browser, { ...DRAG_THEME, platform: 'ios' }, { app: TAPS, ready: 'Sheet', viewport: DRAG_PHONE, touch: true });
+  await realm.evaluate(installTouches);
+  const play = (name, path, how) => realm.evaluate(([selector, p, h]) => globalThis.__touches.play(selector, p, h), [TAPPED[name], path, how]);
+  const ways = { down: [0, 1], up: [0, -1], sideways: [1, 0], across: [Math.SQRT1_2, Math.SQRT1_2] };
+  const each = async (names) => {
+    await realm.evaluate(() => globalThis.__touches.name());
+    for (const name of names) {
+      const wrong = [];
+      for (const [way, [x, y]] of Object.entries(ways)) {
+        for (const far of [0, 5, 8, 12, 15, 30, 44]) {
+          const { hits } = await play(name, [[(x * far) / 2, (y * far) / 2], [x * far, y * far]]);
+          if (hits !== (far > 10 ? '' : name)) wrong.push(`${far} ${way}: ${hits || 'nothing'}`);
+        }
+      }
+      check(`${tag} on the ${name}, up to 8 px is a tap and from 12 px is not, any way`, wrong.length === 0, wrong.join('; '));
+    }
+  };
+  await each(['button', 'card', 'row', 'switch', 'checkbox', 'segment']);
+
+  check(`${tag} a finger that comes back to where it landed has dragged all the same`, (await play('button', [[0, 30], [0, 0]])).hits === '', 'tapped');
+  check(`${tag} a cancelled touch taps nothing, and the tap after it lands`, (await play('button', [[0, 30]], { cancelled: true })).hits === '' && (await play('button', [])).hits === 'button', 'wrong');
+  check(`${tag} a drag beside a resting finger is a drag`, (await play('button', [[0, 30]], { second: true })).hits === '', 'tapped');
+  const click = await realm.evaluate(() => {
+    const b = document.querySelector('#whim-root button');
+    const before = globalThis.__hits.button;
+    globalThis.__touches.play('#whim-root button', [[0, 30]], { whileDown: (el) => el.click() });
+    b.click();
+    return globalThis.__hits.button - before;
+  });
+  check(`${tag} a click no touch made (a screen reader's, a keyboard's) lands during a drag and right after it`, click === 2, String(click));
+  const stepped = await realm.evaluate(async () => {
+    const before = globalThis.__hits.stepper ?? 0;
+    const el = document.querySelector('[aria-label="Increase"]');
+    const shape = (x) => ({ touches: [x], changedTouches: [x] });
+    const fire = (type, props) => el.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), props));
+    fire('pointerdown', { clientX: 300, clientY: 400 });
+    fire('touchstart', shape({ identifier: 1, clientX: 300, clientY: 400 }));
+    fire('touchmove', shape({ identifier: 1, clientX: 300, clientY: 430 }));
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    fire('pointerup', {});
+    fire('touchend', { touches: [], changedTouches: [{ identifier: 1, clientX: 300, clientY: 430 }] });
+    return globalThis.__hits.stepper - before;
+  });
+  check(`${tag} a finger dragging off a stepper doesn't go on stepping`, stepped === 1, String(stepped));
+
+  const opener = realm.getByRole('button', { name: 'Sheet' });
+  await opener.tap();
+  await until(() => realm.evaluate(() => Boolean(document.querySelector('[role="dialog"]'))));
+  await settle(realm);
+  await each(['save', 'close']);
+  // WebKit alone tells the page that the runtime's own probes were kept from the page around them.
+  const real = errors.filter((e) => !e.startsWith('Blocked a frame'));
+  check(`${tag} no page error`, real.length === 0, real.join('; '));
+  await page.close();
+}
+
+/** The same with real touches: what the browser makes of each, and what the press shows meanwhile. */
+async function realDragsDontTap(browser) {
+  const tag = 'drag or tap (real touches):';
+  const open = () => openRealm(browser, { ...DRAG_THEME, platform: 'ios' }, { app: TAPS, ready: 'Sheet', viewport: DRAG_PHONE, touch: true });
+  const { page, realm, errors } = await open();
+  const finger = await page.context().newCDPSession(page);
+  const send = (type, x, y) => finger.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+  // As on iOS, where nothing scrolls: the browser takes no finger over, so nothing but the SDK lets a press go.
+  await realm.evaluate(() => {
+    document.documentElement.style.touchAction = 'none';
+  });
+  const button = realm.getByRole('button', { name: 'Press' });
+  const box = await button.boundingBox();
+  const [x, y] = [box.x + 60, box.y + box.height / 2];
+  const pressed = async () => {
+    await sleep(400);
+    return button.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a < 0.98);
+  };
+  const taps = async () => {
+    await sleep(50);
+    return realm.evaluate(() => globalThis.__hits.button ?? 0);
+  };
+
+  await send('touchStart', x, y);
+  await send('touchMove', x + 6, y);
+  check(`${tag} a finger that trembles keeps the press`, await pressed(), 'let go');
+  await send('touchEnd');
+  check(`${tag} and taps`, (await taps()) === 1, 'no tap');
+
+  await send('touchStart', x, y);
+  const held = await pressed();
+  for (const dx of [8, 16, 30]) await send('touchMove', x + dx, y);
+  const away = await pressed();
+  await send('touchMove', x, y);
+  const back = await pressed();
+  await send('touchEnd');
+  check(`${tag} a finger that drags inside a wide button lets the press go, for good`, held && !away && !back, JSON.stringify({ held, away, back }));
+  check(`${tag} and doesn't tap`, (await taps()) === 1, 'tapped');
+
+  await page.mouse.click(x, y);
+  await button.focus();
+  await page.keyboard.press('Enter');
+  const others = await taps();
+  check(`${tag} a mouse and a keyboard click right after a drag`, others === 3, String(others));
+
+  const thumb = await realm.getByRole('slider').boundingBox();
+  await send('touchStart', thumb.x + thumb.width / 2, thumb.y + 20);
+  for (const dx of [10, 20, 40]) await send('touchMove', thumb.x + thumb.width / 2 + dx, thumb.y + 20);
+  await send('touchEnd');
+  check(`${tag} a slider still follows the finger`, await realm.evaluate(() => globalThis.__hits.slider >= 2), 'did not move');
+  await realm.getByRole('textbox').tap();
+  check(`${tag} a tap on a field still puts the caret in it`, await realm.evaluate(() => document.activeElement?.tagName === 'INPUT'), 'no focus');
+
+  // Another app is put in the frame while a finger drags: nothing in it is tapped, and the next tap lands.
+  await send('touchStart', x, y);
+  for (const dx of [8, 16]) await send('touchMove', x + dx, y);
+  await page.evaluate(({ src, th }) => globalThis.__whimControl.reinject({ reset: true, bundle: 'motion-check', bundleSource: src, generation: 3, theme: th }), { src: TAPS, th: { ...DRAG_THEME, platform: 'ios' } });
+  const next = () => page.frames().find((f) => f !== page.mainFrame());
+  await until(async () => (await next()?.evaluate(() => document.body.textContent.includes('Sheet')).catch(() => false)) === true);
+  await send('touchEnd');
+  await sleep(100);
+  const unseen = await next().evaluate(() => globalThis.__hits.button ?? 0);
+  await next().getByRole('button', { name: 'Press' }).tap();
+  const seen = await next().evaluate(() => globalThis.__hits.button ?? 0);
+  check(`${tag} an app swapped in under a dragging finger isn't tapped by it, and then can be`, unseen === 0 && seen === 1, JSON.stringify({ unseen, seen }));
+  check(`${tag} no page error`, errors.length === 0, errors.join('; '));
+  await page.close();
+}
+
 /** An app shorter than the phone has nowhere to scroll, not by a pixel: the examples and two more
  *  apps, on a whole-pixel phone and on one whose height is a fraction of a CSS pixel. Layout only: a
  *  WebView that bounces moves such an app all the same, which mini-app-host-ui's props and a phone check. */
@@ -1310,6 +1525,8 @@ try {
   await yieldsUnderTheKeyboard(browser);
   await helloTellsThePan(browser);
   await fitsExactly(browser);
+  await dragsDontTap(browser, 'Chromium');
+  await realDragsDontTap(browser);
   const all = (name) => CHART_LABELS[name].map((_, i) => i);
   const narrow = { short: all('short'), phrases: all('phrases'), words: [0, 2, 4] };
   const phone = await chartLabelsAtScale(browser, { fontScale: 1, width: 360, shown: narrow });
@@ -1319,8 +1536,18 @@ try {
   await chartLabelsAtScale(browser, { fontScale: 2, width: 360, shown: { short: [0, 2, 4, 6], phrases: [0, 2, 4], words: [0, 4] } });
 } finally {
   await browser.close();
-  await rm(dir, { recursive: true, force: true });
 }
+
+const webkitPath = process.env.WHIM_MOTION_WEBKIT ?? webkit.executablePath();
+if (existsSync(webkitPath)) {
+  const safari = await webkit.launch({ executablePath: webkitPath });
+  try {
+    await dragsDontTap(safari, `WebKit ${safari.version()}`);
+  } finally {
+    await safari.close();
+  }
+} else console.log('SKIP: drag or tap on WebKit: not installed (WHIM_MOTION_WEBKIT=<path to its pw_run.sh>)');
+await rm(dir, { recursive: true, force: true });
 
 if (failures.length > 0) {
   console.error(`\n❌ SDK motion: ${failures.length} check(s) failed.`);

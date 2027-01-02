@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// vc-sdk — shared tap-highlight suppression + pressed-state helper (device-review fix)
+// vc-sdk — what a touch on a control is: tap-highlight suppression, pressed state, and a drag is no tap
 // ─────────────────────────────────────────────────────────────────────────────
 // Android WebView paints its own translucent `-webkit-tap-highlight-color` highlight across
 // the FULL border box of any element carrying a click/pointer handler, independent of the
@@ -20,6 +20,76 @@ export const TAP_RESET = { WebkitTapHighlightColor: 'transparent' } as const;
  *  selectable (system.md §7.2). */
 export const CONTROL_RESET = { ...TAP_RESET, userSelect: 'none', WebkitUserSelect: 'none' } as const;
 
+// ── A drag is never a tap (system.md §4.3 rule 5) ─────────────────────────────
+/** How far a finger moves before its touch is a drag (system.md §4.3 rules 5 and 6). */
+export const TOUCH_SLOP = 10;
+
+/** What lets go if the finger now down turns out to drag. */
+const held = new Set<() => void>();
+
+/** Run `letGo` if a finger now down drags. Returns what to call when the press ends by itself. */
+export function unlessDragged(letGo: () => void): () => void {
+  held.add(letGo);
+  return () => held.delete(letGo);
+}
+
+interface Finger {
+  identifier: number;
+  clientX: number;
+  clientY: number;
+}
+interface FingersEvent {
+  touches: ArrayLike<Finger>;
+  changedTouches: ArrayLike<Finger>;
+  cancelable: boolean;
+  preventDefault(): void;
+}
+type FingersListener = (e: FingersEvent) => void;
+type ListenTo = (type: string, listener: FingersListener, options: { capture: boolean; passive?: boolean }) => void;
+
+/**
+ * Once a finger has moved past the slop its touch is a drag until every finger is up: the presses under it let go and
+ * the engine makes no click of it. WebKit drops a tap only for a scroll, so where nothing scrolls it clicks after as
+ * much as 45 px. The click is refused at its source, the end of the touch, so nothing is remembered that could take a
+ * later click, or one that no touch made (a mouse, a keyboard, a screen reader), for the drag's.
+ * For the whole page, whatever an app puts on it. Returns what takes it off again.
+ */
+export function keepDragsFromTapping(): () => void {
+  const page = globalThis as { addEventListener?: ListenTo; removeEventListener?: ListenTo };
+  if (typeof page.addEventListener !== 'function') return () => undefined;
+  const from = new Map<number, { x: number; y: number }>();
+  let dragged = false;
+  const start: FingersListener = (e) => {
+    if (e.touches.length === e.changedTouches.length) {
+      from.clear();
+      dragged = false;
+    }
+    for (const finger of Array.from(e.changedTouches)) from.set(finger.identifier, { x: finger.clientX, y: finger.clientY });
+  };
+  const move: FingersListener = (e) => {
+    if (dragged) return;
+    dragged = Array.from(e.changedTouches).some((finger) => {
+      const first = from.get(finger.identifier);
+      return first !== undefined && Math.hypot(finger.clientX - first.x, finger.clientY - first.y) > TOUCH_SLOP;
+    });
+    if (!dragged) return;
+    for (const letGo of held) letGo();
+    held.clear();
+  };
+  const end: FingersListener = (e) => {
+    if (dragged && e.cancelable) e.preventDefault();
+  };
+  const listeners: [string, FingersListener, { capture: boolean; passive: boolean }][] = [
+    ['touchstart', start, { capture: true, passive: true }],
+    ['touchmove', move, { capture: true, passive: true }],
+    ['touchend', end, { capture: true, passive: false }],
+  ];
+  for (const [type, listener, options] of listeners) page.addEventListener(type, listener, options);
+  return () => {
+    for (const [type, listener, options] of listeners) page.removeEventListener?.(type, listener, options);
+  };
+}
+
 export interface PressHandlers {
   onPointerDown: () => void;
   onPointerUp: () => void;
@@ -28,16 +98,23 @@ export interface PressHandlers {
 }
 
 /** Minimal pressed-state toggle for components whose ONLY press feedback is this state (no
- *  built-in toggle/track/knob motion to lean on already). A plain `useState` boolean flipped
- *  by the four pointer-lifecycle events that can end a press — no timers, no refs beyond the
- *  state cell itself. */
+ *  built-in toggle/track/knob motion to lean on already): down until the pointer lifts, leaves, is
+ *  taken over, or drags. */
 export function usePressed(): { pressed: boolean; pressHandlers: PressHandlers } {
   const [pressed, setPressed] = React.useState(false);
+  const ended = React.useRef<(() => void) | null>(null);
+  const release = (): void => {
+    ended.current?.();
+    setPressed(false);
+  };
   const pressHandlers: PressHandlers = {
-    onPointerDown: () => setPressed(true),
-    onPointerUp: () => setPressed(false),
-    onPointerLeave: () => setPressed(false),
-    onPointerCancel: () => setPressed(false),
+    onPointerDown: () => {
+      ended.current = unlessDragged(release);
+      setPressed(true);
+    },
+    onPointerUp: release,
+    onPointerLeave: release,
+    onPointerCancel: release,
   };
   return { pressed, pressHandlers };
 }

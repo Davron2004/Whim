@@ -10,7 +10,7 @@ import * as React from 'react';
 import { space, radius, color, weight, textSize, textColor, activeTheme, own, FONT, LONG_WORDS, TABULAR_NUMS, WEIGHT, WORDS_BESIDE, type PaintRole } from './tokens';
 import { raisedShadow, stacks, touchTarget, typeStyle, useGroupSurface, type TypeStyle } from './kit';
 import { emitUiEvent } from './events';
-import { CONTROL_RESET, TAP_RESET } from './press';
+import { CONTROL_RESET, TAP_RESET, unlessDragged } from './press';
 import { Glyph } from './icon';
 import { LAYOUT, RADII, TYPE_SCALE } from '../design/tokens';
 import { colorTransition, fadeTiming, joinHandlers, motionElement, play, reduceMotion, springTiming, usePressMotion, useSlideSpring } from './motion';
@@ -726,6 +726,7 @@ export function Stepper({ label, value, onChange, min = 0, max, step = 1 }: Step
 
   const startRepeat = (direction: 1 | -1): void => {
     stop();
+    unlessDragged(stop);
     const tick = (): void => {
       if (!stepBy(direction)) stop();
     };
