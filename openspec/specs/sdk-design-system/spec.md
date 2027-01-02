@@ -86,19 +86,34 @@ A touch that has moved more than 10 px from where it landed SHALL be a drag and 
 - **THEN** the control acts
 
 ### Requirement: A switch's knob slides under a finger
-A `Switch` SHALL be set by sliding its knob as well as by a tap, on both platforms: past the slop, a finger that goes sideways from the track SHALL carry the knob along it, and letting go SHALL set the side the knob is nearer to, or the one a flick goes to. `onChange` SHALL be called once, at the release, and only when the side is another one; the knob SHALL then spring to the side the app's `value` names, at once under Reduce Motion. A finger that goes up or down from it SHALL scroll the page and change nothing.
+A `Switch` SHALL be set by sliding its knob as well as by a tap, on both platforms: past the slop, a finger that goes sideways from the track SHALL carry the knob along it, and letting go SHALL set the side the knob is nearer to, or the one a flick goes to. `onChange` SHALL be called once, at the release, and only when the side is another one; the knob SHALL then spring to that side, at once under Reduce Motion. A finger that goes up or down from it SHALL scroll the page and change nothing.
 
 #### Scenario: Slid past the middle
 - **WHEN** a person slides the knob of a switch that is off past the middle of its track and lets go
 - **THEN** `onChange` is called with `true` once, as the finger lifts, and the knob goes on to its end
 
 #### Scenario: Let go too soon, or refused
-- **WHEN** the finger rests and lets go before the middle, or the app keeps the old `value`
+- **WHEN** the finger rests and lets go before the middle, or the app still keeps the old `value` after the wait
 - **THEN** the knob springs back
 
 #### Scenario: Scrolling from a switch
 - **WHEN** the finger that lands on the track goes up or down
 - **THEN** the page scrolls and the switch stays as it was
+
+### Requirement: A switch waits for the app where it was sent
+A `Switch` set by a tap, a key or a slide SHALL show the side asked for at once, knob and colours, and stay there while the app answers; if `value` has not changed after 600 ms it SHALL spring back to the side `value` names. A tap or slide during the wait SHALL start from the side last asked for, and `onChange` SHALL be called once for each change of side. `aria-checked` SHALL always be the app's `value`, and nothing of the wait SHALL be visible to the app.
+
+#### Scenario: An app that saves first
+- **WHEN** the app sets its state 150 ms after `onChange`
+- **THEN** the knob has gone to its side and its colour with it, and never moves back
+
+#### Scenario: On, then off before the app answers
+- **WHEN** a person turns a switch on and off again before the app has answered the first
+- **THEN** `onChange` is called with `true` and then `false`, and the switch ends off without going on again
+
+#### Scenario: The app takes its change back
+- **WHEN** the app sets `value` as asked and then back
+- **THEN** the knob follows `value` at once
 
 ### Requirement: Interactive components surface state only through declared callbacks
 

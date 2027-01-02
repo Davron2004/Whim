@@ -320,19 +320,28 @@ function Home() {
 }
 export default defineApp({ name: 'Taps', initial: 'Home', screens: { Home }, capabilities: [] });
 `);
-/** What a finger slides or holds, on a page that scrolls. Every change is in `__log`; `Locked` refuses its own. */
+/** What a finger slides or holds, on a page that scrolls. Every change is in `__log`; `Locked` refuses its own, and
+ *  `Slow` takes its own `__answerIn` ms later, as an app that saves first does (never, when that is null). */
 const SLIDES = await bundleSource(`import { defineApp, Screen, Stack, Card, Switch, Stepper, Text, useState } from 'vc-sdk';
 const log: [string, unknown][] = [];
 function Home() {
   const [remind, setRemind] = useState(false);
+  const [slow, setSlow] = useState(false);
+  const [hidden, setHidden] = useState(false);
   const [laps, setLaps] = useState(0);
   const [drawn, setDrawn] = useState(0);
-  Object.assign(globalThis, { __log: log, __setRemind: setRemind, __renew: () => setDrawn(drawn + 1) });
+  const answer = (b: boolean) => {
+    const wait = (globalThis as { __answerIn?: number | null }).__answerIn;
+    log.push(['slow', b]);
+    if (typeof wait === 'number') setTimeout(() => setSlow(b), wait);
+  };
+  Object.assign(globalThis, { __log: log, __setRemind: setRemind, __setSlow: setSlow, __hideSlow: setHidden, __renew: () => setDrawn(drawn + 1) });
   return (
     <Screen title="Slides">
       <Stack>
         <Switch label="Remind" value={remind} onChange={(b) => { log.push(['remind', b]); setRemind(b); }} />
         <Switch label="Locked" value={false} onChange={(b) => { log.push(['locked', b]); }} />
+        {hidden ? null : <Switch label="Slow" value={slow} onChange={answer} />}
         <Stepper label="Laps" value={laps} onChange={(n) => { log.push(['laps', n]); setLaps(n); }} />
         <Card onPress={() => { log.push(['fresh', drawn]); }}><Text key={drawn}>Fresh</Text></Card>
         {Array.from({ length: 30 }, (_, i) => <Text key={i}>Line {String(i)}</Text>)}
@@ -481,6 +490,11 @@ async function openRealm(browser, theme, { app = APP, ready = 'Press me', viewpo
   await sleep(300);
   await realm().evaluate(installProbe);
   return { page, realm: realm(), errors };
+}
+
+/** WebKit alone tells the page that the runtime's own probes were kept from the page around them. */
+function realErrors(errors) {
+  return errors.filter((e) => !e.startsWith('Blocked a frame'));
 }
 
 async function settle(realm) {
@@ -1224,7 +1238,7 @@ function installTouches() {
 }
 
 /** A finger that moved more than 10 px dragged and didn't tap (system.md §4.3 rule 5), whatever it was on.
- *  Chromium drops such a tap itself and desktop WebKit takes no moving touch from outside, so iOS's sequence is
+ *  Chromium drops such a tap itself and desktop WebKit makes no click of a touch that moved, so iOS's sequence is
  *  played in the page, on either engine. */
 async function dragsDontTap(browser, engine) {
   const tag = `drag or tap (${engine}):`;
@@ -1278,8 +1292,7 @@ async function dragsDontTap(browser, engine) {
   await until(() => realm.evaluate(() => Boolean(document.querySelector('[role="dialog"]'))));
   await settle(realm);
   await each(['save', 'close']);
-  // WebKit alone tells the page that the runtime's own probes were kept from the page around them.
-  const real = errors.filter((e) => !e.startsWith('Blocked a frame'));
+  const real = realErrors(errors);
   check(`${tag} no page error`, real.length === 0, real.join('; '));
   await page.close();
 }
@@ -1353,13 +1366,28 @@ async function realDragsDontTap(browser) {
   await page.close();
 }
 
+/** `timestamp`, in seconds: when it happened, for a speed that a busy machine doesn't change. */
+async function chromiumFinger(page) {
+  const finger = await page.context().newCDPSession(page);
+  return (type, x, y, timestamp) => finger.send('Input.dispatchTouchEvent', { type, timestamp, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{ x, y }] });
+}
+
+/** The same for WebKit, which times its touches itself. Playwright has a finger that moves for Chromium only, so this
+ *  one is reached behind its API. */
+function webkitFinger(page) {
+  const session = page._connection.toImpl(page).delegate._pageProxySession;
+  let last;
+  return (type, x, y) => {
+    if (x !== undefined) last = { x: Math.round(x), y: Math.round(y), id: 1 };
+    return session.send('Input.dispatchTouchEvent', { type, touchPoints: [last] });
+  };
+}
+
 /** `SLIDES` under one real finger, which a caller moves with `send`, or with `swipe` along points 8 ms apart. */
 async function underAFinger(browser, theme) {
   const opened = await openRealm(browser, { ...DRAG_THEME, ...theme }, { app: SLIDES, ready: 'Laps', viewport: DRAG_PHONE, touch: true });
   const { page, realm } = opened;
-  const finger = await page.context().newCDPSession(page);
-  /** `timestamp`, in seconds: when it happened, for a speed that a busy machine doesn't change. */
-  const send = (type, x, y, timestamp) => finger.send('Input.dispatchTouchEvent', { type, timestamp, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{ x, y }] });
+  const send = browser.browserType().name() === 'webkit' ? webkitFinger(page) : await chromiumFinger(page);
   const swipe = async (points) => {
     for (const [i, [x, y]] of points.entries()) {
       await send(i === 0 ? 'touchStart' : 'touchMove', x, y);
@@ -1384,10 +1412,8 @@ async function underAFinger(browser, theme) {
   };
 }
 
-/** A switch's knob is slid by a finger, as on both platforms (system.md §7.2). */
-async function slidesAKnob(browser, theme) {
-  const tag = `${theme.platform}/${theme.reduceMotion ? 'reduced' : 'full'} slide:`;
-  const { page, realm, errors, send, swipe, logged, scrollsFrom } = await underAFinger(browser, theme);
+/** Where the knobs of `SLIDES` are, and a finger on them. */
+function knobsOf({ realm, swipe }, theme) {
   /** Where a switch's knob is drawn: its middle, from where it is when off. */
   const knob = (name) => realm.evaluate(([label, off]) => {
     const track = document.querySelector(`[aria-label="${label}"]`).lastElementChild;
@@ -1401,13 +1427,22 @@ async function slidesAKnob(browser, theme) {
     }, name);
     return [Math.round(r.x), Math.round(r.y)];
   };
-  const checked = () => realm.evaluate(() => document.querySelector('[aria-label="Remind"]').getAttribute('aria-checked'));
   /** A finger on `name`'s knob that goes `dx` slowly and rests there. */
   const slide = async (name, dx) => {
     const [x, y] = await at(name);
     await swipe(Array.from({ length: Math.abs(dx) + 1 }, (_, i) => [x + Math.sign(dx) * i, y]));
     await sleep(150);
   };
+  return { knob, at, slide };
+}
+
+/** A switch's knob is slid by a finger, as on both platforms (system.md §7.2). */
+async function slidesAKnob(browser, theme) {
+  const tag = `${theme.platform}/${theme.reduceMotion ? 'reduced' : 'full'} slide:`;
+  const opened = await underAFinger(browser, theme);
+  const { page, realm, errors, send, swipe, logged, scrollsFrom } = opened;
+  const { knob, at, slide } = knobsOf(opened, theme);
+  const checked = () => realm.evaluate(() => document.querySelector('[aria-label="Remind"]').getAttribute('aria-checked'));
   const near = (a, b) => Math.abs(a - b) <= 0.6;
 
   await slide('Remind', 18);
@@ -1460,7 +1495,8 @@ async function slidesAKnob(browser, theme) {
   await slide('Locked', 34);
   const far = await knob('Locked');
   await send('touchEnd');
-  await sleep(700);
+  // The app gets its time to answer, then the knob its way back.
+  await sleep(1400);
   const refused = [await knob('Locked'), await logged()];
   check(`${tag} a change the app refuses springs back`, far === 20 && refused.join() === '0,[["locked",true]]', JSON.stringify({ far, refused }));
 
@@ -1482,6 +1518,206 @@ async function slidesAKnob(browser, theme) {
   const still = [await knob('Remind'), await logged()];
   check(`${tag} a finger that goes up from the switch scrolls the page and changes nothing`, scrolled > 40 && still.join() === '20,[]', JSON.stringify({ scrolled, still }));
   check(`${tag} no page error`, errors.length === 0, errors.join('; '));
+  await page.close();
+}
+
+/** Installed in the realm of `SLIDES`: what the switch `Slow` shows on each frame from `start()` to `stop()`. */
+function installTrace(off) {
+  let frames = null;
+  const look = () => {
+    const control = document.querySelector('[aria-label="Slow"]');
+    if (!control) return null;
+    const [t, k] = [control.lastElementChild, control.lastElementChild.firstElementChild].map((el) => el.getBoundingClientRect());
+    const { backgroundColor } = getComputedStyle(control.lastElementChild);
+    return { x: Math.round((k.left + k.width / 2 - t.left - off) * 10) / 10, value: control.getAttribute('aria-checked'), colour: backgroundColor };
+  };
+  globalThis.__trace = {
+    start() {
+      const mine = [];
+      frames = mine;
+      const from = performance.now();
+      const frame = () => {
+        if (frames !== mine) return;
+        mine.push({ t: Math.round(performance.now() - from), ...look() });
+        requestAnimationFrame(frame);
+      };
+      frame();
+    },
+    stop() {
+      const seen = frames;
+      frames = null;
+      return seen;
+    },
+  };
+}
+
+/** A knob waits where it was sent while the app answers, which may save before it sets its state (system.md §7.2). */
+async function waitsForTheApp(browser, theme) {
+  const tag = `${browser.browserType().name()} ${theme.platform}/${theme.reduceMotion ? 'reduced' : 'full'} slow app:`;
+  const opened = await underAFinger(browser, theme);
+  const { page, realm, errors, send, logged } = opened;
+  const { knob, at, slide } = knobsOf(opened, theme);
+  await realm.evaluate(installTrace, theme.platform === 'ios' ? 14 : 16);
+  /** From an off switch at rest, with an app that answers `ms` after each change (never: null). */
+  const answersIn = async (ms) => {
+    await realm.evaluate((wait) => {
+      globalThis.__setSlow(false);
+      globalThis.__answerIn = wait;
+    }, ms);
+    await sleep(700);
+    await logged();
+  };
+  const start = () => realm.evaluate(() => globalThis.__trace.start());
+  const stop = () => realm.evaluate(() => globalThis.__trace.stop());
+  const button = realm.getByRole('switch', { name: 'Slow' });
+  /** A quick slide back from wherever the knob is, short of a tap's time. */
+  const flickBack = async () => {
+    const [x, y] = await at('Slow');
+    const began = Date.now() / 1000;
+    await send('touchStart', x, y, began);
+    await send('touchMove', x - 16, y, began + 0.02);
+    await send('touchMove', x - 28, y, began + 0.03);
+    await send('touchEnd', undefined, undefined, began + 0.035);
+  };
+  const wayOf = (frames) => frames.map((f) => f.x).filter((x, i, all) => x !== all[i - 1]).join(' ');
+  const neverBack = (frames, way) => frames.every((f, i) => i === 0 || (f.x - frames[i - 1].x) * way >= -0.1);
+
+  for (const [how, go] of [['let go of', async () => {
+    await slide('Slow', 24);
+    await start();
+    await send('touchEnd');
+  }], ['tapped', async () => {
+    await start();
+    await button.tap();
+  }]]) {
+    await answersIn(150);
+    await go();
+    await sleep(1100);
+    const frames = await stop();
+    const log = await logged();
+    const answered = frames.findIndex((f) => f.value === 'true');
+    const before = frames.slice(0, answered);
+    check(`${tag} a knob ${how} goes to its side before the app has answered and never moves back`,
+      neverBack(frames, 1) && before.at(-1)?.x > 14 && frames.at(-1).x === 20 && log === '[["slow",true]]', JSON.stringify({ log, answered, way: wayOf(frames) }));
+    check(`${tag} the colour of a knob ${how} goes with it, and aria-checked tells the app's value`,
+      answered > 0 && before.at(-1).colour !== before[0].colour && frames.slice(answered).every((f) => f.value === 'true'), JSON.stringify({ answered, before: before.at(-1) }));
+  }
+
+  for (const [how, go] of [['slid', async () => {
+    await slide('Slow', 24);
+    await start();
+    await send('touchEnd');
+    // Some frames apart, as a person's are, and the app's two answers with them.
+    await sleep(80);
+    await flickBack();
+  }], ['tapped', async () => {
+    await start();
+    await button.tap();
+    await button.tap();
+  }]]) {
+    await answersIn(500);
+    await go();
+    await sleep(1800);
+    const frames = await stop();
+    const log = await logged();
+    // It turns round once, and has by the time the first answer comes.
+    const turn = frames.findLastIndex((f) => f.x === Math.max(...frames.map((g) => g.x)));
+    const on = frames.findIndex((f) => f.value === 'true');
+    check(`${tag} ${how} on then off before the app answers, it ends off and stays there through the late "on"`,
+      log === '[["slow",true],["slow",false]]' && on > turn && frames.at(-1).value === 'false' && frames.at(-1).x === 0 && neverBack(frames.slice(turn), -1),
+      JSON.stringify({ log, turn: frames[turn].t, on: frames[on]?.t, last: frames.at(-1), way: wayOf(frames) }));
+  }
+
+  await answersIn(null);
+  await slide('Slow', 24);
+  await start();
+  await send('touchEnd');
+  await sleep(1700);
+  const refused = await stop();
+  const top = refused.findIndex((f) => f.x === 20);
+  const turned = refused.find((f, i) => top >= 0 && i > top && f.x < 20);
+  const asked = await logged();
+  check(`${tag} refused, the knob waits 300 ms to 1 s and springs back`,
+    turned?.t >= 300 && turned.t <= 1000 && refused.at(-1).x === 0 && refused.at(-1).colour === (await offColour(realm)) && refused.every((f) => f.value === 'false') && asked === '[["slow",true]]',
+    JSON.stringify({ asked, turned, last: refused.at(-1), way: wayOf(refused) }));
+
+  await answersIn(1100);
+  await slide('Slow', 24);
+  await start();
+  await send('touchEnd');
+  await sleep(2000);
+  const late = await stop();
+  const answer = late.findIndex((f) => f.value === 'true');
+  const gaveUp = late.slice(0, answer).at(-1)?.x;
+  check(`${tag} an answer after the wait still moves the knob`, answer > 0 && gaveUp === 0 && late.at(-1).x === 20 && (await logged()) === '[["slow",true]]', JSON.stringify({ gaveUp, way: wayOf(late) }));
+
+  // The app takes the change, then takes it back (its save failed): that isn't waited for.
+  await answersIn(null);
+  await slide('Slow', 24);
+  await send('touchEnd');
+  const undone = await realm.evaluate(async () => {
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    globalThis.__setSlow(true);
+    await wait(50);
+    globalThis.__trace.start();
+    globalThis.__setSlow(false);
+    await wait(300);
+    return globalThis.__trace.stop();
+  });
+  check(`${tag} a value the app takes back takes the knob at once`, undone.at(-1).x < 6, wayOf(undone));
+
+  // A second slide that outlasts the wait for the first is still from what was last asked for.
+  await answersIn(null);
+  await slide('Slow', 24);
+  await send('touchEnd');
+  const [x, y] = await at('Slow');
+  await send('touchStart', x, y);
+  for (const dx of [8, 16, 24, 32]) await send('touchMove', x - dx, y);
+  await sleep(1300);
+  const under = await knob('Slow');
+  await send('touchEnd');
+  await sleep(1300);
+  const held = [under, await knob('Slow'), await logged()];
+  check(`${tag} a slide back that takes its time is asked for too`, held.join() === '0,0,[["slow",true],["slow",false]]', JSON.stringify(held));
+
+  await slide('Slow', 24);
+  await send('touchEnd');
+  await realm.evaluate(() => globalThis.__hideSlow(true));
+  await sleep(1000);
+  await realm.evaluate(() => globalThis.__hideSlow(false));
+  await sleep(100);
+  check(`${tag} gone while it waits, it comes back as the app has it`, (await knob('Slow')) === 0, String(await knob('Slow')));
+  const real = realErrors(errors);
+  check(`${tag} no page error`, real.length === 0, real.join('; '));
+  await page.close();
+}
+
+/** The off colour of a switch nothing has touched. */
+function offColour(realm) {
+  return realm.evaluate(() => getComputedStyle(document.querySelector('[aria-label="Locked"]').lastElementChild).backgroundColor);
+}
+
+/** A flick whose very first move is past the slop: the knob's own event must come before the touch's that calls it a drag. */
+async function flicksAKnob(browser, engine) {
+  const tag = `flick (${engine}):`;
+  const opened = await underAFinger(browser, { platform: 'ios' });
+  const { page, realm, send, logged } = opened;
+  const { knob, at } = knobsOf(opened, { platform: 'ios' });
+  await realm.evaluate(() => {
+    globalThis.__order = [];
+    for (const type of ['pointermove', 'touchmove']) globalThis.addEventListener(type, () => globalThis.__order.push(type), true);
+  });
+  const [x, y] = await at('Remind');
+  const began = Date.now() / 1000;
+  await send('touchStart', x, y, began);
+  await send('touchMove', x + 16, y, began + 0.02);
+  await sleep(10);
+  await send('touchMove', x + 18, y, began + 0.03);
+  await send('touchEnd', undefined, undefined, began + 0.035);
+  await sleep(700);
+  const order = await realm.evaluate(() => globalThis.__order.join());
+  const flicked = [await knob('Remind'), await logged()];
+  check(`${tag} a flick whose first move is already past 10 px sets the switch`, order.startsWith('pointermove,touchmove') && flicked.join() === '20,[["remind",true]]', JSON.stringify({ order, flicked }));
   await page.close();
 }
 
@@ -1794,6 +2030,10 @@ try {
   for (const platform of ['ios', 'android']) {
     for (const reduceMotion of [false, true]) await slidesAKnob(browser, { platform, reduceMotion });
   }
+  for (const platform of ['ios', 'android']) {
+    for (const reduceMotion of [false, true]) await waitsForTheApp(browser, { platform, reduceMotion });
+  }
+  await flicksAKnob(browser, 'Chromium');
   await stepsAsATapEnds(browser);
   await letsGoOfTheApp(browser);
   const all = (name) => CHART_LABELS[name].map((_, i) => i);
@@ -1833,6 +2073,8 @@ if (safari) {
   try {
     await dragsDontTap(safari, engine);
     await dragsWhatIsGone(safari, engine);
+    await flicksAKnob(safari, engine);
+    for (const reduceMotion of [false, true]) await waitsForTheApp(safari, { platform: 'ios', reduceMotion });
   } finally {
     await safari.close();
   }

@@ -184,7 +184,8 @@ function rowLabel(label: string): React.ReactElement {
 // outlined 52 × 32 track whose knob grows from 16 to 24 when on. Off, the iOS track is `border`
 // under a `thumb` knob, and the Android track's outline is `border`: either way the off track holds
 // 3:1 against `surface` (WCAG 1.4.11). On, the track is the app's tint under an on-tint knob. The
-// knob springs to its side (M15) and the colours fade. A finger slides the knob too.
+// knob springs to its side (M15) and the colours fade. A finger slides the knob too. Both go to the side
+// asked for before the app answers; `aria-checked` is always the app's `value`.
 interface SwitchShape {
   width: number;
   height: number;
@@ -202,6 +203,9 @@ const SWITCH_SHAPE: Readonly<Record<'ios' | 'android', SwitchShape>> = {
 const GRIP_ROOM = 10;
 /** A release faster than this (px/s) goes the way the finger went; a slower one to the nearer side. */
 const FLICK_SPEED = 100;
+/** How long (ms) a switch stays where it was sent while the app keeps its old `value`. An app that saves first takes up
+ *  to 200 ms, three times less; and a refusal is still seen within the second a person waits for an answer. */
+const ANSWER_WAIT = 600;
 
 interface SlidePointer {
   clientX: number;
@@ -222,14 +226,41 @@ interface KnobSlide {
 }
 
 /**
+ * The side a switch shows: the last one asked for while the app answers, else the app's `value`. Both only ever turn
+ * round, so each change of `value` answers the oldest ask still open, and an odd number of them open means the other
+ * side. Asks left open for `ANSWER_WAIT` are dropped, but never under a finger (`slide`).
+ */
+function useAskedSide(value: boolean, slide: { readonly current: KnobSlide | null }): { side: boolean; ask: () => void } {
+  const [open, setOpen] = React.useState(0);
+  const [answered, setAnswered] = React.useState(value);
+  if (value !== answered) {
+    setAnswered(value);
+    setOpen(Math.max(0, open - 1));
+  }
+  React.useEffect(() => {
+    if (open === 0) return undefined;
+    const wait = setInterval(() => {
+      if (!slide.current) setOpen(0);
+    }, ANSWER_WAIT);
+    return () => clearInterval(wait);
+  }, [open, slide]);
+  return { side: open % 2 === 1 ? !value : value, ask: () => setOpen((n) => n + 1) };
+}
+
+/**
  * The knob under a finger: past the slop, if the finger went sideways, it follows along the track's
  * `travel`, and letting go sets the side it is nearer to or was flicked to, once. A finger that goes up
  * or down is the page's. A mouse clicks, as on any control.
  */
-function useKnobSlide(value: boolean, travel: number, knob: SlideSpring, set: (next: boolean) => void): Record<string, (e: SlidePointer) => void> {
-  const slide = React.useRef<KnobSlide | null>(null);
-  const latest = React.useRef(value);
-  latest.current = value;
+function useKnobSlide(
+  slide: { current: KnobSlide | null },
+  side: boolean,
+  travel: number,
+  knob: SlideSpring,
+  set: (next: boolean) => void,
+): Record<string, (e: SlidePointer) => void> {
+  const latest = React.useRef(side);
+  latest.current = side;
   const rest = (): number => (latest.current ? travel : 0);
   const begin = (): void => {
     const s = slide.current;
@@ -289,7 +320,9 @@ export interface SwitchProps {
   onChange?: (b: boolean) => void;
 }
 export function Switch({ label, value, onChange }: SwitchProps) {
-  const slide = useSlideSpring(value);
+  const finger = React.useRef<KnobSlide | null>(null);
+  const { side, ask } = useAskedSide(value, finger);
+  const slide = useSlideSpring(side);
   const { ref: trackRef, ...press } = usePressMotion('button');
   const platform = activeTheme().platform;
   const shape = SWITCH_SHAPE[platform];
@@ -297,16 +330,18 @@ export function Switch({ label, value, onChange }: SwitchProps) {
   const travel = inner - shape.on.inset - shape.on.size / 2 - (shape.off.inset + shape.off.size / 2);
   const set = (next: boolean): void => {
     emitUiEvent('press', label ?? 'switch');
-    if (onChange) onChange(next);
+    if (!onChange) return;
+    ask();
+    onChange(next);
   };
-  const grip = useKnobSlide(value, travel, slide, set);
+  const grip = useKnobSlide(finger, side, travel, slide, set);
   const gripRoom = (touchTarget() - shape.height) / 2 + shape.border;
-  const knob = value ? shape.on : shape.off;
-  const knobLeft = value ? inner - knob.size - knob.inset : knob.inset;
+  const knob = side ? shape.on : shape.off;
+  const knobLeft = side ? inner - knob.size - knob.inset : knob.inset;
   const android = platform === 'android';
   const offTrack = android ? color('fill') : color('border');
   const offKnob = android ? color('text-muted') : color('thumb');
-  const onOrOff = value ? color('primary') : color('border');
+  const onOrOff = side ? color('primary') : color('border');
   const track = React.createElement(
     'span',
     {
@@ -319,7 +354,7 @@ export function Switch({ label, value, onChange }: SwitchProps) {
         width: `${shape.width}px`,
         height: `${shape.height}px`,
         borderRadius: radius('full'),
-        background: value ? color('primary') : offTrack,
+        background: side ? color('primary') : offTrack,
         border: android ? `${shape.border}px solid ${onOrOff}` : 'none',
         transition: colorTransition('background-color', 'border-color'),
         flexShrink: 0,
@@ -334,8 +369,8 @@ export function Switch({ label, value, onChange }: SwitchProps) {
         width: `${knob.size}px`,
         height: `${knob.size}px`,
         borderRadius: radius('full'),
-        background: value ? color('on-primary') : offKnob,
-        boxShadow: !android && !value ? raisedShadow() : 'none',
+        background: side ? color('on-primary') : offKnob,
+        boxShadow: !android && !side ? raisedShadow() : 'none',
         transition: colorTransition('background-color'),
       },
     }),
@@ -351,7 +386,7 @@ export function Switch({ label, value, onChange }: SwitchProps) {
       'aria-checked': value,
       'aria-label': label,
       ...press,
-      onClick: () => set(!value),
+      onClick: () => set(!side),
     },
     [...(label ? [rowLabel(label)] : []), track],
   );
