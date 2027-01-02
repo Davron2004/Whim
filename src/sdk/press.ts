@@ -41,28 +41,41 @@ interface Finger {
 interface FingersEvent {
   touches: ArrayLike<Finger>;
   changedTouches: ArrayLike<Finger>;
+  target: Partial<Touchable> | null;
   cancelable: boolean;
   preventDefault(): void;
 }
 type FingersListener = (e: FingersEvent) => void;
 type ListenTo = (type: string, listener: FingersListener, options: { capture: boolean; passive?: boolean }) => void;
+interface Touchable {
+  addEventListener: ListenTo;
+  removeEventListener: ListenTo;
+}
 
 /**
  * Once a finger has moved past the slop its touch is a drag until every finger is up: the presses under it let go and
  * the engine makes no click of it. WebKit drops a tap only for a scroll, so where nothing scrolls it clicks after as
  * much as 45 px. The click is refused at its source, the end of the touch, so nothing is remembered that could take a
  * later click, or one that no touch made (a mouse, a keyboard, a screen reader), for the drag's.
- * For the whole page, whatever an app puts on it. Returns what takes it off again.
+ * For the whole page, whatever an app puts on it. A touch stays with the element it landed on, and once a render has
+ * taken that one out of the page its events no longer pass the window, so they are heard on the element too.
+ * Returns what takes it all off again.
  */
 export function keepDragsFromTapping(): () => void {
-  const page = globalThis as { addEventListener?: ListenTo; removeEventListener?: ListenTo };
+  const page = globalThis as Partial<Touchable>;
   if (typeof page.addEventListener !== 'function') return () => undefined;
+  const landedOn = new Set<Partial<Touchable>>();
   const from = new Map<number, { x: number; y: number }>();
   let dragged = false;
   const start: FingersListener = (e) => {
     if (e.touches.length === e.changedTouches.length) {
       from.clear();
       dragged = false;
+      leave();
+    }
+    if (e.target && !landedOn.has(e.target)) {
+      landedOn.add(e.target);
+      follow(e.target);
     }
     for (const finger of Array.from(e.changedTouches)) from.set(finger.identifier, { x: finger.clientX, y: finger.clientY });
   };
@@ -79,14 +92,24 @@ export function keepDragsFromTapping(): () => void {
   const end: FingersListener = (e) => {
     if (dragged && e.cancelable) e.preventDefault();
   };
-  const listeners: [string, FingersListener, { capture: boolean; passive: boolean }][] = [
-    ['touchstart', start, { capture: true, passive: true }],
-    ['touchmove', move, { capture: true, passive: true }],
-    ['touchend', end, { capture: true, passive: false }],
-  ];
-  for (const [type, listener, options] of listeners) page.addEventListener(type, listener, options);
+  const follow = (on: Partial<Touchable>): void => {
+    on.addEventListener?.('touchmove', move, { capture: true, passive: true });
+    on.addEventListener?.('touchend', end, { capture: true, passive: false });
+  };
+  const unfollow = (on: Partial<Touchable>): void => {
+    on.removeEventListener?.('touchmove', move, { capture: true });
+    on.removeEventListener?.('touchend', end, { capture: true });
+  };
+  const leave = (): void => {
+    for (const element of landedOn) unfollow(element);
+    landedOn.clear();
+  };
+  page.addEventListener('touchstart', start, { capture: true, passive: true });
+  follow(page);
   return () => {
-    for (const [type, listener, options] of listeners) page.removeEventListener?.(type, listener, options);
+    page.removeEventListener?.('touchstart', start, { capture: true });
+    unfollow(page);
+    leave();
   };
 }
 

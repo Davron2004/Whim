@@ -63,7 +63,7 @@ Every SDK component, including the additions of this change (`Icon`, `Stepper`, 
 - **THEN** its wrappers SHALL retain unique React keys and rendering SHALL emit no duplicate-key diagnostic
 
 ### Requirement: A finger that drags does not tap
-A touch that has moved more than 10 px from where it landed SHALL be a drag and not a tap, on both platforms and for everything a mini-app shows, a `Modal`'s content and scrim included: the press feedback lets go and does not come back, a held `Stepper` stops repeating, and neither a click nor a step follows. A touch that stays within 10 px SHALL tap. An activation no touch made (a mouse, a keyboard, a screen reader) SHALL always land. What follows the finger itself (a `Slider`, a `Switch`'s knob, a `Modal`'s own drag, a scroll) and text selection SHALL keep working.
+A touch that has moved more than 10 px from where it landed SHALL be a drag and not a tap, on both platforms and for everything a mini-app shows, a `Modal`'s content and scrim included: the press feedback lets go and does not come back, a held `Stepper` stops repeating, and neither a click nor a step follows. A touch that stays within 10 px SHALL tap. An activation no touch made (a mouse, a keyboard, a screen reader) SHALL always land. What follows the finger itself (a `Slider`, a `Switch`'s knob, a `Modal`'s own drag, a scroll) and text selection SHALL keep working. A render that replaces what the finger landed on SHALL change none of this.
 
 #### Scenario: A short swipe on a button
 - **WHEN** a person puts a finger on a button in an app that fits the phone, moves it 15 px any way and lifts it, even back where it landed
