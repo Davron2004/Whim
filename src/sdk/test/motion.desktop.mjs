@@ -27,11 +27,11 @@
 /* global getComputedStyle, PointerEvent, DOMMatrix, NodeFilter -- used inside the browser frame through evaluate() */
 import { chromium, webkit } from 'playwright';
 import { build as esbuild } from 'esbuild';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { buildSrcdoc, buildOuterHtml } from '../../../build/assemble.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -1807,15 +1807,36 @@ try {
   await browser.close();
 }
 
-const webkitPath = process.env.WHIM_MOTION_WEBKIT ?? webkit.executablePath();
-if (existsSync(webkitPath)) {
-  const safari = await webkit.launch({ executablePath: webkitPath });
+/** WebKit: the one named, this Playwright's own, or else the newest other build installed that starts. */
+async function launchWebkit() {
+  const named = process.env.WHIM_MOTION_WEBKIT;
+  if (named) return webkit.launch({ executablePath: named });
+  const own = webkit.executablePath();
+  const builds = dirname(dirname(own));
+  const number = (build) => Number(build.split('-')[1]);
+  const others = (existsSync(builds) ? readdirSync(builds) : []).filter((build) => /^webkit-\d+$/.test(build)).sort((a, b) => number(b) - number(a));
+  for (const path of [own, ...others.map((build) => join(builds, build, basename(own)))]) {
+    if (!existsSync(path)) continue;
+    try {
+      return await webkit.launch({ executablePath: path });
+    } catch (e) {
+      console.log(`${path} does not start: ${String(e?.message ?? e).split('\n')[0]}`);
+    }
+  }
+  return null;
+}
+
+const safari = await launchWebkit();
+if (safari) {
+  const engine = `WebKit ${safari.version()}`;
+  console.log(engine);
   try {
-    await dragsDontTap(safari, `WebKit ${safari.version()}`);
+    await dragsDontTap(safari, engine);
+    await dragsWhatIsGone(safari, engine);
   } finally {
     await safari.close();
   }
-} else console.log('SKIP: drag or tap on WebKit: not installed (WHIM_MOTION_WEBKIT=<path to its pw_run.sh>)');
+}
 await rm(dir, { recursive: true, force: true });
 
 if (failures.length > 0) {
@@ -1823,3 +1844,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 console.log('\n✅ SDK motion: every moment moves with full motion and only fades under Reduce Motion, inside the unchanged sandbox.');
+if (!safari) console.log('⚠️  NOT CHECKED on WebKit, which iOS runs: no build of it is installed, so whether a drag taps there is unknown (npx playwright install webkit, or WHIM_MOTION_WEBKIT=<path to a pw_run.sh>).');
