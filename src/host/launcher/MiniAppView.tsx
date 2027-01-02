@@ -113,10 +113,11 @@ export interface MiniAppLaunch {
  * rounded shape (`AppClip`) that grows out of the app's tile (`appAnchor`, measured on the UI thread) on
  * `morph` and goes back into it on `smooth`. Until the page has painted, the stand-in (`AppStandIn`)
  * shows over it, and it comes back over the last of the way into the tile. The page is never covered,
- * reset or resized on the way out, and its realm ends only once it is in its tile (`onClosed`). The
- * launcher draws Home under the app while either runs (`homeUnder`), and takes it away once the app
- * covers the screen. Home is dimmed under it as far as it is out of the tile (`HomeDim`), which is what
- * shows its edge; for that the app covers the status-bar strip as well.
+ * reset or resized on the way out, and its realm ends only once it is in its tile (`onClosed`). An app
+ * that dies on the way leaves an empty page: its stand-in goes on in its place. The launcher draws Home
+ * under the app while either runs (`homeUnder`), and takes it away once the app covers the screen. Home is
+ * dimmed under it as far as it is out of the tile (`HomeDim`), which is what shows its edge; for that the
+ * app covers the status-bar strip as well.
  * Meanwhile the app takes every touch inside its shape and Home only those outside it (§4.3 rule 2): one
  * inside it does nothing while the app comes out, until the page takes it (`TOUCH_TURNS_OVER`), and turns
  * it back out while it goes back in.
@@ -130,9 +131,9 @@ export interface AppMorph {
   /** The person is leaving the app: back into its tile, from wherever it has got to. False again
    *  (its tile tapped mid-way) reopens it from there. */
   leaving: boolean;
-  /** The app covers the screen: Home under it can go. */
   /** Positive while Home is where it stays (`HomePlace`): the app sets out for its tile only then. */
   homeInPlace: FixedSynchronizable<number>;
+  /** The app covers the screen: Home under it can go. */
   onCovered: () => void;
   /** Leaving, the app is back in its tile (or has faded, with no tile to go into): the launch ends. */
   onClosed: () => void;
@@ -443,8 +444,8 @@ interface MiniAppViewProps extends MiniAppLaunch {
 const MORPH = springConfig('morph');
 const SMOOTH = springConfig('smooth');
 const FADE = timing('fadeIn');
-
 const REDUCED_FADE = timing('fadeIn', true);
+
 /** How long an app waits for its tile to be found before it fades instead: closing, for Home to have
  *  laid it out and scrolled to it; opening, for the first frame that can measure it. A wait, no motion: it
  *  lasts as long under Reduce Motion. */
@@ -465,7 +466,7 @@ interface MorphInputs {
   /** This launch has not painted, nor failed. */
   booting: boolean;
   failed: boolean;
-  /** It failed on its way back into its tile, over Home: nothing of it is drawn any more. */
+  /** It failed on its way back into its tile: what it drew is gone, and the stand-in goes on in its place. */
   lost: boolean;
 }
 
@@ -476,8 +477,8 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
   const fromTile = morph?.fromTile === true;
   const leaving = morph?.leaving === true;
   const homeUnder = morph?.homeUnder === true;
-  const latest = useRef(morph);
   const homeInPlace = morph?.homeInPlace;
+  const latest = useRef(morph);
   latest.current = morph;
   const lostNow = useRef(lost);
   lostNow.current = lost;
@@ -580,10 +581,10 @@ function useAppMorph({ morph, appId, frame, shape, reduceMotion, booting, failed
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // A lost app has nothing left to bring back into its tile: the close ends at once.
-  useLayoutEffect(() => {
-    if (lost) closed();
-  }, [lost, closed]);
+  // A lost app's page is empty: its icon takes the page's place, wherever the app has got to, and goes on.
+  useEffect(() => {
+    if (lost) unpainted.value = withTiming(1, timing('fadeIn', reduceMotion));
+  }, [lost, unpainted, reduceMotion]);
 
   // A failure surface replaces the opening at once, over the whole screen; leaving it goes at once.
   useEffect(() => {
@@ -675,8 +676,6 @@ interface ShapeTouchesProps {
   reduceMotion: boolean;
   on: boolean;
   leaving: boolean;
-  /** The app is no longer drawn: it takes no new touch, and stays only for the finger it has. */
-  lost: boolean;
   onTouch: (phase: ShapeTouch) => void;
 }
 
@@ -689,10 +688,10 @@ interface ShapeTouchesProps {
  *  close all but over leaves the touches to Home: the tile does the same with a tap (`openFromHome`), and is still there after the
  *  close has ended, when a touch on its way to this view would find it gone. A finger that moved past the
  *  drag slop from where it was put down is a swipe, no tap, but it is still waited for. */
-function ShapeTouches({ shape: { grown, tileAt, revealed }, reduceMotion, on, leaving, lost, onTouch }: Readonly<ShapeTouchesProps>) {
+function ShapeTouches({ shape: { grown, tileAt, revealed }, reduceMotion, on, leaving, onTouch }: Readonly<ShapeTouchesProps>) {
   const place = useAnimatedStyle(() => {
     const { points, opacity } = TOUCH_TURNS_OVER;
-    const over = lost || (leaving ? closeWithin(grown.value, tileAt.value, reduceMotion, points, opacity) : revealed.value && openWithin(grown.value, tileAt.value, reduceMotion, points, opacity));
+    const over = leaving ? closeWithin(grown.value, tileAt.value, reduceMotion, points, opacity) : revealed.value && openWithin(grown.value, tileAt.value, reduceMotion, points, opacity);
     if (over) return { transform: [{ translateX: OFF_STAGE }, { translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] };
     const s = shapeOf(grown.value, tileAt.value, reduceMotion);
     return { transform: [{ translateX: s.x }, { translateY: s.y }, { scaleX: s.w / s.fw }, { scaleY: s.h / s.fh }] };
@@ -706,7 +705,7 @@ function ShapeTouches({ shape: { grown, tileAt, revealed }, reduceMotion, on, le
     onTouch(phase);
   };
   useEffect(() => () => onTouch('lost'), [onTouch]);
-  if ((!on || lost) && !down) return null;
+  if (!on && !down) return null;
   return (
     <Animated.View
       style={[styles.shapeTouches, { top: -strip }, place]}
@@ -840,14 +839,19 @@ export default function MiniAppView({
   // user in a permanent opening screen instead of the honest failure copy. A failure surface
   // destroys the launch's WebView; Reload is a new launch in a fresh one.
   const surface = miniAppSurface(host.state);
-  const failed = surface === 'launch-failed' || surface === 'app-error';
+  const ended = surface === 'launch-failed' || surface === 'app-error';
+  // An app that fails on its way back into its tile goes on into it as its icon, and no failure screen is
+  // ever drawn over Home; one turned back out shows it then, and keeps it when it is left. Its WebView
+  // stays under the icon until the close ends: taken away by itself, it went a frame or more apart from
+  // what was over it, and an empty card covered the tile.
+  const leaving = morph?.leaving === true;
+  const [failureShown, setFailureShown] = useState(false);
+  if (ended && !leaving && !failureShown) setFailureShown(true);
+  const lost = ended && leaving && !failureShown;
+  const failed = ended && !lost;
   useEffect(() => {
     if (failed) onFailed();
   }, [failed, onFailed]);
-  // An app that fails on its way back into its tile has nothing left to show: the close ends there, on
-  // the Home already drawn under it, and no failure screen is ever drawn over that. Only a finger still
-  // on it is waited for (`closed`), with nothing drawn meanwhile.
-  const lost = failed && morph?.leaving === true && morph.homeUnder;
 
   // The opening state (M2, design-system-v1 task 18.3). The WebView stays mounted and drawn from the
   // start, under the opaque stand-in, so the page keeps loading and its double-rAF `paint` is never
@@ -871,7 +875,7 @@ export default function MiniAppView({
     shape,
     reduceMotion,
     booting,
-    failed: failed && !lost,
+    failed,
     lost,
   });
 
@@ -889,15 +893,11 @@ export default function MiniAppView({
   useEffect(() => {
     if (paintedAt !== null) onOpened();
   }, [paintedAt, onOpened]);
-  // One element in both places it is drawn, by its key: a finger on it stays on the same view.
-  const touches = <ShapeTouches key="touches" shape={shape} reduceMotion={reduceMotion} on={morph?.homeUnder === true} leaving={morph?.leaving === true} lost={lost} onTouch={onTouch} />;
-  const back = moving ? <BackWhileMoving key="back" onBack={onExit} /> : null;
-  if (lost) return <>{touches}{back}</>;
   // A launch refused at its delivery (#41 D7, structured `launchApp` failure) never runs a bundle --
   // show honest product copy instead of a blank realm, with a way back to Home. The refusal came at
   // the delivery, which already pinned the frame, so the `Button` takes the frame's tokens like the
   // text: on the phone's live ones it would follow a scheme change the frame keeps out.
-  if (surface === 'launch-failed') {
+  if (failed && surface === 'launch-failed') {
     return (
       <View style={[styles.layer, styles.errorRoot, { backgroundColor: bg }]}>
         <Text tokens={frameTokens} type="title2" style={styles.errorTitle}>{COPY.launchFailedTitle}</Text>
@@ -917,7 +917,7 @@ export default function MiniAppView({
   // WebView and realm (a realm reset is a RECREATE, never a re-inject, spike2 §5). "Ask Whim to fix
   // it" hands the launcher the error as plain, capped text for the request it prefills; a host fault
   // (no bridge token) is not the app's error, so it offers Reload only.
-  if (surface === 'app-error') {
+  if (failed) {
     const crash = host.state.crash;
     return (
       <>
@@ -955,11 +955,11 @@ export default function MiniAppView({
           </Animated.View>
         </AppClip>
       </View>
-      {touches}
+      <ShapeTouches shape={shape} reduceMotion={reduceMotion} on={morph?.homeUnder === true} leaving={leaving} onTouch={onTouch} />
       <Animated.View style={[styles.layer, orbStyle]} {...reachOf(orbOn)}>
         <Orb appId={installedApp.id} {...orb} onOpen={onOpenSheet} />
       </Animated.View>
-      {back}
+      {moving ? <BackWhileMoving onBack={onExit} /> : null}
     </>
   );
 }

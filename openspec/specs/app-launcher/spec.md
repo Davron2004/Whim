@@ -631,7 +631,7 @@ Home SHALL come back at the scroll position and with the search words it was lef
 
 Opening a ready tile SHALL grow the app out of the tile to the screen and closing SHALL shrink it back, and what moves SHALL show its content the whole way: the app's live page, or, where there is none yet, the stand-in (the app's icon on its `bg`), never an empty surface. Home SHALL dim under the moving app by the sheets' `scrim` exactly as far as the app is out of its tile, SHALL never be dimmed twice over by a sheet closing above it, and SHALL NOT be left dim however the move ends; with no tile to move from, and under Reduce Motion, it SHALL NOT dim.
 
-Opening, the page SHALL stay unseen under the stand-in until the opening signal for that launch has arrived (the generation-stamped `paint` of `sandbox-rendering`), however long that takes, then show at once, also while the app still grows; "Opening…" SHALL join the icon only after 1.5 s, and a launch failure SHALL replace the opening state. Closing, the page SHALL keep running and showing what was on screen, never covered, reset or resized, until the icon takes its place over the last of the way; its realm SHALL end once the app is in its tile. Every state in which an app's area would otherwise be empty SHALL show the same stand-in. One WebView SHALL be kept warm in a pool, and opening SHALL NOT regress tap-to-first-paint.
+Opening, the page SHALL stay unseen under the stand-in until the opening signal for that launch has arrived (the generation-stamped `paint` of `sandbox-rendering`), however long that takes, then show at once, also while the app still grows; "Opening…" SHALL join the icon only after 1.5 s, and a launch failure SHALL replace the opening state. Closing, the page SHALL keep running and showing what was on screen, never covered, reset or resized, until the icon takes its place over the last of the way; its realm SHALL end once the app is in its tile. An app that fails on the way SHALL go on into its tile as its icon. Every state in which an app's area would otherwise be empty SHALL show the same stand-in. One WebView SHALL be kept warm in a pool, and opening SHALL NOT regress tap-to-first-paint.
 
 While the app moves, a touch on it SHALL never reach Home, and one beside it SHALL reach Home. Opening, the painted page SHALL take its touches as soon as every side of the app is within a tap's slop of the screen, without waiting for Home to go. The startup deadline SHALL run from the open, and again from the delivery, so a page that neither loads nor fails ends on the crash screen.
 
@@ -663,7 +663,7 @@ While the app moves, a touch on it SHALL never reach Home, and one beside it SHA
 #### Scenario: An app that dies on the way out
 
 - **WHEN** an app fails, or loses its web process, while it goes back into its tile
-- **THEN** the close ends at once on Home, and no failure screen is drawn over it
+- **THEN** its icon comes in over the empty page where the app has got to and goes on into the tile, and no frame shows a failure screen over Home or an empty card
 
 #### Scenario: Leaving a running app
 
