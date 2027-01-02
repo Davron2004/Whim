@@ -207,9 +207,9 @@ function placesOf(cell: GridCell, live: PendingBuildRecord | undefined): readonl
  * has reported once the grid is laid out but not `shown`, so no row's state lines, nor the rows
  * under it, move in view. A cell that arrives later settles its row as it appears, at once: a name
  * reporting once the grid shows that changes its row's block waits for a commit drawn with the tiles'
- * reflow off (`quiet`), then lands, so only an arrival or a departure itself moves the tiles. A name
- * The lines known when Home was last taken down hold from the first frame (`HomePlace`). A name
- * that never reports holds the grid back for `LABEL_MEASURE_BUDGET_MS` at most, then it shows anyway.
+ * reflow off (`quiet`), then lands, so only an arrival or a departure itself moves the tiles. The lines
+ * known when Home was last taken down hold from the first frame (`HomePlace`). A name that never
+ * reports holds the grid back for `LABEL_MEASURE_BUDGET_MS` at most, then it shows anyway.
  */
 function useRowLabels(cells: readonly GridCell[], layout: GridLayout, size: GridSize, place: HomePlace) {
   const { fontScale } = size;
@@ -258,11 +258,11 @@ function useRowLabels(cells: readonly GridCell[], layout: GridLayout, size: Grid
 const GRID_SETTLE_FRAMES = 3;
 
 /**
- * Whether the grid's tiles reflow (`AppTileProps.reflows`). Home drawn afresh (under an app going back
- * into its tile, or at a new text size) lays every row out with one-line names until they report, then
- * corrects the rows that have a wrapped one (`useRowLabels`): with the tiles' reflow on, that correction
- * played as a reflow of its own after every close (tiles sliding, or rows cross-fading under Reduce
- * Motion). The reflow comes on only once the names are laid out and `GRID_SETTLE_FRAMES` frames have
+ * Whether the grid's tiles reflow (`AppTileProps.reflows`). A row whose names are not all measured yet (on
+ * Home's first appearance, at a new text size, for an app that came while Home was not drawn) is laid out
+ * with one-line names, then corrected if one wraps (`useRowLabels`): with the tiles' reflow on, that
+ * correction would play as a reflow of its own (tiles sliding, or rows cross-fading under Reduce Motion).
+ * The reflow comes on only once the names are laid out and `GRID_SETTLE_FRAMES` frames have
  * drawn that layout (`settles` names it: the text size and the corrections landed), never in the commit
  * that corrects it; it goes off while a late correction waits (`quiet`).
  */
@@ -346,7 +346,7 @@ function useDepartures() {
 
 /** The search over the grid, from 13 apps, and the cells it leaves. Its words come back with Home
  *  (`HomePlace`), so the tile an app was opened from is where it was; they go when they hide the one
- *  Home is to `show`. */
+ *  Home is to `show`, and with the field. */
 function useGridSearch(all: GridCell[], place: HomePlace, show: string | undefined) {
   const [query, setQuery] = useState(place.query);
   useEffect(() => {
@@ -356,7 +356,7 @@ function useGridSearch(all: GridCell[], place: HomePlace, show: string | undefin
   const found = searching ? searchCells(all, query) : all;
   const holdsShown = (cell: GridCell) => show !== undefined && placesOf(cell, attemptOf(cell)).includes(show);
   const hidesShown = all.some(holdsShown) && !found.some(holdsShown);
-  if (hidesShown) setQuery('');
+  if (hidesShown || (!searching && query !== '')) setQuery('');
   return { searching, query, setQuery, cells: hidesShown ? all : found };
 }
 

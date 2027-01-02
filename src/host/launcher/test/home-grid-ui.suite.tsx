@@ -23,6 +23,10 @@ import { TilePlate } from '../../ui/AppTile';
 import { MENU } from '../../ui/ContextMenu';
 import { Ember, RESTING_ACTIVITY } from '../../ui/Ember';
 import { resolveTokens, textAt } from '../../ui/tokens-pure';
+import { SheetAnchors } from '../../ui/SheetAnchor';
+import { ToastHost } from '../../ui/Toast';
+import HomeScreen from '../HomeScreen';
+import { homeTop } from '../HomeScroll';
 import { HomeSkeleton } from '../HomeSkeleton';
 import { COLORS, LAYOUT, ON_PLATE, SHAPE, TILE_RIM, TINTS, TYPE_SCALE } from '../../../design/tokens';
 import { ICON_PATHS } from '../../../design/icons/paths';
@@ -33,7 +37,7 @@ import { Share, StyleSheet, accessibilitySettings, setColorScheme, windowMetrics
 import { animations, elapseSprings, frameStyles, holdAnimations, isStep } from './native-reanimated';
 import { captureTimeouts, press, renderScreen, screenReaderElement, sheetPage, textOf, unmountScreen, hostType } from './react-screen';
 import {
-  CELL_RECT, STATUS_BAR_OFFSET, chooseRow, longPress, menuCard, menuLabels, menuRows, pressToastAction, renderHome, settle, sheetRows, sheetTitled,
+  CELL_RECT, STATUS_BAR_OFFSET, chooseRow, homeProps, longPress, menuCard, menuLabels, menuRows, pressToastAction, renderHome, settle, sheetRows, sheetTitled,
   tile, tileLabels, tiles, toastOf, updateHome, type Tree,
 } from './home-rig';
 
@@ -953,6 +957,24 @@ export async function runHomeGridUiTests(h: Harness): Promise<void> {
       await TestRenderer.act(async () => field().props.onChangeText('nothing like it'));
       h.ok(textOf(tree.root).includes(COPY.homeSearchEmpty), 'a quiet line when nothing matches');
     } finally { await unmountScreen(tree); }
+  });
+
+  await h.test('search: its words go with the field, so Home drawn again with enough apps for one is whole', async () => {
+    await resetPhone();
+    const many = (n: number) => Array.from({ length: n }, (_, i) => app(`App ${String(i + 1).padStart(2, '0')}`, i + 1));
+    const place = homeTop();
+    const home = (n: number) => <SheetAnchors><ToastHost><HomeScreen {...homeProps({ apps: many(n), place })} /></ToastHost></SheetAnchors>;
+    const fields = (on: TestRenderer.ReactTestRenderer) => on.root.findAll((n) => hostType(n) === 'TextInput');
+    const first = await renderScreen(home(13));
+    await TestRenderer.act(async () => fields(first)[0].props.onChangeText('app 07'));
+    h.eq(tileLabels(first), ['App 07'], 'a search on');
+    await TestRenderer.act(async () => first.update(home(12)));
+    h.eq([fields(first).length, tileLabels(first).length], [0, 12], 'an app deleted: no field, every app');
+    await unmountScreen(first);
+    const again = await renderScreen(home(13));
+    try {
+      h.eq([fields(again)[0].props.value, tileLabels(again).length], ['', 13], 'an app opened and closed, and a thirteenth: an empty field over every app');
+    } finally { await unmountScreen(again); }
   });
 
   await h.test('empty Home: the still ember, “Make your first app” and three idea chips, each opening the describe sheet with its words', async () => {
