@@ -14,6 +14,7 @@
 import * as React from 'react';
 import { SAMPLED_SPRINGS, type SampledSpring } from '../design/generated/springs';
 import { SPRINGS, TIMINGS, type SpringName } from '../design/tokens';
+import { TOUCH_SLOP, unlessDragged } from './press';
 import { activeTheme } from './tokens';
 
 /** Whether this realm shows the reduced form of every moment (system.md §4.5). */
@@ -420,8 +421,6 @@ export function releaseVelocity(samples: readonly { t: number; y: number }[]): n
 /** Scale on touch-down per kind: 0.97 buttons and rows, 0.98 cards (§7.2), 0.92 icon buttons. */
 export const PRESS_SCALE = { button: 0.97, row: 0.97, card: 0.98, icon: 0.92 } as const;
 export type PressKind = keyof typeof PRESS_SCALE;
-/** How far off the control a held press may wander before it lets go (rule 5). */
-const PRESS_SLOP = 10;
 /** The reduced press: opacity 0.7 over 100 ms. */
 const REDUCED_PRESS = { opacity: 0.7, duration: 100 };
 
@@ -442,13 +441,15 @@ export interface PressMotion {
 
 /**
  * Press feedback: on touch-down the element scales to its kind's press scale with `instant`, and on
- * release returns with `snappy`, each from where it is on screen. Moving more than 10 px off it lets
- * go; coming back presses again. Under Reduce Motion it dims to 0.7 instead.
+ * release returns with `snappy`, each from where it is on screen. A finger that drags lets go for good; a
+ * mouse lets go more than 10 px off the control and presses again on coming back. Under Reduce Motion it dims
+ * to 0.7 instead.
  */
 export function usePressMotion(kind: PressKind, enabled = true): PressMotion {
   const element = React.useRef<MotionElement | null>(null);
   const down = React.useRef(false);
   const pressed = React.useRef(false);
+  const ended = React.useRef<(() => void) | null>(null);
 
   const set = (next: boolean): void => {
     const el = element.current;
@@ -466,9 +467,10 @@ export function usePressMotion(kind: PressKind, enabled = true): PressMotion {
     const el = element.current;
     if (!el) return false;
     const r = el.getBoundingClientRect();
-    return e.clientX >= r.left - PRESS_SLOP && e.clientX <= r.right + PRESS_SLOP && e.clientY >= r.top - PRESS_SLOP && e.clientY <= r.bottom + PRESS_SLOP;
+    return e.clientX >= r.left - TOUCH_SLOP && e.clientX <= r.right + TOUCH_SLOP && e.clientY >= r.top - TOUCH_SLOP && e.clientY <= r.bottom + TOUCH_SLOP;
   };
   const release = (): void => {
+    ended.current?.();
     down.current = false;
     set(false);
   };
@@ -479,6 +481,7 @@ export function usePressMotion(kind: PressKind, enabled = true): PressMotion {
     }, []),
     onPointerDown: () => {
       if (!enabled) return;
+      ended.current = unlessDragged(release);
       down.current = true;
       set(true);
     },

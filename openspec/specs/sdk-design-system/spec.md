@@ -62,6 +62,25 @@ Every SDK component, including the additions of this change (`Icon`, `Stepper`, 
 - **WHEN** a children-style `List` receives two child strings or numbers with the same value
 - **THEN** its wrappers SHALL retain unique React keys and rendering SHALL emit no duplicate-key diagnostic
 
+### Requirement: A finger that drags does not tap
+A touch that has moved more than 10 px from where it landed SHALL be a drag and not a tap, on both platforms and for everything a mini-app shows, a `Modal`'s content and scrim included: the press feedback lets go and does not come back, a held `Stepper` stops repeating, and no click follows. A touch that stays within 10 px SHALL tap. An activation no touch made (a mouse, a keyboard, a screen reader) SHALL always land. What follows the finger itself (a `Slider`, a `Modal`'s own drag, a scroll) and text selection SHALL keep working.
+
+#### Scenario: A short swipe on a button
+- **WHEN** a person puts a finger on a button in an app that fits the phone, moves it 15 px any way and lifts it, even back where it landed
+- **THEN** the button lets go and nothing is pressed
+
+#### Scenario: A finger that trembles
+- **WHEN** the finger moves 8 px between landing and lifting
+- **THEN** the button is pressed
+
+#### Scenario: A short swipe on a sheet
+- **WHEN** the same short swipe is made on a button in an open `Modal`, or on its scrim
+- **THEN** nothing is pressed and the sheet stays open
+
+#### Scenario: Right after a drag
+- **WHEN** a person taps, or a screen reader or a keyboard activates a control, right after a drag
+- **THEN** the control acts
+
 ### Requirement: Interactive components surface state only through declared callbacks
 
 Every interactive component SHALL report user interaction exclusively through its declared `onChange`/`onPress`-style props and the existing ui-event telemetry, holding no ambient authority.

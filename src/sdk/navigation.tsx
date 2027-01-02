@@ -4,6 +4,7 @@ import { chromeInsetContext } from './chrome-inset';
 import { ToastHost } from './toast';
 import { canAnimate, fadeTiming, play, reduceMotion, retarget, springTiming, stop, type MotionElement, type MotionKeyframe, type Timing } from './motion';
 import { activeTheme, own } from './tokens';
+import { keepDragsFromTapping } from './press';
 
 // ── Navigation (sdk-navigation D1–D4) ────────────────────────────────────────
 // `nav` is deliberately a stable module-scope object rather than a hook: mini-app event
@@ -306,6 +307,9 @@ export function NavRoot({ spec, chromeInsetBottom = 0 }: NavRootProps): React.Re
       '*',
     );
   }, [stack.length]);
+
+  // For everything an app renders, so no control needs to tell a tap from a drag itself.
+  React.useLayoutEffect(keepDragsFromTapping, []);
 
   // A new screen starts at its top; the leaving one is held where it was scrolled (layerStyle).
   const transitionId = transition?.id;

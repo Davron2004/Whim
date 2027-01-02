@@ -501,7 +501,8 @@ Reanimated's `duration`/`dampingRatio` mode.
    plays the same picture back, and a turn mid-way goes on from the frame it is on. Content cleared as its
    container closes stays on it until it has gone.
 5. **Press:** scale 0.97 (buttons, rows), 0.96 (tiles, cards, chips), 0.92 (icon buttons) on touch-down
-   with `instant`, release with `snappy`; 10 pt off the control cancels, back re-presses.
+   with `instant`, release with `snappy`; 10 pt off the control cancels, back re-presses. In an app's
+   own controls a finger that has moved 10 pt is dragging: the press lets go for good, and no tap follows.
 6. **Drags** track 1:1 after 10 pt slop. Release projects `current + (v/1000)·0.998/(1−0.998)`, snaps to
    the nearest target, hands velocity to `fling`; past a bound rubber-band with 0.55. **A drag that plays
    the commit haptic (sheets, the orb) commits on the frame its projected end passes the threshold, and
