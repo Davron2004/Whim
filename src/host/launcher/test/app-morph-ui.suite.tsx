@@ -10,6 +10,7 @@ import React from 'react';
 import TestRenderer from 'react-test-renderer';
 import { Harness } from './harness';
 import HomeScreen from '../HomeScreen';
+import { HomeScroll } from '../HomeScroll';
 import HistoryScreen from '../HistoryScreen';
 import LauncherRoot from '../LauncherRoot';
 import MiniAppView, { MiniAppStage } from '../MiniAppView';
@@ -22,7 +23,7 @@ import { createMmkvBackend } from '../../version-store/fs/mmkv-backend';
 import { SEED_VERSION } from '../seed';
 import { COPY } from '../copy';
 import { COLORS, TINTS } from '../../../design/tokens';
-import { TilePlate } from '../../ui/AppTile';
+import { AppTile, TilePlate } from '../../ui/AppTile';
 import { TILE, TILE_SIDE } from '../../ui/AppTile-geometry';
 import { springConfig, timingOf } from '../../ui/tokens-pure';
 import { resetNativeStorage } from './native-storage';
@@ -55,6 +56,9 @@ const STRIP = 20;
 const AREA = rect(0, STRIP, 390, 844 - STRIP);
 /** The stage: the whole screen. */
 const STAGE = rect(0, 0, 390, 844);
+/** Home's scroll view, under its title and search, and the grid in it: at its top, and shorter than it. */
+const SCROLL = rect(0, 110, 390, 620);
+const GRID = rect(0, 110, 390, 300);
 /** Two tiles where a phone draws them on Home's grid: the second row's second cell, and the first cell. */
 const TIMER_TILE = rect(112, 260, 64, 64);
 const DICE_TILE = rect(24, 140, 64, 64);
@@ -74,6 +78,8 @@ function placeOf(node: unknown): Rect | undefined {
   const { props } = (node as { element: React.ReactElement<Record<string, unknown>> }).element;
   const kids = React.Children.toArray(props.children as React.ReactNode) as React.ReactElement<Record<string, unknown>>[];
   if (props.collapsable === false && kids.some((kid) => React.isValidElement(kid) && kid.props.pointerEvents === 'box-none')) return AREA;
+  if (String((node as { element: React.ReactElement }).element.type) === 'ScrollView') return SCROLL;
+  if (kids.some((kid) => React.isValidElement(kid) && kid.type === AppTile)) return GRID;
   const plate = kids.find((kid) => React.isValidElement(kid) && kid.type === TilePlate);
   if (props.collapsable === false && typeof props.onLayout === 'function' && plate) return plate.props.tint === 'ocean' ? TIMER_TILE : DICE_TILE;
   return undefined;
@@ -83,6 +89,11 @@ async function reduceMotion(on: boolean): Promise<void> {
   accessibilitySettings.reduceMotion = on;
   await TestRenderer.act(async () => emitAccessibility('reduceMotionChanged', on));
 }
+
+/** The phone lays the names on Home out, one line each: its rows are where they stay. */
+const namesLaidOut = (tree: Tree) => TestRenderer.act(async () => {
+  for (const name of tree.root.findAll((n) => hostType(n) === 'Text' && typeof n.props.onTextLayout === 'function')) name.props.onTextLayout({ nativeEvent: { lines: [{}] } });
+});
 
 /** Called on every commit, when what it drew can be read: for a frame that must never be drawn. */
 let onCommit: () => void = () => undefined;
@@ -108,6 +119,8 @@ async function withLauncher(body: (rig: Rig) => Promise<void>, reduced = false):
   try {
     await reduceMotion(reduced);
     await waitFor(() => tree.root.findAllByType(HomeScreen).length === 1 && tree.root.findByType(HomeScreen).props.apps.length === 2, 'Home with both apps');
+    await namesLaidOut(tree);
+    await waitFor(() => tree.root.findByType(HomeScroll).props.settled === true, 'a grid that holds still');
     await body({ tree, clock });
   } finally {
     await reduceMotion(false);
@@ -148,7 +161,7 @@ function cutsOf(node: Node): Box[] {
   });
 }
 /** What both cuts leave of `node`: the shape it is seen in. */
-function seenIn(node: Node): { x: number; y: number; w: number; h: number; r: number } {
+export function seenIn(node: Node): { x: number; y: number; w: number; h: number; r: number } {
   const [outer, inner] = cutsOf(node);
   const x = Math.max(outer.x, inner.x);
   const y = Math.max(outer.y, inner.y);
@@ -164,7 +177,7 @@ function opacityOf(node: Node): number {
 const standIn = (tree: Tree) => tree.root.findByType(MiniAppView).findByType(AppStandIn);
 /** How much of the stand-in shows over the page. */
 const standInShown = (tree: Tree) => opacityOf(standIn(tree));
-const pageOpacity = (tree: Tree) => opacityOf(boundWebView(tree));
+export const pageOpacity = (tree: Tree) => opacityOf(boundWebView(tree));
 /** The shape the app is drawn in, in the stage, and how much of it shows: the page's own, which the
  *  stand-in over it must share. */
 function shapeOf(tree: Tree) {
@@ -246,7 +259,7 @@ async function paintAt(tree: Tree, generation: number): Promise<void> {
   const frame = { kind: 'paint', trusted: true, payload: { generation, mountToFirstPaintMs: 12, appName: 'Timer' } };
   await TestRenderer.act(async () => boundWebView(tree).props.onMessage({ nativeEvent: { data: signed(boundWebView(tree), frame) } }));
 }
-async function paint(tree: Tree): Promise<void> {
+export async function paint(tree: Tree): Promise<void> {
   await paintAt(tree, await deliver(tree));
 }
 const crashed = (tree: Tree) => tree.root.findAllByType(AppCrashed).length === 1;
