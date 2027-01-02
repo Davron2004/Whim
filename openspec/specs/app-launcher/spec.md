@@ -528,7 +528,7 @@ Long-pressing a tile for 350 ms SHALL open a context menu headed by the app's fu
 
 ### Requirement: The home grid orders and lays out apps for every text size
 
-Home SHALL show "Your apps" as its title, a settings icon button, and the grid in four columns of 64 pt tiles; three columns from 135% text; a list of rows with 40 pt tiles from 200%. Tiles being made SHALL come first, then failed and stopped attempts from the last day, then apps, each group newest first; an app SHALL keep its place when it changes. A search field SHALL appear under the title from 13 apps. The loading skeleton SHALL draw the title, the composer and one cell per known app in the real geometry. With no apps, Home SHALL show the still ember, "Make your first app" and three idea chips.
+Home SHALL show "Your apps" as its title, a settings icon button, and the grid in four columns of 64 pt tiles; three columns from 135% text; a list of rows with 40 pt tiles from 200%. Tiles being made SHALL come first, then failed and stopped attempts from the last day, then apps, each group newest first; an app SHALL keep its place when it changes. A search field SHALL appear under the title from 13 apps, and its words SHALL go when it does. The loading skeleton SHALL draw the title, the composer and one cell per known app in the real geometry. With no apps, Home SHALL show the still ember, "Make your first app" and three idea chips.
 
 #### Scenario: A finished app lands where people look
 
