@@ -1032,6 +1032,50 @@ export async function runSheetMorphUiTests(h: Harness): Promise<void> {
     }
   });
 
+  await h.test('M5: the sheet’s copy of the tile and the ember on it go on the same frame as the sheet lands, whichever of their styles the UI thread works out first, and JS takes the ember away a frame later: the tile never shows without its flame', async () => {
+    const { tree, release } = await rig('making');
+    const reported = holdModalDismissals();
+    const reactions = holdReactions();
+    const platform = globalThis.requestAnimationFrame;
+    const nextFrame: (() => void)[] = [];
+    try {
+      await run(release);
+      await run(reactions.frame);
+      await cardLaidOut(tree);
+      await run(reactions.frame);
+      const hold = holdAnimations();
+      await press(button(tree, COPY.sheetClose));
+      globalThis.requestAnimationFrame = (callback) => nextFrame.push(() => callback(0));
+      const drawn = (node: Node | null | undefined) => node != null && (frameStyles(node.props.style).opacity as number) > 0;
+      let together = 0;
+      for (let i = 0; i < 120 && nextFrame.length === 0; i++) {
+        // One pass of Reanimated's mappers, in both orders it can have them in: some styles are worked out
+        // before the reaction that sees the sheet land, some after it.
+        let before = { face: false, ember: false };
+        let after = before;
+        await run(() => {
+          elapseSprings(16);
+          elapse(16);
+          before = { face: drawn(face(tree)), ember: drawn(lead(tree)?.node) };
+          reactions.frame();
+          after = { face: drawn(face(tree)), ember: drawn(lead(tree)?.node) };
+        });
+        if (before.face && before.ember) together += 1;
+        h.ok((!before.face || after.ember) && (!after.face || before.ember), `frame ${i}: the tile’s copy is drawn only with the ember on it (${JSON.stringify({ before, after })})`);
+      }
+      h.ok(together > 5 && nextFrame.length === 1, `it landed, after ${together} frames of the two together`);
+      h.ok(modal(tree)?.props.visible === true && !drawn(face(tree)) && !drawn(lead(tree)?.node), 'the frame it landed on draws neither, and JS has not heard of it');
+      await run(() => nextFrame.splice(0).forEach((frame) => frame()));
+      h.ok(modal(tree)?.props.visible !== true && lead(tree) === null, 'on the next one it has: the window and the ember go');
+      await run(hold);
+    } finally {
+      globalThis.requestAnimationFrame = platform;
+      await run(reactions.release);
+      await run(reported);
+      await leave(tree, release);
+    }
+  });
+
   await h.test('an exit is told once: the spring that carried a sheet out runs on past the frame it was seen to land, and its own end is not a second exit (told to the JS thread as the sheet is shown again, it took that showing down for good)', async () => {
     const cases: [string, Start, (tree: Tree) => Promise<void>][] = [
       ['into the tile', 'making', (tree) => press(button(tree, COPY.sheetClose))],
